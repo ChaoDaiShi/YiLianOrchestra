@@ -3,8 +3,10 @@ FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.11.7 /uv /bin/uv
 WORKDIR /app
 ENV UV_LINK_MODE=copy
-COPY pyproject.toml uv.lock ./
+COPY server/pyproject.toml server/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
-COPY orchestra ./orchestra
+COPY server/orchestra ./orchestra
+COPY contracts/fabric ./contracts/fabric
+ENV FABRIC_CONTRACTS=/app/contracts/fabric
 EXPOSE 8174
 CMD ["/app/.venv/bin/uvicorn", "orchestra.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8174"]

@@ -58,13 +58,14 @@ interface PrivateDao {
 }
 
 @Database(
-    entities = [PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class],
-    version = 2,
+    entities = [PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class, DeviceResult::class, LocalAgenda::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class PrivateDatabase : RoomDatabase() {
     abstract fun privateDao(): PrivateDao
     abstract fun syncDao(): SyncDao
+    abstract fun fabricDao(): FabricDao
 
     companion object {
         fun open(context: Context): PrivateDatabase =
@@ -82,6 +83,12 @@ abstract class PrivateDatabase : RoomDatabase() {
                             )""",
                         )
                         db.execSQL("CREATE UNIQUE INDEX index_sync_outbox_profile_scope ON sync_outbox (profile, scope)")
+                    }
+                })
+                .addMigrations(object : Migration(2, 3) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE fabric_device_journal (id TEXT NOT NULL PRIMARY KEY, profile TEXT NOT NULL, dispatch TEXT NOT NULL, output TEXT NOT NULL, observedAt TEXT NOT NULL, status TEXT NOT NULL)")
+                        db.execSQL("CREATE TABLE fabric_local_schedule (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, startAt TEXT NOT NULL, endAt TEXT NOT NULL)")
                     }
                 })
                 .build()

@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { ApiError, api, type Goal, type Session } from './api'
 import { statusLabel } from './presentation'
 import GoalDetail from './GoalDetail.vue'
+import FabricDesk from './FabricDesk.vue'
+const fabricOpen = ref(false)
 
 const sessionKey = 'yilian-orchestra-participant'
 const saved = sessionStorage.getItem(sessionKey) ?? localStorage.getItem(sessionKey)
@@ -28,6 +30,7 @@ function endSession() {
   }
   sessionStorage.setItem(sessionKey, 'null')
   session.value = null
+  fabricOpen.value = false
   goals.value = []
   selectedId.value = ''
   displayName.value = ''
@@ -156,6 +159,7 @@ onMounted(refresh)
       <div v-if="session" class="session">
         <span class="avatar" aria-hidden="true">{{ Array.from(session.display_name)[0] }}</span>
         <span class="session-name">{{ session.display_name }}</span>
+        <button type="button" class="button quiet" @click="fabricOpen = !fabricOpen">{{ fabricOpen ? '活动协作' : '工作流' }}</button>
         <button class="button quiet" type="button" :disabled="busy" @click="endSession">退出</button>
       </div>
     </div>
@@ -174,6 +178,7 @@ onMounted(refresh)
     </section>
   </main>
 
+  <FabricDesk v-else-if="fabricOpen" :actor="session" :goals="goals" @created="applyGoal" />
   <main v-else class="workspace">
     <div class="workspace-header">
       <h1>我的协作</h1>

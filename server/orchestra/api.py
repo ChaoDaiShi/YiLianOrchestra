@@ -84,7 +84,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="YiLian ORCHESTRA", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="YiLian ORCHESTRA", version="0.5.0", lifespan=lifespan)
 
     @app.get("/health")
     def health():
@@ -142,4 +142,9 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def receipt(goal_id: UUID, body: schemas.RegisterReceipt, db: Database, actor: Actor, command: Command):
         return change(goal_id, body, db, actor, command)
 
+    from .fabric.engine import FabricError
+    from .fabric.routes import error_handler, router
+
+    app.add_exception_handler(FabricError, error_handler)
+    app.include_router(router)
     return app

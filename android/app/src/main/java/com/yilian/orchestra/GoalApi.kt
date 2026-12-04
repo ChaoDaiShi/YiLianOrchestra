@@ -69,6 +69,10 @@ class GoalApi(private val endpoint: String) {
     suspend fun deliver(session: Session, command: PendingCommand): JSONObject =
         JSONObject(request(command.path, session, command.payload, command.id))
 
+    internal suspend fun fabricGet(session: Session, path: String): String = request(path, session)
+    internal suspend fun fabricPost(session: Session, path: String, body: JSONObject, key: String): String =
+        request(path, session, body.toString(), key)
+
     private suspend fun post(path: String, session: Session?, body: JSONObject): JSONObject =
         JSONObject(request(path, session, body.toString()))
 

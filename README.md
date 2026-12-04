@@ -1,14 +1,16 @@
 # 忆涟·万象序 / YiLian ORCHESTRA
 
-**v0.3 端云同步版** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3。
+**v0.5.0 涟序引擎本机版** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3。
 
 Android 在本机保存私人目标和忙碌时段。组织者填写共享标题并邀请其他参与者。成员分别标记候选可行性并共同确认。候选失效后，系统保留仍有效的候选及其反馈，重新收集确认，最后由组织者登记履约回执。
 
 Android 在进入共享操作时先写本机队列。离线可读取上次同步的目标，重连后由 WorkManager 投递，失败及版本冲突的原因在同步记录中显示。升级迁移保留已经存在的本机草稿和忙碌时段。
 
+**[本机启动与使用](快速开始.md)**
+
 ## 涟序引擎工程基线
 
-D-001 已确定采用 **涟序引擎 · YiLian Flow Fabric**。现有 v0.3 是迁移起点。设计合同和运行中的旧接口分开版本管理。
+D-001 已确定采用 **涟序引擎 · YiLian Flow Fabric**。v0.3 的目标和离线队列是迁移起点。v0.5 新增工作流执行与设备回执，既有活动协作入口继续可用。
 
 - [架构决策 D-001](docs/decisions/D-001-flow-fabric.md)
 - [PID V2.1](docs/PID-v2.1.md) 与 [完整系统 SDD V1.0](docs/SDD-v1.0.md)

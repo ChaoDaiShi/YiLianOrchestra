@@ -131,3 +131,14 @@ h4 { font-size: 1.125rem; font-weight: 650; }
 @media (max-width: 340px) {
   .approve { margin-inline-start: 0; }
 }
+
+.fabric-main { min-width: 0; display: grid; gap: 1rem; }
+.fabric-grid { align-items: start; }
+.fabric-main .fields, .fabric-actions { margin-block: .75rem; }
+.fabric-main select, .fabric-main textarea { width: 100%; padding: .65rem; border: 1px solid #c9d6cd; border-radius: 8px; background: white; color: inherit; font: inherit; }
+.fabric-nodes { list-style: none; padding: 0; display: grid; gap: .65rem; }
+.fabric-nodes li { border: 1px solid #e1e9e3; padding: .75rem; border-radius: 10px; }
+.fabric-step { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.fabric-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.fabric-main pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.compact-text { overflow-wrap: anywhere; font-size: .88rem; }

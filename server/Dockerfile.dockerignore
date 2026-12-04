@@ -1,0 +1,10 @@
+*
+!server/
+!server/pyproject.toml
+!server/uv.lock
+!server/orchestra/
+!server/orchestra/**
+server/**/__pycache__/
+!contracts/
+!contracts/fabric/
+!contracts/fabric/**

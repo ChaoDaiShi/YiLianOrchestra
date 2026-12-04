@@ -27,6 +27,7 @@ export interface Candidate {
 export interface Goal {
   id: string
   title: string
+  invite_code: string | null
   status: GoalStatus
   revision: number
   plan_revision: number
@@ -55,7 +56,7 @@ function commandKey(command: string): string {
   return key
 }
 
-async function request<T>(path: string, actor?: Session, body?: object): Promise<T> {
+export async function request<T>(path: string, actor?: Session, body?: object): Promise<T> {
   const headers = new Headers()
   const method = body ? 'POST' : 'GET'
   const serialized = body ? JSON.stringify(body) : undefined
