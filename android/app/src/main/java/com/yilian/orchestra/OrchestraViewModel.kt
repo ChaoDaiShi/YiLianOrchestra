@@ -10,8 +10,14 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class OrchestraState(
     val session: Session? = null,
@@ -19,16 +25,15 @@ data class OrchestraState(
     val busyWindow: TimeWindow? = null,
     val goals: List<Goal> = emptyList(),
     val detail: Goal? = null,
+    val commands: List<PendingCommand> = emptyList(),
     val busy: Boolean = false,
     val message: String? = null,
 )
 
 class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
-    private val database = PrivateDatabase.open(app)
-    private val local = database.privateDao()
-    private val sessions = SessionStore(app)
-    private val api = GoalApi(BuildConfig.API_URL)
-    private val mutableState = MutableStateFlow(OrchestraState(session = sessions.load()))
+    private val sync = OrchestraSync.get(app)
+    private val local = sync.privateDao
+    private val mutableState = MutableStateFlow(OrchestraState(session = sync.sessions.load()))
     val state = mutableState.asStateFlow()
 
     init {
@@ -36,19 +41,39 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             local.schedule().collect { schedule -> mutableState.update { it.copy(busyWindow = schedule?.window) } }
         }
-        if (state.value.session != null) refresh()
+        viewModelScope.launch {
+            state.map { it.session }.distinctUntilChanged().collectLatest { session ->
+                if (session == null) return@collectLatest
+                combine(sync.goals(session), sync.commands(session), ::Pair).collect { (goals, commands) ->
+                    mutableState.update { current ->
+                        current.copy(
+                            goals = goals,
+                            detail = current.detail?.let { open -> goals.firstOrNull { it.id == open.id } ?: open },
+                            commands = commands,
+                        )
+                    }
+                }
+            }
+        }
+        state.value.session?.let { active ->
+            viewModelScope.launch { sync.resume(active) }
+            refresh()
+        }
     }
 
     fun clearMessage() = mutableState.update { it.copy(message = null) }
 
     fun startSession(name: String) = perform {
-        val session = api.createSession(name.trim())
-        sessions.save(session)
+        val session = sync.startSession(name.trim())
         mutableState.update { it.copy(session = session) }
-        refreshData(session)
+        sync.refresh(session, null)
     }
 
-    fun refresh() = perform { refreshData(session()) }
+    fun refresh() = perform {
+        val session = session()
+        sync.flush(session)
+        sync.refresh(session, state.value.detail?.id)
+    }
 
     fun openGoal(goal: Goal) {
         showGoal(goal)
@@ -58,16 +83,20 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
     fun leaveGoal() = mutableState.update { it.copy(detail = null) }
 
     fun saveDraft(original: String, existing: PrivateDraft?) = perform {
-        val draft = existing?.copy(original = original, savedAt = System.currentTimeMillis())
-            ?: PrivateDraft(UUID.randomUUID().toString(), original, System.currentTimeMillis())
-        local.saveDraft(draft)
-        mutableState.update { it.copy(message = "已保存私有草稿") }
+        val now = System.currentTimeMillis()
+        if (existing == null) local.saveDraft(PrivateDraft(UUID.randomUUID().toString(), original, now))
+        else local.editDraft(existing.id, original, now)
+        inform("已保存私有草稿")
     }
 
     fun publish(draft: PrivateDraft, title: String) = perform {
-        val goal = api.createGoal(session(), title.trim())
-        local.saveDraft(draft.copy(sharedGoalId = goal.id))
-        showGoal(goal)
+        send(
+            scope = "draft/${draft.id}",
+            label = "发布目标 · ${title.trim()}",
+            path = "/goals",
+            payload = json("title" to title.trim()),
+            draftId = draft.id,
+        )
     }
 
     fun join(id: String, code: String) = perform {
@@ -77,75 +106,95 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
             throw InputError("请输入完整的目标 ID。")
         }
         val revision = state.value.goals.firstOrNull { it.id == goalId }?.revision ?: 0
-        showGoal(api.join(session(), goalId, code.trim(), revision))
+        send(
+            scope = "goal/$goalId",
+            label = "加入协作",
+            path = "/goals/$goalId/join",
+            payload = json("expected_revision" to revision, "invite_code" to code.trim()),
+            goalId = goalId,
+        )
     }
+
+    fun discardFailure(id: String) = perform { sync.discardFailure(session(), id) }
 
     fun saveBusyWindow(start: String, end: String) = perform {
         val window = timeWindow(start, end)
         local.saveSchedule(PrivateSchedule(startAt = window.start.toString(), endAt = window.end.toString()))
-        mutableState.update { it.copy(message = "已保存本机忙碌时段") }
+        inform("已保存本机忙碌时段")
     }
 
     fun clearBusyWindow() = perform {
         local.clearSchedule()
-        mutableState.update { it.copy(message = "已清除本机忙碌时段") }
+        inform("已清除本机忙碌时段")
     }
 
-    fun propose(goal: Goal, firstStart: String, firstEnd: String, secondStart: String, secondEnd: String) = perform(goal.id) {
+    fun propose(goal: Goal, firstStart: String, firstEnd: String, secondStart: String, secondEnd: String) = perform {
         val first = timeWindow(firstStart, firstEnd)
         val second = timeWindow(secondStart, secondEnd)
         if (first.start.isEqual(second.start) && first.end.isEqual(second.end)) {
             throw InputError("请提供两个不同的候选时段。")
         }
-        showGoal(api.propose(session(), goal, listOf(first, second)))
+        val slots = JSONArray()
+        for (slot in listOf(first, second)) {
+            slots.put(json("start_at" to apiTime(slot.start), "end_at" to apiTime(slot.end)))
+        }
+        action(goal, "发布候选", "plan", "slots" to slots)
     }
 
-    fun evaluate(goal: Goal, candidate: Candidate, acceptable: Boolean) = perform(goal.id) {
-        showGoal(api.evaluate(session(), goal, candidate.id, acceptable))
+    fun evaluate(goal: Goal, candidate: Candidate, acceptable: Boolean) = perform {
+        action(goal, "提交可行性", "evaluate", "candidate_id" to candidate.id, "acceptable" to acceptable)
     }
 
-    fun approve(goal: Goal, candidate: Candidate) = perform(goal.id) {
-        showGoal(api.approve(session(), goal, candidate.id))
+    fun approve(goal: Goal, candidate: Candidate) = perform {
+        action(goal, "确认时间", "approve", "candidate_id" to candidate.id)
     }
 
-    fun reportChange(goal: Goal, candidate: Candidate, reason: String) = perform(goal.id) {
-        showGoal(api.reportChange(session(), goal, candidate.id, reason.trim()))
+    fun reportChange(goal: Goal, candidate: Candidate, reason: String) = perform {
+        action(goal, "报告时间变化", "events", "candidate_id" to candidate.id, "reason" to reason.trim())
     }
 
-    fun recordReceipt(goal: Goal, note: String) = perform(goal.id) {
+    fun recordReceipt(goal: Goal, note: String) = perform {
         val id = goal.activeCandidateId ?: error("已确认的目标缺少候选时段。")
-        showGoal(api.recordReceipt(session(), goal, id, note.trim()))
+        action(goal, "登记履约回执", "receipt", "candidate_id" to id, "note" to note.trim())
     }
 
     private fun session() = state.value.session ?: throw InputError("请先设置协作身份。")
 
-    private suspend fun refreshData(session: Session) {
-        val id = state.value.detail?.id
-        if (id == null) {
-            val goals = api.goals(session)
-            mutableState.update { it.copy(goals = goals) }
-        } else {
-            refreshGoal(session, id)
-        }
+    private suspend fun action(goal: Goal, label: String, name: String, vararg fields: Pair<String, Any>) {
+        send(
+            scope = "goal/${goal.id}",
+            label = "$label · ${goal.title}",
+            path = "/goals/${goal.id}/$name",
+            payload = json("expected_revision" to goal.revision, *fields),
+            goalId = goal.id,
+        )
     }
 
-    private suspend fun refreshGoal(session: Session, id: String) {
-        val updated = api.goal(session, id)
-        mutableState.update { current ->
-            current.copy(
-                goals = current.goals.map { if (it.id == id) updated else it },
-                detail = if (current.detail?.id == id) updated else current.detail,
-            )
+    private suspend fun send(
+        scope: String,
+        label: String,
+        path: String,
+        payload: JSONObject,
+        goalId: String? = null,
+        draftId: String? = null,
+    ) {
+        val openAfter = goalId == null || path.endsWith("/join")
+        when (val result = sync.submit(session(), scope, label, path, payload, goalId, draftId)) {
+            is Delivery.Applied -> if (openAfter || state.value.detail?.id == result.value.id) showGoal(result.value)
+            is Delivery.Rejected -> inform(result.detail.ifBlank { "操作未提交，请查看同步记录。" })
+            Delivery.Deferred -> inform("操作已保存在本机，待联网同步。")
         }
     }
 
     private fun showGoal(goal: Goal) = mutableState.update { current ->
-        val goals = current.goals.map { if (it.id == goal.id) goal else it }
-        val updated = if (goals.any { it.id == goal.id }) goals else listOf(goal) + goals
-        current.copy(goals = updated, detail = goal)
+        val effective = current.goals.firstOrNull { it.id == goal.id && it.revision > goal.revision } ?: goal
+        val others = current.goals.filterNot { it.id == effective.id }
+        current.copy(goals = listOf(effective) + others, detail = effective)
     }
 
-    private fun perform(conflictGoalId: String? = null, action: suspend () -> Unit) {
+    private fun inform(message: String?) = mutableState.update { it.copy(message = message) }
+
+    private fun perform(action: suspend () -> Unit) {
         if (state.value.busy) return
         mutableState.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
@@ -154,28 +203,27 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ApiException) {
-                val message = when (error.status) {
-                    401 -> "协作身份已失效，请重新设置。"
-                    403 -> "当前身份无权执行此操作。"
-                    404 -> "找不到该目标，或邀请信息有误。"
-                    409 -> {
-                        val reason = error.detail.ifBlank { "当前目标状态不支持此操作" }
-                        if (conflictGoalId == null) reason
-                        else refreshGoalConflict(reason) { refreshGoal(session(), conflictGoalId) }
-                    }
-                    422 -> error.detail.ifBlank { "提交内容不符合要求，请检查填写的信息。" }
-                    else -> "协作服务暂时不可用，请稍后重试。"
-                }
                 if (error.status == 401) {
-                    sessions.clear()
-                    mutableState.update { it.copy(session = null, goals = emptyList(), detail = null) }
+                    sync.sessions.clear()
+                    mutableState.update { it.copy(session = null, goals = emptyList(), detail = null, commands = emptyList()) }
                 }
-                mutableState.update { it.copy(message = message) }
+                inform(
+                    when (error.status) {
+                        401 -> "协作身份已失效，请重新设置。"
+                        404 -> "找不到该目标，或邀请信息有误。"
+                        else -> error.detail.ifBlank { "协作服务暂时不可用。" }
+                    },
+                )
             } catch (error: InputError) {
-                mutableState.update { it.copy(message = error.message) }
+                inform(error.message)
             } catch (error: IOException) {
-                val message = if (BuildConfig.API_URL.isEmpty()) error.message else "暂时无法连接协作服务，请重试。"
-                mutableState.update { it.copy(message = message) }
+                inform(
+                    when {
+                        BuildConfig.API_URL.isEmpty() -> error.message
+                        state.value.goals.isNotEmpty() -> "暂时无法连接，正在显示上次同步的目标。"
+                        else -> "暂时无法连接协作服务，请联网后刷新。"
+                    },
+                )
             } finally {
                 mutableState.update { it.copy(busy = false) }
             }
@@ -193,10 +241,6 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!endAt.isAfter(startAt)) throw InputError("结束时间需晚于开始时间。")
         return TimeWindow(startAt, endAt)
-    }
-
-    override fun onCleared() {
-        database.close()
     }
 }
 

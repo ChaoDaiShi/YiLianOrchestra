@@ -20,11 +20,11 @@ def call(base, method, path, body=None, *, token=None, key=None, expected=200):
     except urllib.error.HTTPError as error:
         response = error
     with response:
-        payload = json.load(response)
+        body = response.read()
         assert response.code == expected, (
-            f"{method} {path}: expected {expected}, received {response.code}: {payload}"
+            f"{method} {path}: expected {expected}, received {response.code}: {body[:400]!r}"
         )
-        return payload
+        return json.loads(body)
 
 
 def verify(base, reopen=None):

@@ -77,6 +77,12 @@ internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel) {
         } else if (state.goals.isEmpty()) {
             item { Panel { Hint("暂无共享目标。可以从本机草稿发起协作。") } }
         }
+        if (state.commands.isNotEmpty()) {
+            item { SectionTitle("同步记录") }
+            items(state.commands, key = { it.id }) { command ->
+                SyncCommandCard(command, state.busy, model::discardFailure)
+            }
+        }
         items(state.goals, key = { it.id }) { goal ->
             Surface(
                 modifier = Modifier.fillMaxWidth().clickable(enabled = !state.busy) { model.openGoal(goal) },
@@ -106,7 +112,7 @@ internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel) {
                                 draftId = draft.id
                                 dialog = if (state.session == null) "session-share" else "share"
                             },
-                            enabled = !state.busy,
+                            enabled = !state.busy && state.commands.none { it.draftId == draft.id },
                         ) { Text("分享目标") }
                     } else {
                         Hint("已发布共享目标")
@@ -290,4 +296,19 @@ internal fun TimeField(label: String, value: String, change: (String) -> Unit) {
         placeholder = { Text("YYYY-MM-DD HH:mm") },
         singleLine = true,
     )
+}
+
+@Composable
+internal fun SyncCommandCard(command: PendingCommand, busy: Boolean, discard: (String) -> Unit) {
+    Panel {
+        Text(command.label, style = MaterialTheme.typography.titleSmall)
+        val failure = command.failure
+        if (failure == null) {
+            Hint("待同步 · 联网后提交")
+        } else {
+            Text("同步未完成", color = MaterialTheme.colorScheme.error)
+            Hint(failure)
+            TextButton(enabled = !busy, onClick = { discard(command.id) }) { Text("移除失败记录") }
+        }
+    }
 }

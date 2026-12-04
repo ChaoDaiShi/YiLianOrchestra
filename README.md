@@ -1,8 +1,10 @@
 # 忆涟·万象序 / YiLian ORCHESTRA
 
-**v0.1 工程基线** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3。
+**v0.3 端云同步版** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3。
 
 Android 在本机保存私人目标和忙碌时段。组织者填写共享标题并邀请其他参与者。成员分别标记候选可行性并共同确认。候选失效后，系统保留仍有效的候选及其反馈，重新收集确认，最后由组织者登记履约回执。
+
+Android 在进入共享操作时先写本机队列。离线可读取上次同步的目标，重连后由 WorkManager 投递，失败及版本冲突的原因在同步记录中显示。升级迁移保留已经存在的本机草稿和忙碌时段。
 
 ## 目录
 
@@ -21,6 +23,15 @@ Android 在本机保存私人目标和忙碌时段。组织者填写共享标题
 docker compose -f infra/compose.yaml up -d --build
 docker compose -f infra/compose.yaml ps
 ```
+
+默认端口被上一轮本机服务占用时，可将下列两个参数写入 .local/compose.env，再在 Compose 命令上使用 --env-file .local/compose.env。
+
+~~~dotenv
+ORCHESTRA_API_PORT=8176
+ORCHESTRA_DB_PORT=55436
+~~~
+
+这台机器上的 Docker 验收实例使用该配置。Web 入口为 http://127.0.0.1:8184，直连 API 为 http://127.0.0.1:8176。对应模拟器 APK 通过 Gradle 参数 -PorchestraApiUrl=http://10.0.2.2:8176 构建。
 
 本地 PostgreSQL 已在 `127.0.0.1:55434` 启动时，可以在 `server` 目录直接运行 API。以下账号为本地开发配置。
 
@@ -41,4 +52,7 @@ uv run --locked uvicorn orchestra.api:create_app --factory --host 127.0.0.1 --po
 - 本地 API 启动后执行 `python -X utf8 tests/live_collaboration.py`。
 - 安装 APK 后执行 `python -X utf8 tests/android_smoke.py --serial emulator-5556`。脚本从新安装的空应用数据开始。
 
-当前协作身份用于本地小规模验证。模型和地图接入、后台同步、外部系统执行、真实用户实验和正式发布对应 PID 后续阶段。
+- 容器联调实例启动后执行 python -X utf8 tests/live_collaboration.py --base http://127.0.0.1:8184。
+- 在独立的 API 36 模拟器上安装 v0.3 APK，执行 python -X utf8 tests/android_offline.py --serial emulator-5556，核对断网、重启、重连和冲突恢复。
+
+当前协作身份用于本地小规模验证。模型和地图接入、外部系统执行、真实用户实验和正式发布对应 PID 后续阶段。

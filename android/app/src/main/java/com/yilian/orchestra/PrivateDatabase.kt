@@ -9,6 +9,9 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import java.util.UUID
 import java.time.OffsetDateTime
 import kotlinx.coroutines.flow.Flow
 
@@ -38,6 +41,12 @@ interface PrivateDao {
     @Upsert
     suspend fun saveDraft(draft: PrivateDraft)
 
+    @Query("UPDATE private_drafts SET original = :original, savedAt = :savedAt WHERE id = :draftId")
+    suspend fun editDraft(draftId: String, original: String, savedAt: Long)
+
+    @Query("UPDATE private_drafts SET sharedGoalId = :goalId WHERE id = :draftId")
+    suspend fun linkSharedGoal(draftId: String, goalId: String)
+
     @Query("SELECT * FROM private_schedule WHERE id = 1")
     fun schedule(): Flow<PrivateSchedule?>
 
@@ -48,18 +57,41 @@ interface PrivateDao {
     suspend fun clearSchedule()
 }
 
-@Database(entities = [PrivateDraft::class, PrivateSchedule::class], version = 1, exportSchema = false)
+@Database(
+    entities = [PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class],
+    version = 2,
+    exportSchema = false,
+)
 abstract class PrivateDatabase : RoomDatabase() {
     abstract fun privateDao(): PrivateDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         fun open(context: Context): PrivateDatabase =
-            Room.databaseBuilder(context, PrivateDatabase::class.java, "orchestra-private.db").build()
+            Room.databaseBuilder(context, PrivateDatabase::class.java, "orchestra-private.db")
+                .addMigrations(object : Migration(1, 2) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            "CREATE TABLE shared_snapshots (profile TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(profile, id))",
+                        )
+                        db.execSQL(
+                            """CREATE TABLE sync_outbox (
+                                id TEXT NOT NULL PRIMARY KEY, profile TEXT NOT NULL, scope TEXT NOT NULL,
+                                label TEXT NOT NULL, path TEXT NOT NULL, payload TEXT NOT NULL,
+                                goalId TEXT, draftId TEXT, failure TEXT, createdAt INTEGER NOT NULL
+                            )""",
+                        )
+                        db.execSQL("CREATE UNIQUE INDEX index_sync_outbox_profile_scope ON sync_outbox (profile, scope)")
+                    }
+                })
+                .build()
     }
 }
 
-class SessionStore(context: Context) {
-    private val settings = context.getSharedPreferences("orchestra-session", Context.MODE_PRIVATE)
+class SessionStore(context: Context, endpoint: String) {
+    private val storeName = if (endpoint == "http://10.0.2.2:8174") "orchestra-session"
+    else "orchestra-session-${UUID.nameUUIDFromBytes(endpoint.toByteArray(Charsets.UTF_8))}"
+    private val settings = context.getSharedPreferences(storeName, Context.MODE_PRIVATE)
 
     fun load(): Session? {
         val token = settings.getString("token", null) ?: return null

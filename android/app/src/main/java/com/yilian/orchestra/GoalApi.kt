@@ -52,7 +52,7 @@ data class Goal(
 class ApiException(val status: Int, val detail: String) : IOException(detail)
 
 class GoalApi(private val endpoint: String) {
-    private data class PendingPost(val path: String, val token: String?, val body: String, val key: String)
+    private data class PendingPost(val path: String, val body: String, val key: String)
     private var pendingPost: PendingPost? = null
 
     suspend fun createSession(displayName: String): Session {
@@ -60,49 +60,24 @@ class GoalApi(private val endpoint: String) {
         return Session(response.getString("user_id"), response.getString("display_name"), response.getString("token"))
     }
 
-    suspend fun goals(session: Session): List<Goal> =
-        JSONArray(request("/goals", session)).objects(::parseGoal)
+    suspend fun snapshots(session: Session): List<JSONObject> =
+        JSONArray(request("/goals", session)).objects { it }
 
-    suspend fun goal(session: Session, id: String): Goal =
-        parseGoal(JSONObject(request("/goals/$id", session)))
+    suspend fun snapshot(session: Session, id: String): JSONObject =
+        JSONObject(request("/goals/$id", session))
 
-    suspend fun createGoal(session: Session, title: String): Goal =
-        parseGoal(post("/goals", session, json("title" to title)))
-
-    suspend fun join(session: Session, id: String, code: String, revision: Int): Goal =
-        parseGoal(post("/goals/$id/join", session, json("expected_revision" to revision, "invite_code" to code)))
-
-    suspend fun propose(session: Session, goal: Goal, slots: List<TimeWindow>): Goal {
-        val times = JSONArray()
-        slots.forEach { slot ->
-            times.put(json("start_at" to apiTime(slot.start), "end_at" to apiTime(slot.end)))
-        }
-        return action(session, goal, "plan", "slots" to times)
-    }
-
-    suspend fun evaluate(session: Session, goal: Goal, candidateId: String, acceptable: Boolean): Goal =
-        action(session, goal, "evaluate", "candidate_id" to candidateId, "acceptable" to acceptable)
-
-    suspend fun approve(session: Session, goal: Goal, candidateId: String): Goal =
-        action(session, goal, "approve", "candidate_id" to candidateId)
-
-    suspend fun reportChange(session: Session, goal: Goal, candidateId: String, reason: String): Goal =
-        action(session, goal, "events", "candidate_id" to candidateId, "reason" to reason)
-
-    suspend fun recordReceipt(session: Session, goal: Goal, candidateId: String, note: String): Goal =
-        action(session, goal, "receipt", "candidate_id" to candidateId, "note" to note)
-
-    private suspend fun action(
-        session: Session,
-        goal: Goal,
-        name: String,
-        vararg fields: Pair<String, Any>,
-    ): Goal = parseGoal(post("/goals/${goal.id}/$name", session, json("expected_revision" to goal.revision, *fields)))
+    suspend fun deliver(session: Session, command: PendingCommand): JSONObject =
+        JSONObject(request(command.path, session, command.payload, command.id))
 
     private suspend fun post(path: String, session: Session?, body: JSONObject): JSONObject =
         JSONObject(request(path, session, body.toString()))
 
-    private suspend fun request(path: String, session: Session?, body: String? = null): String =
+    private suspend fun request(
+        path: String,
+        session: Session?,
+        body: String? = null,
+        commandId: String? = null,
+    ): String =
         withContext(Dispatchers.IO) {
             if (endpoint.isBlank()) throw IOException("当前安装包未配置协作服务地址。")
             val connection = URI.create("${endpoint.trimEnd('/')}/v1$path").toURL().openConnection() as HttpURLConnection
@@ -112,11 +87,9 @@ class GoalApi(private val endpoint: String) {
                 connection.setRequestProperty("Accept", "application/json")
                 session?.let { connection.setRequestProperty("Authorization", "Bearer ${it.token}") }
                 if (body != null) {
-                    val retry = pendingPost?.takeIf { it.path == path && it.token == session?.token && it.body == body }
-                    val post = retry ?: PendingPost(path, session?.token, body, UUID.randomUUID().toString())
-                    pendingPost = post
+                    val key = commandId ?: sessionRequestKey(path, body)
                     connection.requestMethod = "POST"
-                    connection.setRequestProperty("Idempotency-Key", post.key)
+                    connection.setRequestProperty("Idempotency-Key", key)
                     connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     connection.doOutput = true
                     connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -124,10 +97,10 @@ class GoalApi(private val endpoint: String) {
                 val status = connection.responseCode
                 if (status in 200..299) {
                     val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    if (body != null) pendingPost = null
+                    if (body != null && commandId == null) pendingPost = null
                     response
                 } else {
-                    if (body != null && status in 400..499) pendingPost = null
+                    if (body != null && commandId == null && status in 400..499) pendingPost = null
                     val response = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     val detail = response?.let { runCatching { JSONObject(it).opt("detail") as? String }.getOrNull() }
                     throw ApiException(status, detail.orEmpty())
@@ -136,9 +109,16 @@ class GoalApi(private val endpoint: String) {
                 connection.disconnect()
             }
         }
+
+    private fun sessionRequestKey(path: String, body: String): String {
+        val current = pendingPost?.takeIf { it.path == path && it.body == body }
+            ?: PendingPost(path, body, UUID.randomUUID().toString())
+        pendingPost = current
+        return current.key
+    }
 }
 
-private fun json(vararg fields: Pair<String, Any>): JSONObject =
+internal fun json(vararg fields: Pair<String, Any>): JSONObject =
     JSONObject().apply { fields.forEach { (key, value) -> put(key, value) } }
 
 private inline fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> =
@@ -146,7 +126,7 @@ private inline fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> 
 
 private fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else getString(key)
 
-private fun parseGoal(value: JSONObject): Goal = with(value) {
+internal fun parseGoal(value: JSONObject): Goal = with(value) {
     Goal(
         id = getString("id"),
         title = getString("title"),

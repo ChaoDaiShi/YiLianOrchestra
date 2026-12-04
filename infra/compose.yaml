@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: orchestra
       POSTGRES_PASSWORD: orchestra-local
     ports:
-      - "127.0.0.1:55434:5432"
+      - "127.0.0.1:${ORCHESTRA_DB_PORT:-55434}:5432"
     volumes:
       - orchestra-db:/var/lib/postgresql/data
     healthcheck:
@@ -21,17 +21,28 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://orchestra:orchestra-local@db:5432/orchestra
     ports:
-      - "127.0.0.1:8174:8174"
+      - "127.0.0.1:${ORCHESTRA_API_PORT:-8174}:8174"
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8174/health', timeout=2).read()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
   web:
     build:
       context: ..
       dockerfile: infra/Web.Dockerfile
     ports:
-      - "127.0.0.1:8184:8080"
+      - "127.0.0.1:${ORCHESTRA_WEB_PORT:-8184}:8080"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 volumes:
   orchestra-db:

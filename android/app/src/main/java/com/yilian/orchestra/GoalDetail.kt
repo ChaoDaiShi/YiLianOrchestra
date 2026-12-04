@@ -32,6 +32,8 @@ import java.time.ZoneId
 @Composable
 internal fun GoalDetail(goal: Goal, state: OrchestraState, model: OrchestraViewModel) {
     val owner = goal.owns(state.session?.userId)
+    val outstanding = state.commands.firstOrNull { it.goalId == goal.id }
+    val canWrite = !state.busy && outstanding == null
     val proposed = goal.status == GoalStatus.PROPOSED
     val canInvite = (goal.status == GoalStatus.CREATED || proposed) &&
         goal.candidates.none { it.acceptedCount > 0 || it.rejectedCount > 0 }
@@ -57,15 +59,18 @@ internal fun GoalDetail(goal: Goal, state: OrchestraState, model: OrchestraViewM
                     Text(formatWindow(active.time), style = MaterialTheme.typography.bodyMedium)
                 }
                 if (canRecord && active != null) {
-                    Button(onClick = { dialog = "receipt" }, enabled = !state.busy) { Text("登记履约回执") }
+                    Button(onClick = { dialog = "receipt" }, enabled = canWrite) { Text("登记履约回执") }
                 }
             }
+        }
+        if (outstanding != null) {
+            item { SyncCommandCard(outstanding, state.busy, model::discardFailure) }
         }
         if (canInvite && goal.inviteCode != null) {
             item { Invitation(goal.id, goal.inviteCode) }
         }
         if (canPlan) {
-            item { Proposal(goal, state.busy) { a, b, c, d -> model.propose(goal, a, b, c, d) } }
+            item { Proposal(goal, !canWrite) { a, b, c, d -> model.propose(goal, a, b, c, d) } }
         }
         if (goal.candidates.isNotEmpty()) {
             item {
@@ -94,20 +99,20 @@ internal fun GoalDetail(goal: Goal, state: OrchestraState, model: OrchestraViewM
                 if (canEvaluate || (canReport && !candidate.invalidated)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (canEvaluate) {
-                            FilledTonalButton(enabled = !state.busy, onClick = {
+                            FilledTonalButton(enabled = canWrite, onClick = {
                                 candidateId = candidate.id
                                 dialog = "evaluate"
                             }) { Text("本机评估") }
                         }
                         if (canApprove && !candidate.myApproved) {
-                            Button(enabled = !state.busy, onClick = {
+                            Button(enabled = canWrite, onClick = {
                                 candidateId = candidate.id
                                 dialog = "approve"
                             }) { Text("确认时间") }
                         }
                     }
                     if (canReport && !candidate.invalidated) {
-                        TextButton(enabled = !state.busy, onClick = {
+                        TextButton(enabled = canWrite, onClick = {
                             candidateId = candidate.id
                             dialog = "event"
                         }) { Text("报告时间变化") }
@@ -139,7 +144,7 @@ internal fun GoalDetail(goal: Goal, state: OrchestraState, model: OrchestraViewM
     val close = { dialog = null }
     when (dialog) {
         "evaluate" -> selection?.let { candidate ->
-            EvaluationDialog(candidate, state.busyWindow, !state.busy, close) { acceptable ->
+            EvaluationDialog(candidate, state.busyWindow, canWrite, close) { acceptable ->
                 model.evaluate(goal, candidate, acceptable)
                 close()
             }
@@ -155,7 +160,7 @@ internal fun GoalDetail(goal: Goal, state: OrchestraState, model: OrchestraViewM
                     }
                 },
                 confirmButton = {
-                    TextButton(enabled = !state.busy, onClick = { model.approve(goal, candidate); close() }) {
+                    TextButton(enabled = canWrite, onClick = { model.approve(goal, candidate); close() }) {
                         Text("提交确认")
                     }
                 },
@@ -169,7 +174,7 @@ internal fun GoalDetail(goal: Goal, state: OrchestraState, model: OrchestraViewM
                 label = "变化原因",
                 confirmLabel = "报告变化",
                 close = close,
-                enabled = !state.busy,
+                enabled = canWrite,
             ) { reason ->
                 model.reportChange(goal, candidate, reason)
                 close()
@@ -181,7 +186,7 @@ internal fun GoalDetail(goal: Goal, state: OrchestraState, model: OrchestraViewM
             label = "履约说明",
             confirmLabel = "提交回执",
             close = close,
-            enabled = !state.busy,
+            enabled = canWrite,
             multiline = true,
         ) { note ->
             model.recordReceipt(goal, note)
