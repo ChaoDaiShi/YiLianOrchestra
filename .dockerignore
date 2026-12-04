@@ -1,0 +1,8 @@
+*
+!web/
+!web/**
+web/node_modules/
+web/dist/
+!infra/
+!infra/Caddyfile
+!infra/Web.Dockerfile

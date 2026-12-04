@@ -1,0 +1,11 @@
+:8080 {
+	@api path /v1/* /health
+	handle @api {
+		reverse_proxy api:8174
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

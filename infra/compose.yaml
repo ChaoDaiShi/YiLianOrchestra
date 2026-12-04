@@ -1,0 +1,37 @@
+name: yilian-orchestra
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: orchestra
+      POSTGRES_USER: orchestra
+      POSTGRES_PASSWORD: orchestra-local
+    ports:
+      - "127.0.0.1:55434:5432"
+    volumes:
+      - orchestra-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orchestra -d orchestra"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  api:
+    build:
+      context: ../server
+    environment:
+      DATABASE_URL: postgresql+psycopg://orchestra:orchestra-local@db:5432/orchestra
+    ports:
+      - "127.0.0.1:8174:8174"
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    build:
+      context: ..
+      dockerfile: infra/Web.Dockerfile
+    ports:
+      - "127.0.0.1:8184:8080"
+    depends_on:
+      - api
+volumes:
+  orchestra-db:
