@@ -1,0 +1,167 @@
+{
+  "dsl_version": "1.0",
+  "id": "mobility.departure",
+  "definition_version": 1,
+  "title": "安排出发",
+  "authority": "shared",
+  "entry": "route",
+  "inputs": {
+    "origin": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "destination": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "route_ref": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "deadline_at": {
+      "type": "timestamp",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "completion": {
+      "type": "object",
+      "visibility": "shared",
+      "source": {
+        "node_output": {
+          "node": "done",
+          "port": "results"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "route",
+      "kind": "call",
+      "capability": "cloud.travel.estimate@1",
+      "target": "cloud",
+      "args": {
+        "origin": {
+          "input": "origin"
+        },
+        "destination": {
+          "input": "destination"
+        }
+      },
+      "impact_keys": [
+        "route.changed",
+        "weather.changed"
+      ]
+    },
+    {
+      "id": "check",
+      "kind": "branch",
+      "select": {
+        "node_output": {
+          "node": "route",
+          "port": "feasible"
+        }
+      },
+      "cases": [
+        {
+          "name": "ready",
+          "equals": true
+        }
+      ],
+      "default_case": "wait_update"
+    },
+    {
+      "id": "wait_time",
+      "kind": "wait",
+      "mode": "until",
+      "until": {
+        "node_output": {
+          "node": "route",
+          "port": "depart_at"
+        }
+      },
+      "impact_keys": [
+        "route.changed"
+      ]
+    },
+    {
+      "id": "wait_change",
+      "kind": "wait",
+      "mode": "event",
+      "signal": "route.changed",
+      "correlation": {
+        "input": "route_ref"
+      },
+      "expires_at": {
+        "input": "deadline_at"
+      }
+    },
+    {
+      "id": "remind",
+      "kind": "call",
+      "capability": "local.notice.remind@1",
+      "target": "owner_device",
+      "args": {
+        "message": {
+          "literal": "已到建议出发时间"
+        }
+      }
+    },
+    {
+      "id": "recheck",
+      "kind": "call",
+      "capability": "cloud.travel.estimate@1",
+      "target": "cloud",
+      "args": {
+        "origin": {
+          "input": "origin"
+        },
+        "destination": {
+          "input": "destination"
+        }
+      },
+      "impact_keys": [
+        "route.changed",
+        "weather.changed"
+      ]
+    },
+    {
+      "id": "done",
+      "kind": "join",
+      "policy": "all_active"
+    }
+  ],
+  "edges": [
+    {
+      "from": "route",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "to": "wait_time",
+      "case": "ready"
+    },
+    {
+      "from": "check",
+      "to": "wait_change",
+      "case": "wait_update"
+    },
+    {
+      "from": "wait_time",
+      "to": "remind"
+    },
+    {
+      "from": "wait_change",
+      "to": "recheck"
+    },
+    {
+      "from": "remind",
+      "to": "done"
+    },
+    {
+      "from": "recheck",
+      "to": "done"
+    }
+  ]
+}

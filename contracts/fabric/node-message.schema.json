@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "YiLian Flow Fabric Android dispatch protocol 1.0",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "const": "1.0"
+        },
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dispatch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "graph_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "node_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+        },
+        "node_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "execution_key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kind": {
+          "const": "dispatch"
+        },
+        "capability": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]{1,79}@[1-9][0-9]*$"
+        },
+        "issuer_subject_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "participant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "not_before": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lease_expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "scope_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "args": {
+          "type": "object"
+        },
+        "grant_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "approval_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "protocol_version",
+        "message_id",
+        "run_id",
+        "dispatch_id",
+        "device_id",
+        "graph_revision",
+        "node_id",
+        "node_epoch",
+        "attempt",
+        "execution_key",
+        "kind",
+        "capability",
+        "issuer_subject_id",
+        "participant_id",
+        "not_before",
+        "lease_expires_at",
+        "scope_revision",
+        "args",
+        "grant_refs",
+        "approval_refs"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "const": "1.0"
+        },
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dispatch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "graph_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "node_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+        },
+        "node_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "execution_key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kind": {
+          "const": "ack"
+        },
+        "accepted_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "protocol_version",
+        "message_id",
+        "run_id",
+        "dispatch_id",
+        "device_id",
+        "graph_revision",
+        "node_id",
+        "node_epoch",
+        "attempt",
+        "execution_key",
+        "kind",
+        "accepted_at"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "const": "1.0"
+        },
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dispatch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "graph_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "node_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+        },
+        "node_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "execution_key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "status": {
+          "const": "succeeded"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "outputs": {
+          "type": "object"
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "protocol_version",
+        "message_id",
+        "run_id",
+        "dispatch_id",
+        "device_id",
+        "graph_revision",
+        "node_id",
+        "node_epoch",
+        "attempt",
+        "execution_key",
+        "kind",
+        "status",
+        "finished_at",
+        "outputs",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "const": "1.0"
+        },
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dispatch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "graph_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "node_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+        },
+        "node_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "execution_key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "status": {
+          "const": "failed"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "error_code": {
+          "enum": [
+            "TRANSIENT",
+            "DENIED",
+            "INVALID_INPUT",
+            "TIMEOUT",
+            "INTERNAL"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 16,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "protocol_version",
+        "message_id",
+        "run_id",
+        "dispatch_id",
+        "device_id",
+        "graph_revision",
+        "node_id",
+        "node_epoch",
+        "attempt",
+        "execution_key",
+        "kind",
+        "status",
+        "finished_at",
+        "error_code",
+        "summary",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "const": "1.0"
+        },
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dispatch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "graph_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "node_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+        },
+        "node_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "execution_key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "status": {
+          "const": "unknown"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "error_code": {
+          "const": "UNKNOWN_EFFECT"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 0,
+          "maxItems": 16,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "protocol_version",
+        "message_id",
+        "run_id",
+        "dispatch_id",
+        "device_id",
+        "graph_revision",
+        "node_id",
+        "node_epoch",
+        "attempt",
+        "execution_key",
+        "kind",
+        "status",
+        "finished_at",
+        "error_code",
+        "summary",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

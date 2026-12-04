@@ -1,0 +1,166 @@
+{
+  "dsl_version": "1.0",
+  "id": "schedule.daily",
+  "definition_version": 1,
+  "title": "整理日程",
+  "authority": "local",
+  "entry": "evaluate",
+  "inputs": {
+    "title": {
+      "type": "text",
+      "visibility": "shared"
+    },
+    "start_at": {
+      "type": "timestamp",
+      "visibility": "shared"
+    },
+    "end_at": {
+      "type": "timestamp",
+      "visibility": "shared"
+    },
+    "deadline_at": {
+      "type": "timestamp",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "completion": {
+      "type": "object",
+      "visibility": "private",
+      "source": {
+        "node_output": {
+          "node": "done",
+          "port": "results"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "evaluate",
+      "kind": "call",
+      "capability": "local.schedule.evaluate@1",
+      "target": "owner_device",
+      "args": {
+        "start_at": {
+          "input": "start_at"
+        },
+        "end_at": {
+          "input": "end_at"
+        }
+      },
+      "impact_keys": [
+        "schedule.busy.changed"
+      ]
+    },
+    {
+      "id": "check",
+      "kind": "branch",
+      "select": {
+        "node_output": {
+          "node": "evaluate",
+          "port": "acceptable"
+        }
+      },
+      "cases": [
+        {
+          "name": "available",
+          "equals": true
+        }
+      ],
+      "default_case": "busy"
+    },
+    {
+      "id": "confirm",
+      "kind": "approval",
+      "subject": "owner",
+      "summary": "将所选时段写入本机日历",
+      "targets": [
+        "insert"
+      ],
+      "expires_at": {
+        "input": "deadline_at"
+      }
+    },
+    {
+      "id": "insert",
+      "kind": "call",
+      "capability": "local.calendar.insert@1",
+      "target": "owner_device",
+      "args": {
+        "title": {
+          "input": "title"
+        },
+        "start_at": {
+          "input": "start_at"
+        },
+        "end_at": {
+          "input": "end_at"
+        }
+      },
+      "impact_keys": [
+        "schedule.busy.changed"
+      ],
+      "approval": "confirm"
+    },
+    {
+      "id": "stop",
+      "kind": "call",
+      "capability": "local.summary.record@1",
+      "target": "owner_device",
+      "args": {
+        "note": {
+          "literal": "保留待安排状态"
+        }
+      }
+    },
+    {
+      "id": "done",
+      "kind": "join",
+      "policy": "all_active"
+    },
+    {
+      "id": "decline",
+      "kind": "join",
+      "policy": "all_active"
+    }
+  ],
+  "edges": [
+    {
+      "from": "evaluate",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "to": "confirm",
+      "case": "available"
+    },
+    {
+      "from": "check",
+      "to": "decline",
+      "case": "busy"
+    },
+    {
+      "from": "confirm",
+      "to": "insert",
+      "case": "approved"
+    },
+    {
+      "from": "confirm",
+      "to": "decline",
+      "case": "rejected"
+    },
+    {
+      "from": "insert",
+      "to": "done"
+    },
+    {
+      "from": "stop",
+      "to": "done"
+    },
+    {
+      "from": "decline",
+      "to": "stop"
+    }
+  ]
+}

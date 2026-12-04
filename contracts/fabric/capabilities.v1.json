@@ -1,0 +1,328 @@
+{
+  "registry_version": 1,
+  "capabilities": {
+    "local.schedule.evaluate@1": {
+      "placement": "local",
+      "targets": [
+        "owner_device",
+        "required_devices"
+      ],
+      "risk": "L0",
+      "effect": "read",
+      "grant": "schedule.evaluate",
+      "inputs": {
+        "start_at": {
+          "type": "timestamp",
+          "visibility": "shared"
+        },
+        "end_at": {
+          "type": "timestamp",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "acceptable": {
+          "type": "boolean",
+          "visibility": "shared"
+        }
+      },
+      "aggregation": "all_true"
+    },
+    "local.calendar.insert@1": {
+      "placement": "local",
+      "targets": [
+        "owner_device"
+      ],
+      "risk": "L2",
+      "effect": "reconcile",
+      "grant": "calendar.write",
+      "inputs": {
+        "title": {
+          "type": "text",
+          "visibility": "shared"
+        },
+        "start_at": {
+          "type": "timestamp",
+          "visibility": "shared"
+        },
+        "end_at": {
+          "type": "timestamp",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "receipt_ref": {
+          "type": "reference",
+          "visibility": "shared"
+        }
+      }
+    },
+    "local.notice.remind@1": {
+      "placement": "local",
+      "targets": [
+        "owner_device"
+      ],
+      "risk": "L1",
+      "effect": "idempotent",
+      "grant": "notice.post",
+      "inputs": {
+        "message": {
+          "type": "text",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "receipt_ref": {
+          "type": "reference",
+          "visibility": "shared"
+        }
+      }
+    },
+    "local.summary.record@1": {
+      "placement": "local",
+      "targets": [
+        "owner_device"
+      ],
+      "risk": "L1",
+      "effect": "idempotent",
+      "grant": null,
+      "inputs": {
+        "note": {
+          "type": "text",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "summary": {
+          "type": "text",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.goal.prepare@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L0",
+      "effect": "read",
+      "grant": null,
+      "inputs": {
+        "intent": {
+          "type": "text",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "context": {
+          "type": "object",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.offer.normalize@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L0",
+      "effect": "read",
+      "grant": null,
+      "inputs": {
+        "context": {
+          "type": "object",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "offers": {
+          "type": "array",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.travel.estimate@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L0",
+      "effect": "read",
+      "grant": null,
+      "inputs": {
+        "origin": {
+          "type": "reference",
+          "visibility": "shared"
+        },
+        "destination": {
+          "type": "reference",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "feasible": {
+          "type": "boolean",
+          "visibility": "shared"
+        },
+        "depart_at": {
+          "type": "timestamp",
+          "visibility": "shared"
+        },
+        "route": {
+          "type": "object",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.offer.compare@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L0",
+      "effect": "read",
+      "grant": null,
+      "inputs": {
+        "inputs": {
+          "type": "object",
+          "visibility": "shared"
+        },
+        "budget_minor": {
+          "type": "integer",
+          "visibility": "shared"
+        },
+        "currency": {
+          "type": "text",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "ranking": {
+          "type": "array",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.summary.record@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L1",
+      "effect": "idempotent",
+      "grant": null,
+      "inputs": {
+        "note": {
+          "type": "text",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "summary": {
+          "type": "text",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.collaboration.candidates@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L0",
+      "effect": "read",
+      "grant": null,
+      "inputs": {
+        "window_start": {
+          "type": "timestamp",
+          "visibility": "shared"
+        },
+        "duration_min": {
+          "type": "integer",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "candidate_ref": {
+          "type": "reference",
+          "visibility": "shared"
+        },
+        "proposed_start": {
+          "type": "timestamp",
+          "visibility": "shared"
+        },
+        "proposed_end": {
+          "type": "timestamp",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.shared.confirm@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L2",
+      "effect": "idempotent",
+      "grant": "activity.confirm",
+      "inputs": {
+        "candidate_ref": {
+          "type": "reference",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "receipt_ref": {
+          "type": "reference",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.receipt.record@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L1",
+      "effect": "idempotent",
+      "grant": "activity.record",
+      "inputs": {
+        "report_ref": {
+          "type": "reference",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "evidence_ref": {
+          "type": "reference",
+          "visibility": "shared"
+        }
+      }
+    },
+    "cloud.travel.itinerary@1": {
+      "placement": "cloud",
+      "targets": [
+        "cloud"
+      ],
+      "risk": "L0",
+      "effect": "read",
+      "grant": null,
+      "inputs": {
+        "route": {
+          "type": "object",
+          "visibility": "shared"
+        },
+        "budget_minor": {
+          "type": "integer",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "itinerary": {
+          "type": "object",
+          "visibility": "shared"
+        }
+      }
+    }
+  }
+}

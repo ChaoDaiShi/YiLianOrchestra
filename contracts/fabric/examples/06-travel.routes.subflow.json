@@ -1,0 +1,50 @@
+{
+  "dsl_version": "1.0",
+  "id": "travel.routes",
+  "definition_version": 1,
+  "title": "评估单段路线",
+  "authority": "shared",
+  "entry": "estimate",
+  "inputs": {
+    "origin": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "destination": {
+      "type": "reference",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "route": {
+      "type": "object",
+      "visibility": "shared",
+      "source": {
+        "node_output": {
+          "node": "estimate",
+          "port": "route"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "estimate",
+      "kind": "call",
+      "capability": "cloud.travel.estimate@1",
+      "target": "cloud",
+      "args": {
+        "origin": {
+          "input": "origin"
+        },
+        "destination": {
+          "input": "destination"
+        }
+      },
+      "impact_keys": [
+        "route.changed"
+      ]
+    }
+  ],
+  "edges": []
+}

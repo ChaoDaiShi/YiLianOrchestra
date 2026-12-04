@@ -1,0 +1,81 @@
+{
+  "dsl_version": "1.0",
+  "id": "travel.weekend",
+  "definition_version": 1,
+  "title": "安排周末短途旅行",
+  "authority": "shared",
+  "entry": "route",
+  "inputs": {
+    "origin": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "destination": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "budget_minor": {
+      "type": "integer",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "itinerary": {
+      "type": "object",
+      "visibility": "shared",
+      "source": {
+        "node_output": {
+          "node": "build",
+          "port": "itinerary"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "route",
+      "kind": "subflow",
+      "definition": {
+        "id": "travel.routes",
+        "version": 1
+      },
+      "args": {
+        "origin": {
+          "input": "origin"
+        },
+        "destination": {
+          "input": "destination"
+        }
+      },
+      "impact_keys": [
+        "route.changed"
+      ]
+    },
+    {
+      "id": "build",
+      "kind": "call",
+      "capability": "cloud.travel.itinerary@1",
+      "target": "cloud",
+      "args": {
+        "route": {
+          "node_output": {
+            "node": "route",
+            "port": "route"
+          }
+        },
+        "budget_minor": {
+          "input": "budget_minor"
+        }
+      },
+      "impact_keys": [
+        "venue.hours.changed"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "route",
+      "to": "build"
+    }
+  ]
+}

@@ -1,0 +1,224 @@
+{
+  "dsl_version": "1.0",
+  "id": "collaboration.activity",
+  "definition_version": 1,
+  "title": "三方活动协调",
+  "authority": "shared",
+  "entry": "plan",
+  "inputs": {
+    "window_start": {
+      "type": "timestamp",
+      "visibility": "shared"
+    },
+    "duration_min": {
+      "type": "integer",
+      "visibility": "shared"
+    },
+    "activity_ref": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "deadline_at": {
+      "type": "timestamp",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "completion": {
+      "type": "object",
+      "visibility": "shared",
+      "source": {
+        "node_output": {
+          "node": "done",
+          "port": "results"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "plan",
+      "kind": "call",
+      "capability": "cloud.collaboration.candidates@1",
+      "target": "cloud",
+      "args": {
+        "window_start": {
+          "input": "window_start"
+        },
+        "duration_min": {
+          "input": "duration_min"
+        }
+      },
+      "impact_keys": [
+        "venue.availability.changed"
+      ]
+    },
+    {
+      "id": "assess",
+      "kind": "call",
+      "capability": "local.schedule.evaluate@1",
+      "target": "required_devices",
+      "args": {
+        "start_at": {
+          "node_output": {
+            "node": "plan",
+            "port": "proposed_start"
+          }
+        },
+        "end_at": {
+          "node_output": {
+            "node": "plan",
+            "port": "proposed_end"
+          }
+        }
+      },
+      "impact_keys": [
+        "member.availability.changed"
+      ]
+    },
+    {
+      "id": "check",
+      "kind": "branch",
+      "select": {
+        "node_output": {
+          "node": "assess",
+          "port": "acceptable"
+        }
+      },
+      "cases": [
+        {
+          "name": "workable",
+          "equals": true
+        }
+      ],
+      "default_case": "unavailable"
+    },
+    {
+      "id": "approve",
+      "kind": "approval",
+      "subject": "required_members",
+      "summary": "确认全部参与者共享的活动安排",
+      "targets": [
+        "share"
+      ],
+      "expires_at": {
+        "input": "deadline_at"
+      }
+    },
+    {
+      "id": "share",
+      "kind": "call",
+      "capability": "cloud.shared.confirm@1",
+      "target": "cloud",
+      "args": {
+        "candidate_ref": {
+          "node_output": {
+            "node": "plan",
+            "port": "candidate_ref"
+          }
+        }
+      },
+      "impact_keys": [
+        "venue.availability.changed"
+      ],
+      "approval": "approve"
+    },
+    {
+      "id": "wait_report",
+      "kind": "wait",
+      "mode": "event",
+      "signal": "activity.completed",
+      "correlation": {
+        "input": "activity_ref"
+      },
+      "expires_at": {
+        "input": "deadline_at"
+      }
+    },
+    {
+      "id": "verify",
+      "kind": "call",
+      "capability": "cloud.receipt.record@1",
+      "target": "cloud",
+      "args": {
+        "report_ref": {
+          "node_output": {
+            "node": "wait_report",
+            "port": "event_ref"
+          }
+        }
+      }
+    },
+    {
+      "id": "stop",
+      "kind": "call",
+      "capability": "cloud.summary.record@1",
+      "target": "cloud",
+      "args": {
+        "note": {
+          "literal": "当前目标等待重新协商"
+        }
+      }
+    },
+    {
+      "id": "done",
+      "kind": "join",
+      "policy": "all_active"
+    },
+    {
+      "id": "decline",
+      "kind": "join",
+      "policy": "all_active"
+    }
+  ],
+  "edges": [
+    {
+      "from": "plan",
+      "to": "assess"
+    },
+    {
+      "from": "assess",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "to": "approve",
+      "case": "workable"
+    },
+    {
+      "from": "check",
+      "to": "decline",
+      "case": "unavailable"
+    },
+    {
+      "from": "approve",
+      "to": "share",
+      "case": "approved"
+    },
+    {
+      "from": "approve",
+      "to": "decline",
+      "case": "rejected"
+    },
+    {
+      "from": "share",
+      "to": "wait_report"
+    },
+    {
+      "from": "wait_report",
+      "to": "verify"
+    },
+    {
+      "from": "verify",
+      "to": "done"
+    },
+    {
+      "from": "stop",
+      "to": "done"
+    },
+    {
+      "from": "decline",
+      "to": "stop"
+    }
+  ]
+}
