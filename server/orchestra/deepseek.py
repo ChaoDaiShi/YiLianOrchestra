@@ -22,7 +22,7 @@ def rewrite(text):
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": (
-                        '你只负责把用户的一句话归入日程、提醒、待办、价格比较、出发、旅行、天气、多人协作。'
+                        '你只负责把用户的一句话归入日程、提醒、待办、价格比较、出发、旅行、天气、多人协作、交通、确认订单。'
                         '输出 JSON，例如 {"normalized":"记下待办续办护照","reply":"我可以先记成待办。"}。'
                         'normalized 用清楚、短的自然语言重述，保留用户给的日期、地点、金额，绝不填造。'
                         '没有可执行意图时 normalized 为 null，reply 是简短自然的回复。'

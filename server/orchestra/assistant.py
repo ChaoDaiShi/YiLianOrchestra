@@ -1,11 +1,13 @@
 """Stateless assistant turns. Confirmation and personal persistence live in the clients."""
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from json import load
 import re
 from urllib.error import URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
+from xml.etree.ElementTree import ParseError
+from .traffic import HK_SOURCE
 
 from pydantic import AwareDatetime, BaseModel, Field
 
@@ -37,7 +39,7 @@ def chinese_number(text):
             left, right = raw.split("十")
             return str(int(digits.get(left, "1")) * 10 + int(digits.get(right, "0")))
         return "".join(digits[char] for char in raw)
-    return re.sub(r"(?<![周期])[零一二两三四五六七八九十]+(?=\s*(?:点|时|分|分钟|小时|元|月|日|号))", convert, text)
+    return re.sub(r"(?<![周期])[零一二两三四五六七八九十]+(?=\s*(?:点|时|分|分钟|小时|元|月|日|号|件|份|盒|个|瓶|本|双|袋|包|套))", convert, text)
 
 
 def date_token(token, today):
@@ -112,6 +114,12 @@ def map_link(place):
 
 
 def identify(text, raw):
+    if re.search(r"(查看|查询|我的|列出).*(订单|下单记录)", raw):
+        return "order_list"
+    if re.search(r"下单|下个单|订单确认|帮我购买|买下", raw):
+        return "order"
+    if re.search(r"实时路况|实时交通|路况|交通通告|拥堵情况", raw):
+        return "traffic"
     if re.search(r"以后.*提前|出发缓冲", raw):
         return "preference"
     if re.search(r"加入|接受邀请", raw):
@@ -295,6 +303,92 @@ def weather(text, data, now):
         return result("暂时取不到该日期的天气预报。可以稍后再查，或换一个日期。", "weather", data)
 
 
+
+def traffic_reply(text, data, now, buffer):
+    from .traffic import TrafficUnavailable, driving, hk_news, traffic_slots
+
+    data = traffic_slots(text, data)
+    trip_time = details(text, data, now)
+    arrival = at(trip_time, now)
+    if data.get("region") == "hk" and not data.get("origin") and not data.get("destination"):
+        area = data.get("area", "")
+        try:
+            news = hk_news(area)
+        except (URLError, OSError, ValueError, ParseError):
+            return result("暂时无法读取香港运输署的交通通告。可以点击来源查看或稍后再试。",
+                          "traffic", data, links=[{"label": "香港运输署交通通告", "url": HK_SOURCE}])
+        heading = "香港运输署交通通告" + (f" · {area}" if area else "")
+        rows = news["rows"]
+        lines = [f"• {row['location']} {row['title']} · {row['status']} · 通告 {row['time'].replace('T', ' ')}"
+                 for row in rows]
+        detail = "\n".join(lines) or "本次公开通告未匹配到该区域。"
+        query = "查香港" + area + "实时路况"
+        return result(heading + "\n" + detail + "\n读取于 " + news["fetched_at"][:16].replace("T", " ")
+                      + "。通告覆盖事故和交通安排。",
+                      "traffic", data, {"kind": "traffic_refresh", "label": "刷新路况", "data": {"query": query}},
+                      [{"label": "查看官方来源", "url": news["source"]}])
+    if not data.get("origin"):
+        return result("请告诉我从哪里出发。可直接发「从成都市天府广场到成都东站的实时路况」。",
+                      "traffic", {**data, "asked": "origin"})
+    if not data.get("destination"):
+        return result("要到哪里？发终点名称或详细地址即可。", "traffic", {**data, "asked": "destination"})
+    origin, destination, city = (str(data.get(name, "")) for name in ("origin", "destination", "city"))
+    try:
+        route = driving(origin, destination, city)
+    except TrafficUnavailable as error:
+        return result(str(error), "traffic", data, links=[map_link(destination)])
+    except (URLError, OSError, ValueError, KeyError):
+        return result("交通服务暂未返回可用结果，可以稍后刷新或在地图中查询路线。",
+                      "traffic", data, links=[map_link(destination)])
+    when = datetime.fromisoformat(route["fetched_at"]).astimezone(timezone(timedelta(hours=8)))
+    lines = [
+        f"{origin} → {destination}",
+        f"当前驾车预计 {route['minutes']} 分钟，约 {route['distance_meters']/1000:.1f} 公里。",
+    ]
+    if route["coverage_meters"]:
+        lines.append(f"有路况信息的路段合计 {route['coverage_meters']/1000:.1f} 公里，其中缓行或拥堵 {route['slow_meters']/1000:.1f} 公里。")
+        if route["roads"]:
+            lines.append("主要缓行路段：" + "、".join(route["roads"]) + "。")
+    else:
+        lines.append("供应方本次仅返回预计用时，分段路况暂未返回。")
+    lines.append(f"来源：高德地图 · 查询于 {when:%m-%d %H:%M}（北京时间）。")
+    if arrival and arrival > now:
+        leave = arrival - timedelta(minutes=route["minutes"] + buffer)
+        if leave > now:
+            lines.append(f"按本次路况和 {buffer} 分钟缓冲推算，建议 {leave:%m月%d日 %H:%M} 出发。出发前可再查一次。")
+            return result("\n".join(lines), "traffic", data,
+                          {"kind": "departure", "label": "设置出发提醒",
+                           "data": {"type": "reminder", "title": f"出发去{destination}", "start_at": leave.isoformat()}},
+                          [{"label": "打开高德导航", "url": route["navigation"]}])
+        lines.append("按当前预计用时与缓冲计算，已经到了建议出发时间。")
+    query = f"从{origin}到{destination}的实时路况" + (f"，城市：{city}" if city else "")
+    return result("\n".join(lines), "traffic", data,
+                  {"kind": "traffic_refresh", "label": "刷新路况", "data": {"query": query}},
+                  [{"label": "打开高德导航", "url": route["navigation"]}])
+
+
+def order_reply(text, data):
+    from .orders import OrderReview, QUESTIONS, reviewed_fields
+
+    try:
+        fields = reviewed_fields(data, text, not data)
+    except ValueError as error:
+        return result(str(error), "order", data)
+    for name, question in QUESTIONS.items():
+        if fields.get(name) in (None, ""):
+            return result(question, "order", {**fields, "asked": name})
+    review = OrderReview(**fields,
+        total_minor=fields["unit_minor"] * fields["quantity"] + fields["shipping_minor"])
+    view = review.model_dump()
+    lines = [f"订单复核 · {review.title}", f"商家：{review.merchant}",
+             f"数量：{review.quantity}　单价：¥{review.unit_minor/100:.2f}　运费：¥{review.shipping_minor/100:.2f}",
+             f"合计：¥{review.total_minor/100:.2f}（根据你填写的金额）"]
+    if review.checkout_url:
+        lines.append("结账域名：" + urlsplit(review.checkout_url).hostname)
+    else:
+        lines.append("可以补充商家的 HTTPS 结账链接，或先记录这份订单。")
+    return result("\n".join(lines), "order", fields, {"kind": "order", "label": "订单", "data": view})
+
 def turn(raw, draft, now, buffer=10, use_model=False):
     text = chinese_number(raw.strip())
     if re.fullmatch(r"(取消|算了|重新开始|不要了)[。！! ]*", text):
@@ -312,6 +406,12 @@ def turn(raw, draft, now, buffer=10, use_model=False):
             return departure(text, data, now, buffer)
         if kind == "travel":
             return travel(text, data, now)
+        if kind == "traffic":
+            return traffic_reply(text, data, now, buffer)
+        if kind == "order":
+            return order_reply(text, data)
+        if kind == "order_list":
+            return result("", action={"kind": "orders", "data": {}})
         if kind == "weather":
             return weather(text, data, now)
         if kind == "review":

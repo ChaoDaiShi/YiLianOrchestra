@@ -43,17 +43,18 @@ private data class ChatRow(
     val entryIds: List<String> = emptyList(),
     val invite: JSONObject? = null,
     val model: Boolean = false,
+    val purchase: JSONObject? = null,
 ) {
     fun encode() = JSONObject().apply {
         put("id", id); put("text", text); put("user", user); put("action", action); put("links", links)
-        put("entries", JSONArray(entryIds)); put("invite", invite); put("model", model)
+        put("entries", JSONArray(entryIds)); put("invite", invite); put("model", model); put("purchase", purchase)
     }
     companion object {
         fun decode(row: JSONObject): ChatRow {
             val ids = row.optJSONArray("entries") ?: JSONArray()
             return ChatRow(row.getString("id"), row.getString("text"), row.optBoolean("user"),
                 row.optJSONObject("action"), row.optJSONArray("links"), List(ids.length()) { ids.getString(it) },
-                row.optJSONObject("invite"), row.optBoolean("model"))
+                row.optJSONObject("invite"), row.optBoolean("model"), row.optJSONObject("purchase"))
         }
     }
 }
@@ -104,8 +105,8 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
             .putString("cloud_draft", cloudDraft?.toString()).putString("editing", editing).putInt("buffer", buffer).apply()
     }
     fun append(message: String, user: Boolean = false, action: JSONObject? = null, links: JSONArray? = null,
-               ids: List<String> = emptyList(), invite: JSONObject? = null, source: Boolean = false) {
-        rows.add(ChatRow(UUID.randomUUID().toString(), message, user, action, links, ids, invite, source))
+               ids: List<String> = emptyList(), invite: JSONObject? = null, source: Boolean = false, purchase: JSONObject? = null) {
+        rows.add(ChatRow(UUID.randomUUID().toString(), message, user, action, links, ids, invite, source, purchase))
         persist()
     }
     fun clearCards() {
@@ -183,6 +184,14 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                 cloudDraft = response.optJSONObject("draft")
                 val action = response.optJSONObject("action")
                 when (action?.optString("kind")) {
+                    "orders" -> {
+                        val owner = sync.sessions.load()
+                        val purchases = owner?.let { JSONArray(api.fabricGet(it, "/assistant/orders")) } ?: JSONArray()
+                        if (purchases.length() == 0) append("还没有确认过订单。")
+                        else for (i in 0 until minOf(purchases.length(), 8)) {
+                            append("订单复核记录", purchase = purchases.getJSONObject(i))
+                        }
+                    }
                     "collaboration" -> showRuns()
                     "review" -> review(action.getJSONObject("data").getString("day"))
                     else -> append(response.getString("text"), action = action, links = response.optJSONArray("links"), source = response.optString("source") == "deepseek")
@@ -222,6 +231,10 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
     }
     fun confirm(row: ChatRow) {
         val action = row.action ?: return
+        if (action.optString("kind") == "traffic_refresh") {
+            send(action.getJSONObject("data").getString("query"))
+            return
+        }
         work {
             val data = action.getJSONObject("data")
             when (action.getString("kind")) {
@@ -229,6 +242,11 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                     val i=rows.indexOfFirst { it.id==row.id }
                     if(i>=0) rows[i]=rows[i].copy(action=null)
                     return@work
+                }
+                "order" -> {
+                    val owner = identity()
+                    val purchase = JSONObject(api.fabricPost(owner,"/assistant/orders",data,row.id))
+                    append("已记录你的确认。接下来可到商家页面核对金额、填写配送信息并下单。",purchase=purchase)
                 }
                 "preference" -> {
                     buffer=data.getInt("buffer")
@@ -273,8 +291,21 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
             append("已开始收集 $count 位成员的可行性反馈。",action=json("kind" to "details","label" to "查看评估和审批","data" to JSONObject()))
         }
     }
+    fun merchantReport(purchase: JSONObject) {
+        work {
+            val owner = sync.sessions.load() ?: return@work
+            val id = purchase.getString("id")
+            val updated = JSONObject(api.fabricPost(owner,"/assistant/orders/$id/report",JSONObject(),UUID.randomUUID().toString()))
+            for (index in rows.indices) {
+                if (rows[index].purchase?.optString("id") == id) rows[index] = rows[index].copy(purchase = updated)
+            }
+            append("已登记你报告的商家下单结果。")
+        }
+    }
     val examples = listOf("安排日程" to "明天下午三点安排项目会，半小时","设个提醒" to "明早九点提醒我带证件",
-        "比较价格" to "比较汤面18元、套餐24元，预算20元","组织活动" to "明天下午3点和大家开读书会，1小时")
+        "比较价格" to "比较汤面18元、套餐24元，预算20元","组织活动" to "明天下午3点和大家开读书会，1小时",
+        "实时路况" to "从成都市天府广场到成都东站的实时路况，城市：成都",
+        "订单复核" to "帮我下单2盒茶叶，单价38元，运费6元，商家示例茶叶店")
     LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.animateScrollToItem(rows.size) }
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state=list, contentPadding=PaddingValues(16.dp),
@@ -301,13 +332,28 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                             if (row.model) Text("DeepSeek 理解",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                             row.action?.let { action ->
                                 Button(enabled=!busy,onClick={confirm(row)}) {
-                                    Text(if(action.optString("kind")=="details") action.optString("label") else "确认"+action.optString("label"))
+                                    Text(if(action.optString("kind") in setOf("details", "traffic_refresh")) action.optString("label") else "确认"+action.optString("label"))
                                 }
                             }
                             val links=row.links
                             if (links!=null) for(i in 0 until links.length()) {
                                 val link=links.getJSONObject(i)
                                 TextButton(onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link.getString("url"))))}) {Text(link.getString("label"))}
+                            }
+                            row.purchase?.let { purchase ->
+                                val report = purchase.optString("status") == "merchant_reported"
+                                val total = java.lang.String.format(java.util.Locale.ROOT,"%.2f",purchase.getLong("total_minor")/100.0)
+                                Text(purchase.getString("title") + " · " + purchase.getString("merchant"), fontWeight=FontWeight.SemiBold)
+                                Text(if(report) "¥$total · 用户已登记下单" else "¥$total · 等待商家结果")
+                                if (!report) {
+                                    purchase.stringOrNull("checkout_url")?.let { url ->
+                                        TextButton(onClick={
+                                            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                            catch (_: android.content.ActivityNotFoundException) { error = "设备没有可打开商家页面的浏览器。" }
+                                        }) { Text("在商家页面核对并下单") }
+                                    }
+                                    TextButton(onClick={merchantReport(purchase)},enabled=!busy) { Text("标记我已在商家下单") }
+                                }
                             }
                             row.invite?.let { invite ->
                                 val textInvite="加入活动 ${invite.getString("goal_id")} ${invite.getString("code")}"
@@ -346,6 +392,13 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                             }
                         }
                     }
+                }
+            }
+        }
+        if (rows.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                examples.takeLast(2).forEach { (label,value) ->
+                    SuggestionChip(onClick={ text=value },enabled=!busy,label={ Text(label) })
                 }
             }
         }

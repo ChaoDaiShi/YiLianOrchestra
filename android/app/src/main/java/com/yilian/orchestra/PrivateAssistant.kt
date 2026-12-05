@@ -76,7 +76,7 @@ internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now
         return PrivateReply("", operation = "preference", value = Regex("""(\d+)\s*分钟""").find(text)?.groupValues?.get(1))
     if (Regex("待办|任务").containsMatchIn(text) && Regex("完成|办完").containsMatchIn(text))
         return PrivateReply("", operation = "done", value = text.replace(Regex("帮我|把|待办|任务|标记为|完成|办完|已经"), "").trim())
-    if (Regex("协作|邀请|加入|一起|大家|多人|聚会|组织.*(会|活动)|约.*(会|饭|球)|到达|通勤|出发|路上|旅行|行程|旅游|比价|比较|预算|天气|实时路况").containsMatchIn(text))
+    if (Regex("协作|邀请|加入|下单|订单|实时路况|交通通告|一起|大家|多人|聚会|组织.*(会|活动)|约.*(会|饭|球)|到达|通勤|出发|路上|旅行|行程|旅游|比价|比较|预算|天气|实时路况").containsMatchIn(text))
         return null
     val detected = when {
         text.contains("提醒") -> "reminder"

@@ -8,10 +8,12 @@ type Draft = {kind:string; data:Values}
 type Link = {label:string; url:string}
 type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string}
 type Entry = Values & {id:string; type:string; title:string; start_at?:string; end_at?:string; done?:boolean; canceled?:boolean; notified?:boolean}
+type Purchase = {id:string; title:string; merchant:string; quantity:number; unit_minor:number; shipping_minor:number;
+    total_minor:number; checkout_url?:string|null; status:'awaiting_merchant'|'merchant_reported'}
 type Invitation = { goal:Goal; schedule:Values; started?:boolean }
 type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string }
 type Run = { run_id:string; title:string; state:string; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
-type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string }
+type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase }
 const emit = defineEmits<{ workspace:[] }>()
 const sessionKey = 'yilian-orchestra-participant'
 function load<T>(key:string, fallback:T):T {
@@ -40,6 +42,8 @@ const examples = [
   {label:'算出发时间', text:'明天上午9点到机场，路上40分钟'},
   {label:'规划旅行', text:'明天旅行，先去熊猫基地再去宽窄巷子，预算300元'},
   {label:'组织活动', text:'明天下午3点和大家开读书会，1小时'},
+  {label:'实时路况', text:'从成都市天府广场到成都东站的实时路况，城市：成都'},
+  {label:'订单复核', text:'帮我下单2盒茶叶，单价38元，运费6元，商家示例茶叶店'},
 ]
 
 const canAskModel = computed(() => history.value.at(-1)?.text.startsWith("你想安排什么？"))
@@ -126,6 +130,14 @@ async function send(value = writing.value, useModel = false) {
       else append('assistant','没有找到这项未完成的待办。你可以说「查看待办」。')
       return
     }
+    if (out.action?.kind === 'orders') {
+      const identity = actor()
+      if (!identity) { append('assistant','还没有确认过订单。'); return }
+      const saved = await request<Purchase[]>('/assistant/orders', identity)
+      if (!saved.length) append('assistant','还没有确认过订单。')
+      else for(const purchase of saved.slice(0,8)) append('assistant','订单复核记录', {purchase})
+      return
+    }
     if (out.action?.kind === 'collaboration') {
       await refreshRuns()
       append('assistant',runs.value.length ? '已读取你的协作进度。' : '还没有协作记录。你可以说「组织周五读书会」。')
@@ -169,12 +181,20 @@ function modify(item:Entry) {
 async function confirm(row:Message) {
   const action=row.action
   if(!action) return
+  if(action.kind==='traffic_refresh') {
+    await send(String(action.data.query))
+    return
+  }
   await work(async ()=>{
     if(action.kind==='save'||action.kind==='departure') {
       if(!save(action.data)){delete row.action;return}
     } else if(action.kind==='preference') {
       buffer.value=Number(action.data.buffer)
       append('assistant','已保存出发缓冲 '+buffer.value+' 分钟。')
+    } else if(action.kind==='order') {
+      const identity=await ensureActor()
+      const purchase=await request<Purchase>('/assistant/orders',identity,action.data)
+      append('assistant','已记录你的确认。接下来可到商家页面核对金额、填写配送信息并下单。',{purchase})
     } else if(action.kind==='share'||action.kind==='join') {
       const identity=await ensureActor()
       if(action.kind==='share') {
@@ -189,6 +209,17 @@ async function confirm(row:Message) {
     draft.value=null
   })
 }
+const money = (minor:number) => '¥' + (minor/100).toFixed(2)
+async function reportMerchant(item:Purchase) {
+  const identity=actor()
+  if (!identity) return
+  await work(async()=>{
+    const updated=await request<Purchase>('/assistant/orders/'+item.id+'/report',identity,{})
+    for (const row of history.value) if(row.purchase?.id===item.id) row.purchase=updated
+    append('assistant','已登记你报告的商家下单结果。')
+  })
+}
+
 function invitationText(item:Invitation) { return '加入活动 '+item.goal.id+' '+(item.goal.invite_code??'') }
 function shareLink(item:Invitation) {
   return location.origin+location.pathname+'?invite='+encodeURIComponent(item.goal.id+'.'+(item.goal.invite_code??''))
@@ -304,8 +335,17 @@ function keydown(event:KeyboardEvent) {
             <strong>{{ row.action.label }}</strong>
             <p v-if="row.action.kind==='share'||row.action.kind==='join'">确认后使用协作身份。首次会在此创建临时身份。</p>
             <div class="assistant-actions">
-              <button class="assistant-primary" type="button" :disabled="busy" @click="confirm(row)">确认{{ row.action.label }}</button>
+              <button class="assistant-primary" type="button" :disabled="busy" @click="confirm(row)">{{ row.action.kind==="traffic_refresh" ? row.action.label : "确认"+row.action.label }}</button>
               <button type="button" :disabled="busy" @click="composer?.focus()">继续修改</button>
+            </div>
+          </div>
+          <div v-if="row.purchase" class="assistant-card">
+            <strong>{{ row.purchase.title }} · {{ row.purchase.merchant }}</strong>
+            <p>{{ row.purchase.quantity }} 件 × {{ money(row.purchase.unit_minor) }}，加运费 {{ money(row.purchase.shipping_minor) }}</p>
+            <p>复核合计 {{ money(row.purchase.total_minor) }} · {{ row.purchase.status === 'merchant_reported' ? '用户已登记下单' : '等待商家结果' }}</p>
+            <div v-if="row.purchase.status==='awaiting_merchant'" class="assistant-actions">
+              <a v-if="row.purchase.checkout_url" :href="row.purchase.checkout_url" target="_blank" rel="noopener noreferrer" class="assistant-primary">在商家页面核对并下单</a>
+              <button type="button" :disabled="busy" @click="reportMerchant(row.purchase)">标记我已在商家下单</button>
             </div>
           </div>
           <div v-if="row.invite" class="assistant-card">

@@ -11,7 +11,9 @@ if errorlevel 1 (
 )
 set "FABRIC_PROVIDER_FILE="
 if exist ".local\deepseek.key" set "FABRIC_PROVIDER_FILE=-f infra/compose.deepseek.yaml"
-docker compose -f infra/compose.yaml %FABRIC_PROVIDER_FILE% up -d --build --wait --wait-timeout 120
+set "FABRIC_TRAFFIC_FILE="
+if exist ".local\amap.key" set "FABRIC_TRAFFIC_FILE=-f infra/compose.amap.yaml"
+docker compose -f infra/compose.yaml %FABRIC_PROVIDER_FILE% %FABRIC_TRAFFIC_FILE% up -d --build --wait --wait-timeout 120
 if errorlevel 1 exit /b 1
 echo Web: http://127.0.0.1:%ORCHESTRA_WEB_PORT%/
 echo API: http://127.0.0.1:%ORCHESTRA_API_PORT%/docs
