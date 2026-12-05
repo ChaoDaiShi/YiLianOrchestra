@@ -1,0 +1,364 @@
+package com.yilian.orchestra
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import java.time.Duration
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+private data class ChatRow(
+    val id: String,
+    val text: String,
+    val user: Boolean = false,
+    val action: JSONObject? = null,
+    val links: JSONArray? = null,
+    val entryIds: List<String> = emptyList(),
+    val invite: JSONObject? = null,
+    val model: Boolean = false,
+) {
+    fun encode() = JSONObject().apply {
+        put("id", id); put("text", text); put("user", user); put("action", action); put("links", links)
+        put("entries", JSONArray(entryIds)); put("invite", invite); put("model", model)
+    }
+    companion object {
+        fun decode(row: JSONObject): ChatRow {
+            val ids = row.optJSONArray("entries") ?: JSONArray()
+            return ChatRow(row.getString("id"), row.getString("text"), row.optBoolean("user"),
+                row.optJSONObject("action"), row.optJSONArray("links"), List(ids.length()) { ids.getString(it) },
+                row.optJSONObject("invite"), row.optBoolean("model"))
+        }
+    }
+}
+
+private fun PrivateDraftState.serialize() = JSONObject().apply {
+    put("kind", kind); put("title", title); put("day", day); put("clock", clock)
+    put("minutes", minutes); put("endClock", endClock)
+}
+private fun JSONObject.stringOrNull(key: String) = optString(key).takeIf { has(key) && !isNull(key) && it.isNotBlank() }
+private fun JSONObject.privateDraft() = PrivateDraftState(getString("kind"), optString("title"),
+    stringOrNull("day"), stringOrNull("clock"), optLong("minutes", 60), stringOrNull("endClock"))
+
+private fun AssistantEntry.action(): JSONObject = json("kind" to "save", "label" to when (type) {
+    "agenda" -> "保存日程"; "reminder" -> "设置提醒"; else -> "记下待办"
+}, "data" to JSONObject().apply {
+    put("type", type); put("title", title); put("start_at", startAt); put("end_at", endAt); put("details", details)
+})
+
+@Composable
+internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val sync = remember(app) { OrchestraSync.get(app) }
+    val api = remember { GoalApi(BuildConfig.API_URL) }
+    val prefs = remember(app) { app.getSharedPreferences("assistant-transcript", Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    val entries by sync.assistantDao.entries().collectAsState(initial = emptyList())
+    val modelState by model.state.collectAsState()
+    val rows = remember {
+        val data = JSONArray(prefs.getString("rows", "[]") ?: "[]")
+        mutableStateListOf<ChatRow>().apply { for (i in 0 until data.length()) add(ChatRow.decode(data.getJSONObject(i))) }
+    }
+    var privateDraft by remember { mutableStateOf(prefs.getString("private_draft", null)?.let { JSONObject(it).privateDraft() }) }
+    var cloudDraft by remember { mutableStateOf(prefs.getString("cloud_draft", null)?.let(::JSONObject)) }
+    var editing by remember { mutableStateOf(prefs.getString("editing", null)) }
+    var buffer by remember { mutableIntStateOf(prefs.getInt("buffer", 10)) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val list = rememberLazyListState()
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) error = "提醒已保存。系统通知关闭时，无法弹出到期通知。"
+    }
+
+    fun persist() {
+        prefs.edit().putString("rows", JSONArray().apply { rows.forEach { put(it.encode()) } }.toString())
+            .putString("private_draft", privateDraft?.serialize()?.toString())
+            .putString("cloud_draft", cloudDraft?.toString()).putString("editing", editing).putInt("buffer", buffer).apply()
+    }
+    fun append(message: String, user: Boolean = false, action: JSONObject? = null, links: JSONArray? = null,
+               ids: List<String> = emptyList(), invite: JSONObject? = null, source: Boolean = false) {
+        rows.add(ChatRow(UUID.randomUUID().toString(), message, user, action, links, ids, invite, source))
+        persist()
+    }
+    fun clearCards() {
+        for (index in rows.indices) if (rows[index].action != null) rows[index] = rows[index].copy(action = null)
+    }
+    fun work(task: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            try { task() }
+            catch (exception: CancellationException) { throw exception }
+            catch (exception: Exception) { error = exception.message ?: "服务暂不可用，请重试。" }
+            finally { busy = false; persist() }
+        }
+    }
+    suspend fun identity(): Session = sync.sessions.load() ?: sync.startSession("助手用户").also(model::assistantSession)
+    fun isActive(item: AssistantEntry) = item.status == "active" || item.status == "permission"
+    fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
+    suspend fun review(day: String) {
+        val matching = sync.assistantDao.entries().first().filter { item -> isActive(item) &&
+            (item.startAt?.let(::localDate) == day || item.startAt == null && item.type == "task") }
+        val previous = sync.fabricDao.agenda().first().filter { localDate(it.startAt) == day }
+        val minutes = matching.filter { it.type == "agenda" && it.startAt != null && it.endAt != null }.sumOf {
+            Duration.between(OffsetDateTime.parse(it.startAt), OffsetDateTime.parse(it.endAt)).toMinutes()
+        }
+        val summary = if (matching.isEmpty() && previous.isEmpty()) "$day 暂无安排。" else "$day 有 ${matching.size + previous.size} 项安排。" +
+            (if (minutes >= 240) " 已安排较多，可留出转场或休息时间。" else "")
+        val old = previous.joinToString("\n") { "• ${it.title} ${formatTime(OffsetDateTime.parse(it.startAt))}" }
+        append(summary + if(old.isBlank()) "" else "\n" + old, ids = matching.map { it.id })
+    }
+    suspend fun showRuns() {
+        val actor = sync.sessions.load()
+        if (actor == null) { append("还没有协作记录。你可以说「组织周五读书会」。"); return }
+        val data = JSONArray(api.fabricGet(actor, "/workflow-runs"))
+        if (data.length() == 0) { append("目前没有开始运行的协作。"); return }
+        val labels = mapOf("WAITING" to "等待参与", "SUCCEEDED" to "已完成", "BLOCKED" to "待处理", "PAUSED" to "已暂停", "CANCELLED" to "已取消")
+        val rows = List(data.length()) {
+            val item = data.getJSONObject(it)
+            "• ${item.getString("title")} · ${labels[item.getString("state")] ?: "进行中"}"
+        }
+        append("当前协作进度\n" + rows.joinToString("\n"), action=json("kind" to "details", "label" to "查看评估和审批", "data" to JSONObject()))
+    }
+    fun send(input: String = text, allowModel: Boolean = false) {
+        val message = input.trim()
+        if (message.isBlank() || busy) return
+        text = ""
+        work {
+            append(message, user = true)
+            val local = if (allowModel) null else privateAssistantTurn(message, privateDraft, OffsetDateTime.now())
+            if (local != null) {
+                clearCards()
+                cloudDraft = null
+                privateDraft = local.draft
+                if (local.draft == null) editing = null
+                when (local.operation) {
+                    "review" -> review(local.value ?: LocalDate.now().toString())
+                    "done" -> {
+                        val item = sync.assistantDao.entries().first().find { it.type == "task" && isActive(it) && !local.value.isNullOrBlank() && it.title.contains(local.value) }
+                        if (item == null) append("没有找到这项未完成的待办。你可以说「查看待办」。")
+                        else { sync.assistantDao.save(item.copy(status="done")); append("已完成「${item.title}」。") }
+                    }
+                    "preference" -> if (local.value == null) append("请告诉我具体分钟数，例如「以后出发提前15分钟」。") else {
+                        val minutes = local.value.toIntOrNull()?.coerceIn(0,180) ?: 10
+                        append("将默认出发缓冲设为 $minutes 分钟。", action=json("kind" to "preference","label" to "保存偏好","data" to json("buffer" to minutes)))
+                    }
+                    else -> append(local.text, action = local.action?.action())
+                }
+            } else {
+                val body = json("text" to message, "now" to apiTime(OffsetDateTime.now()), "buffer" to buffer, "use_model" to allowModel)
+                cloudDraft?.let { body.put("draft", it) }
+                val response = api.assistantTurn(body)
+                clearCards()
+                privateDraft = null
+                cloudDraft = response.optJSONObject("draft")
+                val action = response.optJSONObject("action")
+                when (action?.optString("kind")) {
+                    "collaboration" -> showRuns()
+                    "review" -> review(action.getJSONObject("data").getString("day"))
+                    else -> append(response.getString("text"), action = action, links = response.optJSONArray("links"), source = response.optString("source") == "deepseek")
+                }
+            }
+        }
+    }
+    suspend fun save(data: JSONObject): Boolean {
+        val item = AssistantEntry(editing ?: UUID.randomUUID().toString(), data.getString("type"),
+            data.getString("title"), data.stringOrNull("start_at"), data.stringOrNull("end_at"), data.optString("details"))
+        if (item.type == "agenda" && item.startAt != null && item.endAt != null) {
+            val start = OffsetDateTime.parse(item.startAt)
+            val end = OffsetDateTime.parse(item.endAt)
+            if (!isLocallyAvailable(TimeWindow(start,end), modelState.busyWindow)) {
+                append("这个时间与本机忙碌时段重叠。换个时间，我再帮你检查。")
+                return false
+            }
+            fun intersects(a:String,b:String) = start.isBefore(OffsetDateTime.parse(b)) && OffsetDateTime.parse(a).isBefore(end)
+            val overlap = sync.assistantDao.entries().first().firstOrNull {
+                it.id != item.id && it.type == "agenda" && isActive(it) && it.startAt != null && it.endAt != null && intersects(it.startAt,it.endAt)
+            }?.title ?: sync.fabricDao.agenda().first().firstOrNull { intersects(it.startAt,it.endAt) }?.title
+            if (overlap != null) {
+                append("这个时间与「$overlap」重叠。告诉我另一个时间。")
+                return false
+            }
+        }
+        sync.assistantDao.save(item)
+        if (item.type == "reminder") {
+            AssistantReminder.update(context,item)
+            if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                permissions.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        editing = null
+        append("已保存「${item.title}」。",ids=listOf(item.id))
+        return true
+    }
+    fun confirm(row: ChatRow) {
+        val action = row.action ?: return
+        work {
+            val data = action.getJSONObject("data")
+            when (action.getString("kind")) {
+                "save", "departure" -> if (!save(data)) {
+                    val i=rows.indexOfFirst { it.id==row.id }
+                    if(i>=0) rows[i]=rows[i].copy(action=null)
+                    return@work
+                }
+                "preference" -> {
+                    buffer=data.getInt("buffer")
+                    append("已保存出发缓冲 $buffer 分钟。")
+                }
+                "details" -> { openFabric(); return@work }
+                "share" -> {
+                    val actor=identity()
+                    val created=JSONObject(api.fabricPost(actor,"/goals",json("title" to data.getString("title")), row.id))
+                    val invite=json("goal_id" to created.getString("id"),"code" to created.getString("invite_code"),"schedule" to data)
+                    append("邀请已生成。参与者加入后，再开始协调。",invite=invite)
+                }
+                "join" -> {
+                    val actor=identity()
+                    val goal=data.getString("goal_id")
+                    api.fabricPost(actor,"/goals/$goal/join",json("expected_revision" to 0,"invite_code" to data.getString("invite_code")),row.id)
+                    append("你已加入活动。可以说「查看协作进度」。")
+                }
+            }
+            val i=rows.indexOfFirst { it.id==row.id }
+            if(i>=0) rows[i]=rows[i].copy(action=null)
+            if (action.getString("kind") != "details") { privateDraft=null; cloudDraft=null }
+        }
+    }
+    fun begin(row: ChatRow) {
+        val invite=row.invite?:return
+        work {
+            val actor=identity()
+            val id=invite.getString("goal_id")
+            val goal=api.snapshot(actor,id)
+            val count=goal.getJSONArray("participants").length()
+            if (count<2) {append("目前只有你。至少一位参与者加入后，再开始协调。");return@work}
+            val schedule=invite.getJSONObject("schedule")
+            val start=OffsetDateTime.parse(schedule.getString("start_at"))
+            api.fabricPost(actor,"/workflow-runs",json("goal_id" to id,
+                "definition" to json("id" to "collaboration.activity","version" to 1),
+                "inputs" to json("window_start" to apiTime(start),"duration_min" to schedule.getInt("duration_min"),
+                    "activity_ref" to id,"deadline_at" to apiTime(start.plusDays(1)))),UUID.nameUUIDFromBytes((row.id+"-start").toByteArray()).toString())
+            invite.put("started",true)
+            val i=rows.indexOfFirst { it.id==row.id }
+            if(i>=0) rows[i]=rows[i].copy(invite=JSONObject(invite.toString()))
+            append("已开始收集 $count 位成员的可行性反馈。",action=json("kind" to "details","label" to "查看评估和审批","data" to JSONObject()))
+        }
+    }
+    val examples = listOf("安排日程" to "明天下午三点安排项目会，半小时","设个提醒" to "明早九点提醒我带证件",
+        "比较价格" to "比较汤面18元、套餐24元，预算20元","组织活动" to "明天下午3点和大家开读书会，1小时")
+    LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.animateScrollToItem(rows.size) }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state=list, contentPadding=PaddingValues(16.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            item {
+                Text("今天想安排什么？",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                Text("说说你的计划，我来帮你理清并安排。",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(rows.isEmpty()) {
+                    examples.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                            pair.forEach { (title,value) -> SuggestionChip(onClick={text=value},label={Text(title)}) }
+                        }
+                    }
+                }
+            }
+            items(rows,key={it.id}) { row ->
+                val colors=MaterialTheme.colorScheme
+                Box(Modifier.fillMaxWidth(),contentAlignment=if(row.user) Alignment.CenterEnd else Alignment.CenterStart) {
+                    Surface(shape=RoundedCornerShape(16.dp),color=if(row.user) colors.primary else colors.surface,
+                        contentColor=if(row.user) colors.onPrimary else colors.onSurface,
+                        modifier=Modifier.fillMaxWidth(if (row.user) 0.79f else 0.94f)) {
+                        Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Text(row.text)
+                            if (row.model) Text("DeepSeek 理解",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                            row.action?.let { action ->
+                                Button(enabled=!busy,onClick={confirm(row)}) {
+                                    Text(if(action.optString("kind")=="details") action.optString("label") else "确认"+action.optString("label"))
+                                }
+                            }
+                            val links=row.links
+                            if (links!=null) for(i in 0 until links.length()) {
+                                val link=links.getJSONObject(i)
+                                TextButton(onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link.getString("url"))))}) {Text(link.getString("label"))}
+                            }
+                            row.invite?.let { invite ->
+                                val textInvite="加入活动 ${invite.getString("goal_id")} ${invite.getString("code")}"
+                                Text(textInvite, style=MaterialTheme.typography.bodySmall)
+                                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    TextButton(onClick={
+                                        context.getSystemService(ClipboardManager::class.java)
+                                            .setPrimaryClip(ClipData.newPlainText("活动邀请",textInvite))
+                                        append("已复制邀请。")
+                                    }) {Text("复制邀请")}
+                                    if(!invite.optBoolean("started")) TextButton(onClick={begin(row)},enabled=!busy) {Text("开始协调")}
+                                }
+                            }
+                            row.entryIds.mapNotNull { id -> entries.find { it.id==id } }.forEach { item ->
+                                Text(item.title,fontWeight=FontWeight.SemiBold)
+                                item.startAt?.let { Text(formatTime(OffsetDateTime.parse(it)),style=MaterialTheme.typography.labelMedium) }
+                                if(isActive(item)) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    if(item.type=="task") TextButton(onClick={work {
+                                        sync.assistantDao.save(item.copy(status="done"))
+                                        append("已完成「${item.title}」。")
+                                    }}) {Text("完成待办")}
+                                    if(item.type in setOf("agenda","reminder")) TextButton(onClick={
+                                        clearCards(); editing=item.id; cloudDraft=null
+                                        val minutes=if(item.startAt!=null && item.endAt!=null)
+                                            Duration.between(OffsetDateTime.parse(item.startAt),OffsetDateTime.parse(item.endAt)).toMinutes() else 60L
+                                        privateDraft=PrivateDraftState(item.type,item.title,minutes=minutes)
+                                        append("「${item.title}」改到什么时候？")
+                                    }) {Text("修改")}
+                                    TextButton(onClick={work {
+                                        val canceled=item.copy(status="canceled")
+                                        sync.assistantDao.save(canceled)
+                                        if(item.type=="reminder") AssistantReminder.update(context,canceled)
+                                        append("已取消「${item.title}」。")
+                                    }}) {Text("取消安排")}
+                                } else Text(if(item.status=="done") "已完成" else "已取消",style=MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val current=rows.lastOrNull()
+        val previous=rows.lastOrNull { it.user }
+        if(current != null && current.text.startsWith("你想安排什么？") && previous != null) {
+            TextButton(enabled=!busy,onClick={send(previous.text,true)}) {Text("用 DeepSeek 理解这句话")}
+        }
+        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=16.dp))
+        Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(11.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(text,{text=it},Modifier.weight(1f),label={Text("说说你想做的事")},maxLines=3)
+            Button(onClick={send()},enabled=!busy&&text.isNotBlank()) {Text(if(busy) "处理中" else "发送")}
+        }
+    }
+}

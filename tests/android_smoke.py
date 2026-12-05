@@ -57,6 +57,7 @@ def verify(device, *, local_only, cloud_only):
     title = "OrchestraSharedQA"
     if not cloud_only:
         device.start()
+        device.tap("目标")
         device.text("目标工作台")
         device.tap("写下目标")
         device.input(draft)
@@ -64,6 +65,7 @@ def verify(device, *, local_only, cloud_only):
         device.text(draft)
         device.command("shell", "am", "force-stop", PACKAGE)
         device.start()
+        device.tap("目标")
         device.text(draft)
         print("PASS Android draft survives a process restart", flush=True)
         device.tap("本机")

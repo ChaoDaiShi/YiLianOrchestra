@@ -1,0 +1,118 @@
+package com.yilian.orchestra
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.OffsetDateTime
+
+internal data class PrivateDraftState(
+    val kind: String,
+    val title: String = "",
+    val day: String? = null,
+    val clock: String? = null,
+    val minutes: Long = 60,
+    val endClock: String? = null,
+)
+
+internal data class PrivateReply(
+    val text: String,
+    val draft: PrivateDraftState? = null,
+    val action: AssistantEntry? = null,
+    val operation: String? = null,
+    val value: String? = null,
+)
+
+private val clockPattern = Regex("""(上午|中午|下午|晚上|早上|凌晨)?\s*(\d{1,2})(?:[:：](\d{2})|[点时](?:(半)|(\d{1,2})分?)?)""")
+private val dayPattern = Regex("""\d{4}-\d{1,2}-\d{1,2}|\d{1,2}月\d{1,2}[日号]|今天|明早|明晚|明天|后天|(?:下)?(?:周|星期)[一二三四五六日天]""")
+private val durationPattern = Regex("""(\d+(?:\.\d+)?)\s*(分钟|小时)""")
+private val chinese = Regex("""(?<![周星期])[零一二两三四五六七八九十]+(?=\s*(?:点|时|分|元|月|日|号))""")
+
+internal fun normalizedAssistantText(raw: String): String =
+    chinese.replace(raw.trim()) { match ->
+        val digits = "零一二三四五六七八九"
+        val value = match.value.replace("两", "二")
+        fun number(part: String, fallback: Int) = if (part.isEmpty()) fallback else digits.indexOf(part[0])
+        if (!value.contains('十')) value.map { digits.indexOf(it) }.joinToString("")
+        else (number(value.substringBefore('十'), 1) * 10 + number(value.substringAfter('十'), 0)).toString()
+    }.replace("明早", "明天早上").replace("明晚", "明天晚上")
+
+internal fun assistantDay(token: String, today: LocalDate): LocalDate = when (token) {
+    "今天" -> today
+    "明天" -> today.plusDays(1)
+    "后天" -> today.plusDays(2)
+    else -> when {
+        token.contains("周") || token.contains("星期") -> {
+            val index = "一二三四五六日".indexOf(token.last().let { if (it == '天') '日' else it })
+            val weekday = DayOfWeek.of(index + 1).value
+            val delta = if (token.startsWith("下")) 7 - today.dayOfWeek.value + weekday else (weekday - today.dayOfWeek.value + 7) % 7
+            today.plusDays(delta.toLong())
+        }
+        else -> {
+            val parts = Regex("""\d+""").findAll(token).map { it.value.toInt() }.toList()
+            if (parts.size == 3) LocalDate.of(parts[0], parts[1], parts[2]) else LocalDate.of(today.year, parts[0], parts[1])
+        }
+    }
+}
+
+internal fun assistantClock(match: MatchResult, inherited: String? = null): Pair<LocalTime, String?> {
+    val period = match.groups[1]?.value ?: inherited
+    var hour = match.groupValues[2].toInt()
+    if (period in listOf("中午", "下午", "晚上") && hour < if (period == "中午") 11 else 12) hour += 12
+    if (period == "凌晨" && hour == 12) hour = 0
+    val minute = if (match.groups[4] != null) 30 else
+        (match.groups[3]?.value ?: match.groups[5]?.value ?: "0").toInt()
+    return LocalTime.of(hour, minute) to period
+}
+
+internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now: OffsetDateTime): PrivateReply? {
+    val text = normalizedAssistantText(raw)
+    if (Regex("^(取消|算了|重新开始)[。！! ]*$").matches(text)) return PrivateReply("好的，已清除这次草案。", operation = "clear")
+    val review = Regex("(今天|明天|后天).*(有什么|安排吗|忙不忙|有什么事)|查看.*(安排|待办|提醒)|生活节奏|回顾今天")
+    if (review.containsMatchIn(text)) {
+        val day = dayPattern.find(text)?.value?.let { assistantDay(it, now.toLocalDate()) } ?: now.toLocalDate()
+        return PrivateReply("", operation = "review", value = day.toString())
+    }
+    if (Regex("以后.*提前|出发缓冲").containsMatchIn(text))
+        return PrivateReply("", operation = "preference", value = Regex("""(\d+)\s*分钟""").find(text)?.groupValues?.get(1))
+    if (Regex("待办|任务").containsMatchIn(text) && Regex("完成|办完").containsMatchIn(text))
+        return PrivateReply("", operation = "done", value = text.replace(Regex("帮我|把|待办|任务|标记为|完成|办完|已经"), "").trim())
+    if (Regex("协作|邀请|加入|一起|大家|多人|聚会|组织.*(会|活动)|约.*(会|饭|球)|到达|通勤|出发|路上|旅行|行程|旅游|比价|比较|预算|天气|实时路况").containsMatchIn(text))
+        return null
+    val detected = when {
+        text.contains("提醒") -> "reminder"
+        Regex("待办|记下|记一下").containsMatchIn(text) -> "task"
+        Regex("安排|日程|开会|会议|上课|预约").containsMatchIn(text) -> "agenda"
+        else -> null
+    } ?: previous?.kind ?: return null
+    var state = previous?.takeIf { it.kind == detected } ?: PrivateDraftState(detected)
+    return try {
+        val day = dayPattern.find(text)?.value?.let { assistantDay(it, now.toLocalDate()).toString() }
+        val clocks = clockPattern.findAll(text).take(2).toList()
+        val first = clocks.getOrNull(0)?.let { assistantClock(it) }
+        val second = clocks.getOrNull(1)?.let { assistantClock(it, first?.second) }
+        val duration = durationPattern.find(text)?.let {
+            (it.groupValues[1].toDouble() * if (it.groupValues[2] == "小时") 60 else 1).toLong()
+        } ?: if (text.contains("半小时")) 30 else state.minutes
+        val title = if (state.title.isNotBlank()) state.title else {
+            val clean = dayPattern.replace(clockPattern.replace(durationPattern.replace(text, ""), ""), "").replace("半小时", "")
+            clean.trim().replace(Regex("^(?:请|帮我|给我|我想|我要|提醒我|提醒|安排|添加待办|待办|记个待办|记下|记一下|创建)+"), "")
+                .trim(' ', '，', '。', '、', '：', ':').take(80)
+        }
+        state = state.copy(title = title, day = day ?: state.day, clock = first?.first?.toString() ?: state.clock,
+            minutes = duration.coerceIn(1, 1440), endClock = if (first != null) second?.first?.toString() else state.endClock)
+        if (title.isBlank()) return PrivateReply("这件事叫什么？", state)
+        if (detected == "task" && state.clock == null)
+            return PrivateReply("记下待办「$title」。",state,AssistantEntry("", detected, title))
+        val time = state.clock ?: return PrivateReply("安排在什么时候？例如「明天下午三点，半小时」。", state)
+        val localDay = state.day?.let(LocalDate::parse) ?: now.toLocalDate()
+        val start = OffsetDateTime.of(localDay, LocalTime.parse(time), now.offset)
+        if (!start.isAfter(now)) return PrivateReply("这个时间已经过去。请告诉我下一个日期和时间。",state.copy(clock=null))
+        val end = if (detected == "agenda") state.endClock?.let { OffsetDateTime.of(localDay, LocalTime.parse(it), now.offset) }
+            ?: start.plusMinutes(state.minutes) else null
+        if (end != null && !end.isAfter(start)) return PrivateReply("结束时间需要晚于开始时间。",state.copy(endClock=null))
+        val line = "「$title」\n${formatTime(start)}" + (end?.let { " 至 ${formatTime(it)}" } ?: "")
+        PrivateReply(line,state,AssistantEntry("",detected,title,apiTime(start),end?.let(::apiTime)))
+    } catch (_: java.time.DateTimeException) {
+        PrivateReply("时间格式无法识别。可以试试「明天下午三点」。", state)
+    }
+}

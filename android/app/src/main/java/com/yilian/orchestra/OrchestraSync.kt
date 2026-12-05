@@ -26,6 +26,7 @@ internal class OrchestraSync private constructor(private val context: Context) {
     private val remote = GoalApi(endpoint)
     val privateDao = db.privateDao()
     val fabricDao = db.fabricDao()
+    val assistantDao = db.assistantDao()
     val sessions = SessionStore(context, endpoint)
 
     fun profile(session: Session) = "$endpoint/${session.userId}"

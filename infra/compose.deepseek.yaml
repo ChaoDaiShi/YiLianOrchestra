@@ -1,0 +1,9 @@
+services:
+  api:
+    environment:
+      FABRIC_DEEPSEEK_KEY_FILE: /run/secrets/fabric_deepseek
+    secrets:
+      - fabric_deepseek
+secrets:
+  fabric_deepseek:
+    file: ../.local/deepseek.key

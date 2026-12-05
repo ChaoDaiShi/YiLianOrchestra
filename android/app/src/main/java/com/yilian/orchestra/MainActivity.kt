@@ -76,6 +76,7 @@ private fun OrchestraApp(model: OrchestraViewModel) {
     val state by model.state.collectAsStateWithLifecycle()
     val detail = state.detail
     var localPage by rememberSaveable { mutableStateOf(false) }
+    var assistantPage by rememberSaveable { mutableStateOf(true) }
     var fabricPage by rememberSaveable { mutableStateOf(false) }
     val messages = remember { SnackbarHostState() }
     LaunchedEffect(state.message) { state.message?.let { messages.showSnackbar(it); model.clearMessage() } }
@@ -91,7 +92,7 @@ private fun OrchestraApp(model: OrchestraViewModel) {
                     if (detail != null) TextButton(onClick = model::leaveGoal) { Text("返回") }
                 },
                 actions = {
-                    if (state.session != null && !localPage && !fabricPage) {
+                    if (state.session != null && !localPage && !fabricPage && !assistantPage) {
                         TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
                     }
                 },
@@ -101,20 +102,26 @@ private fun OrchestraApp(model: OrchestraViewModel) {
         bottomBar = {
             if (detail == null) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(
-                    selected = !localPage && !fabricPage,
-                    onClick = { localPage = false; fabricPage = false },
+                    selected = assistantPage,
+                    onClick = { assistantPage = true; localPage = false; fabricPage = false },
+                    icon = { TabMark(centered = true) },
+                    label = { Text("助手") },
+                )
+                NavigationBarItem(
+                    selected = !localPage && !fabricPage && !assistantPage,
+                    onClick = { localPage = false; fabricPage = false; assistantPage = false },
                     icon = { TabMark(centered = true) },
                     label = { Text("目标") },
                 )
                 NavigationBarItem(
                     selected = localPage,
-                    onClick = { localPage = true; fabricPage = false },
+                    onClick = { localPage = true; fabricPage = false; assistantPage = false },
                     icon = { TabMark(centered = false) },
                     label = { Text("本机") },
                 )
                 NavigationBarItem(
                     selected = fabricPage,
-                    onClick = { localPage = false; fabricPage = true },
+                    onClick = { localPage = false; fabricPage = true; assistantPage = false },
                     icon = { TabMark(centered = false) },
                     label = { Text("流程") },
                 )
@@ -125,6 +132,7 @@ private fun OrchestraApp(model: OrchestraViewModel) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when {
                 detail != null -> GoalDetail(detail, state, model)
+                assistantPage -> AssistantPane(model) { assistantPage = false; fabricPage = true }
                 fabricPage -> FabricPane(state.session, state.busyWindow)
                 localPage -> LocalSchedule(state, model)
                 else -> GoalsHome(state, model)

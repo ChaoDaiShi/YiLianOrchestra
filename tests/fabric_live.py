@@ -27,6 +27,7 @@ def verify(options):
     device = Device(options.adb, options.serial) if options.adb else None
     if device:
         device.start()
+        tap(device, "目标")
         if "设置协作身份" in [node.get("text") for node in device.nodes()]:
             tap(device, "设置协作身份")
             device.input("FabricPhone" + suffix)

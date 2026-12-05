@@ -61,6 +61,10 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal fun assistantSession(session: Session) {
+        mutableState.update { it.copy(session = session) }
+    }
+
     fun clearMessage() = mutableState.update { it.copy(message = null) }
 
     fun startSession(name: String) = perform {

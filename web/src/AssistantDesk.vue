@@ -1,0 +1,388 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { api, ApiError, request, type Goal, type Session } from './api'
+
+type Values = Record<string, unknown>
+type Action = {kind:string; label?:string; data:Values}
+type Draft = {kind:string; data:Values}
+type Link = {label:string; url:string}
+type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string}
+type Entry = Values & {id:string; type:string; title:string; start_at?:string; end_at?:string; done?:boolean; canceled?:boolean; notified?:boolean}
+type Invitation = { goal:Goal; schedule:Values; started?:boolean }
+type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string }
+type Run = { run_id:string; title:string; state:string; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
+type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string }
+const emit = defineEmits<{ workspace:[] }>()
+const sessionKey = 'yilian-orchestra-participant'
+function load<T>(key:string, fallback:T):T {
+  const item = localStorage.getItem('yilian-assistant-'+key)
+  try { return item ? JSON.parse(item) as T : fallback } catch { return fallback }
+}
+
+const history = ref<Message[]>(load('transcript', []))
+const entries = ref<Entry[]>(load('entries', []))
+const draft = ref<Draft|null>(load('draft', null))
+const buffer = ref<number>(load('buffer', 10))
+const editing = ref<string|null>(load('editing', null))
+const writing = ref('')
+const busy = ref(false)
+const error = ref('')
+const runs = ref<Run[]>([])
+const changeTarget = ref('')
+const changeType = ref('venue.availability.changed')
+const repairs = ref<Record<string,{ preview_id:string; affected:string[]; retained:string[]; blocked_nodes:string[] }>>({})
+const scrollAnchor = ref<HTMLElement|null>(null)
+const composer = ref<HTMLTextAreaElement|null>(null)
+const examples = [
+  {label:'安排日程', text:'明天下午三点安排项目会，半小时'},
+  {label:'设个提醒', text:'明早九点提醒我带证件'},
+  {label:'比较价格', text:'比较汤面18元、套餐24元，预算20元'},
+  {label:'算出发时间', text:'明天上午9点到机场，路上40分钟'},
+  {label:'规划旅行', text:'明天旅行，先去熊猫基地再去宽窄巷子，预算300元'},
+  {label:'组织活动', text:'明天下午3点和大家开读书会，1小时'},
+]
+
+const canAskModel = computed(() => history.value.at(-1)?.text.startsWith("你想安排什么？"))
+const active = computed(() => [...history.value].reverse().find(row => row.action)?.id)
+const stateLabel:Record<string,string> = {READY:'准备中',WAITING:'等待参与',RUNNING:'进行中',PAUSED:'已暂停',BLOCKED:'待处理',SUCCEEDED:'已完成',CANCELLED:'已取消'}
+
+watch(history, value => {
+  localStorage.setItem('yilian-assistant-transcript', JSON.stringify(value))
+  void nextTick(() => scrollAnchor.value?.scrollIntoView({block:'end'}))
+}, {deep:true})
+watch(entries, value => localStorage.setItem('yilian-assistant-entries', JSON.stringify(value)), {deep:true})
+watch(draft, value => localStorage.setItem('yilian-assistant-draft', JSON.stringify(value)), {deep:true})
+watch(buffer, value => localStorage.setItem('yilian-assistant-buffer', JSON.stringify(value)))
+watch(editing, value => localStorage.setItem('yilian-assistant-editing', JSON.stringify(value)))
+
+const uid = () => globalThis.crypto.randomUUID()
+function append(role:Message['role'], text:string, rest:Partial<Message> = {}) {
+  history.value.push({id:uid(), role, text, ...rest})
+}
+function actor():Session|null {
+  try { return JSON.parse(sessionStorage.getItem(sessionKey) ?? localStorage.getItem(sessionKey) ?? 'null') as Session|null }
+  catch { return null }
+}
+async function ensureActor() {
+  const current = actor()
+  if (current) return current
+  const added = await api.createSession('助手用户')
+  sessionStorage.setItem(sessionKey, JSON.stringify(added))
+  localStorage.setItem(sessionKey, JSON.stringify(added))
+  return added
+}
+function dateLine(value?:string) {
+  if (!value) return ''
+  return new Intl.DateTimeFormat('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value))
+}
+function localDay(value:string) {
+  const date = new Date(value)
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-')
+}
+function now() {
+  const date = new Date()
+  const offset = -date.getTimezoneOffset()
+  const signed = (offset >= 0 ? '+' : '-') + String(Math.floor(Math.abs(offset)/60)).padStart(2,'0') + ':' + String(Math.abs(offset)%60).padStart(2,'0')
+  return new Date(date.getTime() + offset*60000).toISOString().slice(0,19)+signed
+}
+function clearCards() { for(const row of history.value) delete row.action }
+function selectExample(text:string) { writing.value = text; void nextTick(() => composer.value?.focus()) }
+async function work(action:()=>Promise<void>) {
+  if(busy.value) return
+  busy.value = true
+  error.value = ''
+  try { await action() }
+  catch(e) { error.value = e instanceof Error && e.message ? e.message : '服务暂不可用，请稍后重试。' }
+  finally { busy.value = false }
+}
+async function refreshRuns() {
+  const identity = actor()
+  runs.value = identity ? await request<Run[]>('/workflow-runs', identity) : []
+}
+function review(day:string) {
+  const visible = entries.value.filter(item => !item.canceled && !item.done &&
+    (item.start_at ? localDay(item.start_at) === day : item.type === 'task'))
+  visible.sort((a,b) => (a.start_at ?? 'z').localeCompare(b.start_at ?? 'z'))
+  const timed = visible.filter(item => item.start_at && item.end_at && item.type === 'agenda')
+  const minutes = timed.reduce((n,item) => n + (Date.parse(item.end_at!) - Date.parse(item.start_at!))/60000,0)
+  const hint = minutes >= 240 ? ' 已安排较多，可留出转场或休息时间。'
+    : minutes ? ' 还可以为临时事项留一点余量。' : ''
+  append('assistant', visible.length ? day+' 有 '+visible.length+' 项安排。'+hint : day+' 暂无安排。', {entries:visible.map(item=>item.id)})
+}
+async function send(value = writing.value, useModel = false) {
+  const text = value.trim()
+  if (!text || busy.value) return
+  writing.value = ''
+  await work(async () => {
+    append('user', text)
+    const out = await request<Turn>('/assistant/turn',undefined,{text,draft:draft.value,now:now(),buffer:buffer.value,use_model:useModel})
+    clearCards()
+    draft.value=out.draft
+    if (!out.draft) editing.value=null
+    if (out.action?.kind === 'review') return review(String(out.action.data.day))
+    if (out.action?.kind === 'done') {
+      const item=entries.value.find(row=>row.type==='task' && !row.done && !row.canceled && row.title.includes(String(out.action?.data.title)))
+      if (item) {item.done=true; append('assistant','已完成「'+item.title+'」。')}
+      else append('assistant','没有找到这项未完成的待办。你可以说「查看待办」。')
+      return
+    }
+    if (out.action?.kind === 'collaboration') {
+      await refreshRuns()
+      append('assistant',runs.value.length ? '已读取你的协作进度。' : '还没有协作记录。你可以说「组织周五读书会」。')
+      return
+    }
+    append('assistant',out.text,{action:out.action??undefined,links:out.links,source:out.source})
+  })
+}
+function save(data:Values) {
+  const item = {...data, id:editing.value || uid(), type:String(data.type), title:String(data.title)} as Entry
+  if (item.type==='agenda' && item.start_at && item.end_at) {
+    const clash=entries.value.find(other=>other.id!==item.id && !other.canceled && other.type==='agenda' && other.start_at && other.end_at &&
+      Date.parse(other.start_at)<Date.parse(item.end_at!) && Date.parse(item.start_at!)<Date.parse(other.end_at))
+    if(clash) {
+      append('assistant', '这段时间和「'+clash.title+'」重叠。换个时间，我再帮你检查。')
+      return false
+    }
+  }
+  const index=entries.value.findIndex(row=>row.id===item.id)
+  if(index<0) entries.value.push(item)
+  else entries.value[index]=item
+  editing.value=null
+  append('assistant','已保存「'+item.title+'」'+(item.start_at?'，'+dateLine(item.start_at):'')+'。'+
+    (item.type==='reminder'?' 此网页打开时会显示到期提醒。':''),{entries:[item.id]})
+  return true
+}
+
+function modify(item:Entry) {
+  clearCards()
+  if(item.type==='trip') {
+    append('assistant','可以重新告诉我旅行的地点和日期，我会生成一份可保存的新草案。')
+    draft.value=null
+    return
+  }
+  editing.value=item.id
+  draft.value={kind:item.type,data:{title:item.title,type:item.type,
+    ...(item.end_at && item.start_at ? {minutes:(Date.parse(item.end_at)-Date.parse(item.start_at))/60000}:{})}}
+  append('assistant','「'+item.title+'」改到什么时候？')
+  void nextTick(()=>composer.value?.focus())
+}
+async function confirm(row:Message) {
+  const action=row.action
+  if(!action) return
+  await work(async ()=>{
+    if(action.kind==='save'||action.kind==='departure') {
+      if(!save(action.data)){delete row.action;return}
+    } else if(action.kind==='preference') {
+      buffer.value=Number(action.data.buffer)
+      append('assistant','已保存出发缓冲 '+buffer.value+' 分钟。')
+    } else if(action.kind==='share'||action.kind==='join') {
+      const identity=await ensureActor()
+      if(action.kind==='share') {
+        const goal=await request<Goal>('/goals',identity,{title:String(action.data.title)})
+        append('assistant','邀请已生成。发给参与者，等他们加入后再开始协调。',{invite:{goal,schedule:action.data}})
+      } else {
+        const goal=await api.join(identity,String(action.data.goal_id),String(action.data.invite_code))
+        append('assistant','你已加入「'+goal.title+'」。可以说「查看协作进度」。')
+      }
+    }
+    delete row.action
+    draft.value=null
+  })
+}
+function invitationText(item:Invitation) { return '加入活动 '+item.goal.id+' '+(item.goal.invite_code??'') }
+function shareLink(item:Invitation) {
+  return location.origin+location.pathname+'?invite='+encodeURIComponent(item.goal.id+'.'+(item.goal.invite_code??''))
+}
+async function copyInvite(item:Invitation) {
+  await work(async()=>{await navigator.clipboard.writeText(shareLink(item)); append('assistant','已复制邀请链接。')})
+}
+async function begin(item:Invitation) {
+  await work(async()=>{
+    const identity=await ensureActor()
+    const goal=await api.read(identity,item.goal.id)
+    if(goal.participants.length<2){append('assistant','目前只有你。至少有一位参与者加入后，再开始协调。');return}
+    const start=new Date(String(item.schedule.start_at))
+    await request<Run>('/workflow-runs',identity,{goal_id:goal.id,definition:{id:'collaboration.activity',version:1},
+      inputs:{window_start:start.toISOString(),duration_min:Number(item.schedule.duration_min||60),activity_ref:goal.id,
+        deadline_at:new Date(start.getTime()+86400000).toISOString()}})
+    item.started=true
+    await refreshRuns()
+    append('assistant','已开始收集 '+goal.participants.length+' 位成员的可行性反馈。')
+  })
+}
+async function runAction(run:Run, path:string, data:object) {
+  const identity=actor()
+  if(!identity) return
+  await work(async()=>{
+    try {
+      await request('/workflow-runs/'+run.run_id+path,identity,{expected_revision:run.run_revision,...data})
+      append('assistant','已提交，当前进度已刷新。')
+    } catch (failure) {
+      if (!(failure instanceof ApiError) || failure.status !== 409) throw failure
+      append('assistant','其他成员刚刚更新了这个安排。我已刷新，你可以核对后再提交。')
+    } finally {await refreshRuns()}
+  })
+}
+async function previewRepair(run:Run) {
+  const identity=actor()
+  if (!identity) return
+  await work(async()=>{
+    const path='/workflow-runs/'+run.run_id
+    const latest=await request<Run>(path,identity)
+    const signal=uid()
+    await request(path+'/signals',identity,{expected_revision:latest.run_revision,signal_id:signal,
+      kind:changeType.value,correlation:run.run_id,impact_keys:[changeType.value]})
+    const updated=await request<Run>(path,identity)
+    const accepted=await request<{preview_id:string}>(path+'/repair-previews',identity,{
+      expected_revision:updated.run_revision,base_graph_revision:updated.graph_revision,signal_id:signal,
+    })
+    repairs.value[run.run_id]=await request(path+'/repair-previews/'+accepted.preview_id,identity)
+    await refreshRuns()
+  })
+}
+async function applyRepair(run:Run) {
+  const identity=actor()
+  const preview=repairs.value[run.run_id]
+  if (!identity || !preview) return
+  await work(async()=>{
+    await request('/workflow-runs/'+run.run_id+'/repairs',identity,{
+      expected_revision:run.run_revision,base_graph_revision:run.graph_revision,preview_id:preview.preview_id,
+    })
+    delete repairs.value[run.run_id]
+    changeTarget.value=''
+    await refreshRuns()
+    append('assistant','已应用新的安排，未受影响的步骤已保留。')
+  })
+}
+function resolveEntry(id:string){return entries.value.find(item=>item.id===id)}
+function tick(){
+  for(const item of entries.value) {
+    if(item.type==='reminder' && !item.canceled && !item.notified && item.start_at && Date.parse(item.start_at)<=Date.now()){
+      item.notified=true
+      append('assistant','到提醒时间了：'+item.title+'。',{entries:[item.id]})
+    }
+  }
+}
+let interval:ReturnType<typeof setInterval>|undefined
+onMounted(()=>{
+  const invite=new URLSearchParams(location.search).get('invite')
+  if(invite && /^([a-f0-9-]{36})\.[\w-]{5,}$/i.test(invite)){
+    const [goal,code]=invite.split('.')
+    selectExample('加入活动 '+goal+' '+code)
+  }
+  tick()
+  interval=setInterval(tick,1500)
+})
+onUnmounted(()=>clearInterval(interval))
+function keydown(event:KeyboardEvent) {
+  if(event.key==='Enter' && !event.shiftKey && !event.isComposing){event.preventDefault();void send()}
+}
+</script>
+
+<template>
+  <div class="assistant-shell">
+    <header class="assistant-top">
+      <a class="assistant-wordmark" href="./" aria-label="忆涟·万象序首页"><span class="assistant-mark" aria-hidden="true">涟</span>忆涟·万象序</a>
+      <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>
+    </header>
+    <main class="assistant-chat">
+      <section class="assistant-intro">
+        <h1>今天想安排什么？</h1>
+        <p>说说你的计划，我来帮你理清并安排。</p>
+      </section>
+      <div v-if="!history.length" class="assistant-examples" aria-label="试试这些请求">
+        <button v-for="example in examples" :key="example.label" type="button" @click="selectExample(example.text)">{{ example.label }}</button>
+      </div>
+      <section class="assistant-history" aria-label="对话" aria-live="polite">
+        <article v-for="row in history" :key="row.id" class="assistant-message" :class="row.role==='user'?'assistant-mine':'assistant-answer'">
+          <p class="assistant-text">{{ row.text }}</p>
+          <small v-if="row.source === 'deepseek'" class="assistant-source">DeepSeek 理解</small>
+          <div v-if="row.links?.length" class="assistant-links">
+            <a v-for="link in row.links" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ link.label }}</a>
+          </div>
+          <div v-if="row.action && active===row.id" class="assistant-card">
+            <strong>{{ row.action.label }}</strong>
+            <p v-if="row.action.kind==='share'||row.action.kind==='join'">确认后使用协作身份。首次会在此创建临时身份。</p>
+            <div class="assistant-actions">
+              <button class="assistant-primary" type="button" :disabled="busy" @click="confirm(row)">确认{{ row.action.label }}</button>
+              <button type="button" :disabled="busy" @click="composer?.focus()">继续修改</button>
+            </div>
+          </div>
+          <div v-if="row.invite" class="assistant-card">
+            <strong>{{ row.invite.goal.title }}</strong>
+            <p>{{ invitationText(row.invite) }}</p>
+            <div class="assistant-actions">
+              <button type="button" :disabled="busy" @click="copyInvite(row.invite)">复制邀请链接</button>
+              <button v-if="!row.invite.started" class="assistant-primary" type="button" :disabled="busy" @click="begin(row.invite)">开始协调</button>
+            </div>
+          </div>
+          <template v-for="id in row.entries" :key="id">
+            <div v-if="resolveEntry(id)" class="assistant-card assistant-entry">
+              <strong>{{ resolveEntry(id)?.title }}</strong>
+              <p>{{ dateLine(resolveEntry(id)?.start_at) }}{{ resolveEntry(id)?.end_at ? ' 至 '+dateLine(resolveEntry(id)?.end_at) : '' }}</p>
+              <div v-if="!resolveEntry(id)?.done&&!resolveEntry(id)?.canceled" class="assistant-actions">
+                <button v-if="resolveEntry(id)?.type==='task'" type="button" @click="resolveEntry(id)!.done=true">完成待办</button>
+                <button v-else type="button" @click="modify(resolveEntry(id)!)">修改</button>
+                <button type="button" @click="resolveEntry(id)!.canceled=true">取消安排</button>
+              </div>
+              <p v-else>{{ resolveEntry(id)?.done?'已完成':'已取消' }}</p>
+            </div>
+          </template>
+        </article>
+      </section>
+      <section v-if="runs.length" class="assistant-run-list" aria-label="协作进度">
+        <article v-for="run in runs" :key="run.run_id" class="assistant-card">
+          <strong>{{ run.title }}</strong><p>{{ stateLabel[run.state] ?? run.state }}</p>
+          <div class="assistant-actions" v-if="run.owner && run.state !== 'CANCELLED'">
+            <button v-if="run.state === 'WAITING' || run.state === 'BLOCKED'" type="button" :disabled="busy" @click="runAction(run,'/commands',{command:'pause'})">暂停协调</button>
+            <button v-if="run.state === 'PAUSED'" type="button" :disabled="busy" @click="runAction(run,'/commands',{command:'resume'})">继续协调</button>
+            <button type="button" :disabled="busy" @click="changeTarget=changeTarget===run.run_id?'':run.run_id">报告变化</button>
+          </div>
+          <div v-if="changeTarget===run.run_id" class="assistant-actions">
+            <label :for="'change-'+run.run_id">变化原因</label>
+            <select :id="'change-'+run.run_id" v-model="changeType">
+              <option value="venue.availability.changed">场地变化</option>
+              <option value="member.availability.changed">成员时间变化</option>
+              <option value="route.changed">路线变化</option>
+              <option value="weather.changed">天气变化</option>
+            </select>
+            <button type="button" :disabled="busy" @click="previewRepair(run)">看看需要改什么</button>
+          </div>
+          <div v-if="repairs[run.run_id]" class="assistant-card">
+            <p>涉及 {{ repairs[run.run_id]?.affected.length }} 步，保留 {{ repairs[run.run_id]?.retained.length }} 步。</p>
+            <p v-if="repairs[run.run_id]?.blocked_nodes.length">已有动作需要先核验。</p>
+            <button v-else-if="repairs[run.run_id]?.affected.length" type="button" class="assistant-primary" :disabled="busy" @click="applyRepair(run)">确认调整</button>
+          </div>
+          <div v-for="step in run.nodes.filter(n=>n.can_vote||n.can_evaluate)" :key="step.node_id">
+            <p v-if="step.summary">{{ step.summary }}</p>
+            <div class="assistant-actions">
+              <template v-if="step.can_evaluate">
+                <button type="button" :disabled="busy" @click="runAction(run,'/evaluations/'+step.node_id,{acceptable:true})">我可参加</button>
+                <button type="button" :disabled="busy" @click="runAction(run,'/evaluations/'+step.node_id,{acceptable:false})">我无法参加</button>
+              </template>
+              <template v-if="step.can_vote">
+                <button class="assistant-primary" type="button" :disabled="busy" @click="runAction(run,'/approvals/'+step.approval_id+'/votes',{decision:'approved',effect_digest:step.effect_digest})">批准安排</button>
+                <button type="button" :disabled="busy" @click="runAction(run,'/approvals/'+step.approval_id+'/votes',{decision:'rejected',effect_digest:step.effect_digest})">拒绝</button>
+              </template>
+            </div>
+          </div>
+          <button v-for="signal in run.signals" :key="signal.kind" type="button" class="assistant-primary" :disabled="busy"
+            @click="runAction(run,'/signals',{kind:signal.kind,correlation:signal.correlation,signal_id:uid(),impact_keys:[]})">{{ signal.kind==='activity.completed'?'登记活动完成':'提交更新' }}</button>
+        </article>
+      </section>
+      <div ref="scrollAnchor"></div>
+    </main>
+    <div class="assistant-compose">
+      <div v-if="canAskModel" class="assistant-model">
+        <button class="assistant-detail" type="button" :disabled="busy"
+          @click="send([...history].reverse().find(row => row.role === 'user')?.text ?? '', true)">用 DeepSeek 理解这句话</button>
+      </div>
+      <form @submit.prevent="send()">
+        <label class="assistant-sr" for="assistant-input">说说你想做的事</label>
+        <textarea id="assistant-input" ref="composer" v-model="writing" placeholder="说说你想做的事…" rows="1" maxlength="1200" @keydown="keydown"></textarea>
+        <button class="assistant-primary" type="submit" :disabled="busy||!writing.trim()">{{ busy?'处理中':'发送' }}</button>
+      </form>
+      <p v-if="error" class="assistant-error" role="alert">{{ error }}</p>
+    </div>
+  </div>
+</template>

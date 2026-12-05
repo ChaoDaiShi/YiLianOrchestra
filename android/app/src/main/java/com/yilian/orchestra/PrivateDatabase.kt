@@ -58,14 +58,15 @@ interface PrivateDao {
 }
 
 @Database(
-    entities = [PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class, DeviceResult::class, LocalAgenda::class],
-    version = 3,
+    entities = [PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class, DeviceResult::class, LocalAgenda::class, AssistantEntry::class],
+    version = 4,
     exportSchema = false,
 )
 abstract class PrivateDatabase : RoomDatabase() {
     abstract fun privateDao(): PrivateDao
     abstract fun syncDao(): SyncDao
     abstract fun fabricDao(): FabricDao
+    abstract fun assistantDao(): AssistantDao
 
     companion object {
         fun open(context: Context): PrivateDatabase =
@@ -89,6 +90,11 @@ abstract class PrivateDatabase : RoomDatabase() {
                     override fun migrate(db: SupportSQLiteDatabase) {
                         db.execSQL("CREATE TABLE fabric_device_journal (id TEXT NOT NULL PRIMARY KEY, profile TEXT NOT NULL, dispatch TEXT NOT NULL, output TEXT NOT NULL, observedAt TEXT NOT NULL, status TEXT NOT NULL)")
                         db.execSQL("CREATE TABLE fabric_local_schedule (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, startAt TEXT NOT NULL, endAt TEXT NOT NULL)")
+                    }
+                })
+                .addMigrations(object : Migration(3, 4) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE assistant_entries (id TEXT NOT NULL PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, startAt TEXT, endAt TEXT, details TEXT NOT NULL, status TEXT NOT NULL)")
                     }
                 })
                 .build()
