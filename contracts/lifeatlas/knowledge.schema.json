@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "KnowledgeCard": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "topic": {
+          "enum": [
+            "cinema",
+            "traffic",
+            "digital",
+            "public_service"
+          ],
+          "title": "Topic",
+          "type": "string"
+        },
+        "region": {
+          "title": "Region",
+          "type": "string"
+        },
+        "risk": {
+          "enum": [
+            "low",
+            "high"
+          ],
+          "title": "Risk",
+          "type": "string"
+        },
+        "review_due": {
+          "format": "date",
+          "title": "Review Due",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "version": {
+          "$ref": "#/$defs/KnowledgeVersion"
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "needs_review"
+          ],
+          "title": "Availability",
+          "type": "string"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        },
+        "details": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Details"
+        },
+        "applies_when": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applies When"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/KnowledgeStep"
+          },
+          "title": "Steps",
+          "type": "array"
+        },
+        "examples": {
+          "items": {
+            "$ref": "#/$defs/KnowledgeExample"
+          },
+          "title": "Examples",
+          "type": "array"
+        },
+        "interactive_spec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnowledgeExercise"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "topic",
+        "region",
+        "risk",
+        "review_due",
+        "sources",
+        "version",
+        "availability"
+      ],
+      "title": "KnowledgeCard",
+      "type": "object"
+    },
+    "KnowledgeExample": {
+      "properties": {
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "answer": {
+          "title": "Answer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "answer"
+      ],
+      "title": "KnowledgeExample",
+      "type": "object"
+    },
+    "KnowledgeExercise": {
+      "properties": {
+        "kind": {
+          "const": "single_choice",
+          "default": "single_choice",
+          "title": "Kind",
+          "type": "string"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Choices",
+          "type": "array"
+        },
+        "answer": {
+          "minimum": 0,
+          "title": "Answer",
+          "type": "integer"
+        },
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "choices",
+        "answer",
+        "explanation"
+      ],
+      "title": "KnowledgeExercise",
+      "type": "object"
+    },
+    "KnowledgeStep": {
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "description"
+      ],
+      "title": "KnowledgeStep",
+      "type": "object"
+    },
+    "KnowledgeVersion": {
+      "properties": {
+        "revision": {
+          "title": "Revision",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "draft",
+            "in_review",
+            "published",
+            "deprecated",
+            "withdrawn"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewer"
+        },
+        "reviewed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewed At"
+        },
+        "change_reason": {
+          "title": "Change Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "status",
+        "change_reason"
+      ],
+      "title": "KnowledgeVersion",
+      "type": "object"
+    },
+    "SourceRef": {
+      "properties": {
+        "publisher": {
+          "title": "Publisher",
+          "type": "string"
+        },
+        "url": {
+          "format": "uri",
+          "maxLength": 2083,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "accessed_at": {
+          "format": "date",
+          "title": "Accessed At",
+          "type": "string"
+        },
+        "license": {
+          "title": "License",
+          "type": "string"
+        },
+        "validity": {
+          "title": "Validity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "publisher",
+        "url",
+        "accessed_at",
+        "license",
+        "validity"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/KnowledgeCard"
+      },
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "title": "KnowledgeCatalog",
+  "type": "object"
+}

@@ -1,0 +1,50 @@
+{
+  "dsl_version": "1.0",
+  "id": "mobility.departure",
+  "definition_version": 2,
+  "title": "按到达时间设置出发提醒",
+  "authority": "shared",
+  "entry": "depart",
+  "inputs": {
+    "arrival_at": { "type": "timestamp", "visibility": "shared" },
+    "journey_min": { "type": "integer", "visibility": "shared" },
+    "buffer_min": { "type": "integer", "visibility": "shared" }
+  },
+  "outputs": {
+    "departure_at": {
+      "type": "timestamp",
+      "visibility": "shared",
+      "source": { "node_output": { "node": "depart", "port": "depart_at" } }
+    }
+  },
+  "nodes": [
+    {
+      "id": "depart",
+      "kind": "call",
+      "capability": "cloud.mobility.departure_time@1",
+      "target": "cloud",
+      "args": {
+        "arrival_at": { "input": "arrival_at" },
+        "journey_min": { "input": "journey_min" },
+        "buffer_min": { "input": "buffer_min" }
+      }
+    },
+    {
+      "id": "wait_time",
+      "kind": "wait",
+      "mode": "until",
+      "until": { "node_output": { "node": "depart", "port": "depart_at" } }
+    },
+    {
+      "id": "remind",
+      "kind": "call",
+      "capability": "local.notice.remind@1",
+      "target": "owner_device",
+      "args": { "message": { "literal": "已到你安排的出发时间" } }
+    }
+  ],
+  "edges": [
+    { "from": "depart", "to": "wait_time" },
+    { "from": "wait_time", "to": "remind" }
+  ]
+}

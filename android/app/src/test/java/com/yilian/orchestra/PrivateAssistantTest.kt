@@ -20,4 +20,25 @@ class PrivateAssistantTest {
         assertEquals("review", privateAssistantTurn("今天有什么安排", null, now)!!.operation)
         assertNull(privateAssistantTurn("明天下午3点和大家开读书会", null, now))
     }
+
+    @Test fun trafficAndNewPurchaseLeaveAnInProgressPrivateDraft() {
+        val draft = privateAssistantTurn("帮我安排项目会", null, now)!!.draft
+        assertNull(privateAssistantTurn("开车从天府广场到成都东站大概多久？", draft, now))
+        assertNull(privateAssistantTurn("天府广场到成都东站现在堵不堵？", draft, now))
+        assertNull(privateAssistantTurn("我要购买1瓶果汁", draft, now))
+        assertNotNull(privateAssistantTurn("安排买证件夹", null, now))
+    }
+
+    @Test fun cinemaQuestionsLeaveThePrivateDraft() {
+        val draft = privateAssistantTurn("帮我安排项目会", null, now)!!.draft
+        assertNull(privateAssistantTurn("IMAX 和杜比影院有什么差异？", draft, now))
+        assertNull(privateAssistantTurn("今天有什么影厅？IMAX 和普通厅怎么选？", draft, now))
+        assertNull(privateAssistantTurn("普通厅和 IMAX 哪个划算？预算 100 元", draft, now))
+    }
+
+    @Test fun aCinemaTicketReminderStaysLocal() {
+        val reply = privateAssistantTurn("明天上午九点提醒我买 IMAX 的票", null, now)!!
+        assertEquals("reminder", reply.action!!.type)
+        assertEquals("买 IMAX 的票", reply.action.title)
+    }
 }

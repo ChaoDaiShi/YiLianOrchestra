@@ -124,3 +124,42 @@ def test_natural_language_draft_does_not_create_runs(tmp_path, monkeypatch):
         assert data["inputs"] == {"budget_minor": 3550, "currency": "CNY"}
         assert set(data["missing"]) == {"intent", "origin", "destination"}
         assert client.get("/v1/workflow-runs", headers={"Authorization": "Bearer " + token}).json() == []
+
+
+def test_workflow_draft_uses_explicit_options_and_does_not_choose_among_multiple_goals(tmp_path, monkeypatch):
+    monkeypatch.delenv("FABRIC_OLLAMA_URL", raising=False)
+    with TestClient(create_app(f"sqlite:///{tmp_path / 'own-input.db'}")) as client:
+        token = post(client, "sessions", {"display_name": "自定义输入验收"}).json()["token"]
+        request = post(client, "workflow-drafts", {"intent": "比较A4纸16元、和顺再生纸14.5元，预算20元"}, token)
+        assert request.status_code == 200, request.text
+        draft = request.json()
+        assert draft["inputs"]["intent"] == "比较A4纸16元、和顺再生纸14.5元，预算20元"
+        assert draft["missing"] == ["destination", "origin"]
+        goal = post(client, "goals", {"title": "打印资料采购"}, token).json()
+        started = post(client, "workflow-runs", {
+            "goal_id": goal["id"], "definition": draft["definition"],
+            "inputs": {**draft["inputs"], "origin": "23.1,113.3", "destination": "23.2,113.4"},
+        }, token)
+        assert started.status_code == 201, started.text
+        assert [row["name"] for row in started.json()["outputs"]["ranking"]] == ["和顺再生纸", "A4纸"]
+        other = post(client, "workflow-drafts", {"intent": "规划旅行，同时组织活动，预算1200元"}, token)
+        assert other.status_code == 422
+        assert "先选" in other.json()["detail"]
+
+
+def test_new_departure_workflow_requires_real_timing_and_waits_until_computed_start(tmp_path, monkeypatch):
+    monkeypatch.delenv("FABRIC_OLLAMA_URL", raising=False)
+    with TestClient(create_app(f"sqlite:///{tmp_path / 'departure.db'}")) as client:
+        token = post(client, "sessions", {"display_name": "出发工作流"}).json()["token"]
+        goal = post(client, "goals", {"title": "去档案馆取资料"}, token).json()
+        draft = post(client, "workflow-drafts", {"intent": "设置出发提醒，车程约45分钟，提前留15分钟"}, token).json()
+        assert draft["definition"] == {"id": "mobility.departure", "version": 2}
+        assert draft["inputs"] == {"journey_min": 45, "buffer_min": 15}
+        assert draft["missing"] == ["arrival_at"]
+        arrival = (datetime.now(UTC) + timedelta(hours=3)).replace(microsecond=0)
+        response = post(client, "workflow-runs", {"goal_id": goal["id"], "definition": draft["definition"],
+                         "inputs": {**draft["inputs"], "arrival_at": arrival.isoformat()}}, token)
+        assert response.status_code == 201, response.text
+        nodes = {item["node_id"]: item for item in response.json()["nodes"]}
+        assert nodes["wait_time"]["status"] == "WAITING"
+        assert nodes["depart"]["outputs"]["depart_at"] == (arrival - timedelta(hours=1)).isoformat()

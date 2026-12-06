@@ -61,4 +61,7 @@ interface SyncDao {
 
     @Query("DELETE FROM sync_outbox WHERE id = :id AND profile = :profile AND failure IS NOT NULL")
     suspend fun discardFailure(id: String, profile: String)
+
+    @Query("DELETE FROM sync_outbox WHERE id = :id AND profile = :profile")
+    suspend fun removeCommand(id: String, profile: String)
 }

@@ -1,0 +1,482 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "LifeAtlas Cinema Live API",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/cinema-live/cinemas": {
+      "get": {
+        "tags": [
+          "影院场次"
+        ],
+        "summary": "Cinemas",
+        "operationId": "cinemas_v1_cinema_live_cinemas_get",
+        "parameters": [
+          {
+            "name": "city",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "title": "City"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveResponse_Cinema_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cinema-live/showtimes": {
+      "get": {
+        "tags": [
+          "影院场次"
+        ],
+        "summary": "Showtimes",
+        "operationId": "showtimes_v1_cinema_live_showtimes_get",
+        "parameters": [
+          {
+            "name": "cinema_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,24}$",
+              "title": "Cinema Id"
+            }
+          },
+          {
+            "name": "film",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Film"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveResponse_Showtime_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Cinema": {
+        "properties": {
+          "cinema_id": {
+            "type": "string",
+            "title": "Cinema Id"
+          },
+          "provider_cinema_id": {
+            "type": "string",
+            "title": "Provider Cinema Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cinema_id",
+          "provider_cinema_id",
+          "name",
+          "city",
+          "address"
+        ],
+        "title": "Cinema"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "LiveResponse_Cinema_": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "unconfigured",
+              "unavailable",
+              "fresh",
+              "no_matches"
+            ],
+            "title": "Status"
+          },
+          "provider": {
+            "type": "string",
+            "const": "yinglexing",
+            "title": "Provider",
+            "default": "yinglexing"
+          },
+          "provider_name": {
+            "type": "string",
+            "const": "影乐星",
+            "title": "Provider Name",
+            "default": "影乐星"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Cinema"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "source_url",
+          "items"
+        ],
+        "title": "LiveResponse[Cinema]"
+      },
+      "LiveResponse_Showtime_": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "unconfigured",
+              "unavailable",
+              "fresh",
+              "no_matches"
+            ],
+            "title": "Status"
+          },
+          "provider": {
+            "type": "string",
+            "const": "yinglexing",
+            "title": "Provider",
+            "default": "yinglexing"
+          },
+          "provider_name": {
+            "type": "string",
+            "const": "影乐星",
+            "title": "Provider Name",
+            "default": "影乐星"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Showtime"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "source_url",
+          "items"
+        ],
+        "title": "LiveResponse[Showtime]"
+      },
+      "Showtime": {
+        "properties": {
+          "showtime_id": {
+            "type": "string",
+            "title": "Showtime Id"
+          },
+          "cinema_id": {
+            "type": "string",
+            "title": "Cinema Id"
+          },
+          "provider_cinema_id": {
+            "type": "string",
+            "title": "Provider Cinema Id"
+          },
+          "film_id": {
+            "type": "string",
+            "title": "Film Id"
+          },
+          "film": {
+            "type": "string",
+            "title": "Film"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Starts At"
+          },
+          "hall_name": {
+            "type": "string",
+            "title": "Hall Name"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "price_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Minor"
+          },
+          "settlement_price_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Price Minor"
+          },
+          "currency": {
+            "type": "string",
+            "const": "CNY",
+            "title": "Currency",
+            "default": "CNY"
+          },
+          "price_unit": {
+            "type": "string",
+            "const": "fen",
+            "title": "Price Unit",
+            "default": "fen"
+          },
+          "book_url": {
+            "type": "null",
+            "title": "Book Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "showtime_id",
+          "cinema_id",
+          "provider_cinema_id",
+          "film_id",
+          "film",
+          "starts_at",
+          "hall_name",
+          "format",
+          "price_minor",
+          "settlement_price_minor"
+        ],
+        "title": "Showtime"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

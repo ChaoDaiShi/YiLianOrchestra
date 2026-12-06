@@ -267,6 +267,7 @@ internal fun LocalSchedule(state: OrchestraState, model: OrchestraViewModel) {
         item {
             Text("本机设置", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         }
+        item { AssistantOverlaySettings() }
         item {
             Panel {
                 SectionTitle("私人忙碌时段")

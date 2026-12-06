@@ -1,12 +1,24 @@
 # 忆涟·万象序 / YiLian ORCHESTRA
 
-**v0.7.0 助手本机版** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3。
+**v0.7.1 助手本机版** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3。
 
 Android 和 Web 打开后先进入对话。助手可直接安排日程、待办、提醒、比价、实时交通、天气、旅行、订单复核和多人活动。确认共享时按需创建协作身份。Android 在本机保存私人目标和忙碌时段。组织者填写共享标题并邀请其他参与者。成员分别标记候选可行性并共同确认。候选失效后，系统保留仍有效的候选及其反馈，重新收集确认，最后由组织者登记履约回执。
 
 Android 在进入共享操作时先写本机队列。离线可读取上次同步的目标，重连后由 WorkManager 投递，失败及版本冲突的原因在同步记录中显示。升级迁移保留已经存在的本机草稿和忙碌时段。
 
 **[本机启动与使用](快速开始.md)**
+
+## PID V3.0 功能入口
+
+| 能力 | 使用方式 |
+| --- | --- |
+| 涟桥 | 在 Android 系统分享中选择忆涟，或在涟桥输入 .blend 文件名。配对常驻 Windows 代理，选择候选与帧号，批准后接收带哈希的 PNG。[Windows 配对与运行](windows/README.md) |
+| 知涟 | 在知涟检索带出处和有效期的影院、出行、数字生活及公共服务知识。练习状态保存在当前设备。 |
+| 观影比较 | 在 Android 或 Web 助手询问普通厅、IMAX 和杜比影院的差异。可填总价和预算，也能在票务合作凭据就绪后查询实时场次。 |
+| 言涟 | 填写本次草稿与个人改善目标，单次确认交给 DeepSeek，手动选择并复制原文或改写。 |
+| 个人模型 | 在 Web 保存明确的本机目标、准则、观影偏好和私有记忆。推荐根据已记录的意愿，仅打开对应功能。 |
+
+[V3.0 接入设计、部署与验收](docs/SDD-v3.0-integration.md)
 
 ## 涟序引擎工程基线
 
@@ -27,14 +39,14 @@ D-001 已确定采用 **涟序引擎 · YiLian Flow Fabric**。v0.3 的目标和
 
 ## 启动
 
-从项目根目录执行以下命令。API 使用 `127.0.0.1:8174`，Web 使用 `127.0.0.1:8184`。
+从项目根目录运行启动脚本。脚本分别构建 API 和 Web 镜像，然后启动服务并显示本机访问地址。脚本默认使用 API 端口 `8176` 和 Web 端口 `8184`。
 
 ```powershell
-docker compose -f infra/compose.yaml up -d --build
+.\start-local.cmd
 docker compose -f infra/compose.yaml ps
 ```
 
-默认端口被上一轮本机服务占用时，可将下列两个参数写入 .local/compose.env，再在 Compose 命令上使用 --env-file .local/compose.env。
+需要调整端口时，把配置写入 `.local/compose.env`。启动脚本会自动读取该文件。
 
 ~~~dotenv
 ORCHESTRA_API_PORT=8176
@@ -56,13 +68,25 @@ uv run --locked uvicorn orchestra.api:create_app --factory --host 127.0.0.1 --po
 
 ## 验收
 
-- `server` 下执行 `uv run --locked pytest -q`。设置 `TEST_DATABASE_URL` 可对 PostgreSQL 执行同一组测试。
+- `server` 下执行 `uv run --locked python -m pytest -q`。设置 `TEST_DATABASE_URL` 可对 PostgreSQL 执行同一组测试。
 - `web` 下执行 `npm run build`。
-- `android` 下执行 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`。
+- ASCII 路径下，在 `android` 执行 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`。Windows 中文路径下，从项目根目录执行下面的命令。`Y:` 为示例，请使用空闲盘符。
 - 本地 API 启动后执行 `python -X utf8 tests/live_collaboration.py`。
 - 安装 APK 后执行 `python -X utf8 tests/android_smoke.py --serial emulator-5556`。脚本从新安装的空应用数据开始。
 
 - 容器联调实例启动后执行 python -X utf8 tests/live_collaboration.py --base http://127.0.0.1:8184。
 - 在独立的 API 36 模拟器上安装 v0.3 APK，执行 python -X utf8 tests/android_offline.py --serial emulator-5556，核对断网、重启、重连和冲突恢复。
+
+```powershell
+subst.exe Y: (Get-Location).Path
+if ($LASTEXITCODE -ne 0) { throw 'Could not map Android build drive' }
+Push-Location Y:\android
+try {
+    .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug '-PorchestraApiUrl=http://10.0.2.2:8176'
+} finally {
+    Pop-Location
+    subst.exe Y: /D
+}
+```
 
 当前协作身份用于本地小规模验证。模型和地图接入、外部系统执行、真实用户实验和正式发布对应 PID 后续阶段。

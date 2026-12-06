@@ -1,0 +1,15 @@
+services:
+  web:
+    environment:
+      ORCHESTRA_PUBLIC_HOST: ${ORCHESTRA_PUBLIC_HOST:?Set ORCHESTRA_PUBLIC_HOST to the configured public DNS name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.https:/etc/caddy/Caddyfile:ro
+      - orchestra-caddy-data:/data
+      - orchestra-caddy-config:/config
+
+volumes:
+  orchestra-caddy-data:
+  orchestra-caddy-config:

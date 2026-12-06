@@ -24,6 +24,11 @@ services:
       DATABASE_URL: postgresql+psycopg://orchestra:orchestra-local@db:5432/orchestra
       FABRIC_OLLAMA_URL: ${FABRIC_OLLAMA_URL:-}
       FABRIC_OLLAMA_MODEL: ${FABRIC_OLLAMA_MODEL:-}
+      LIFEATLAS_LIBRARY_DB: /data/lifeatlas/library.sqlite3
+      YINGLEXING_APP_ID: ${YINGLEXING_APP_ID:-}
+      YINGLEXING_APP_SECRET: ${YINGLEXING_APP_SECRET:-}
+    volumes:
+      - orchestra-lifeatlas:/data/lifeatlas
     ports:
       - "127.0.0.1:${ORCHESTRA_API_PORT:-8174}:8174"
     depends_on:
@@ -59,3 +64,4 @@ services:
       retries: 15
 volumes:
   orchestra-db:
+  orchestra-lifeatlas:

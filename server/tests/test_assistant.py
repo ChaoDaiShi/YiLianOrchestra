@@ -1,9 +1,13 @@
-from datetime import datetime
+import json
+from datetime import date, datetime
+from pathlib import Path
 
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator, FormatChecker
 
 from orchestra.api import create_app
 from orchestra.assistant import turn
+from orchestra.lifeatlas import cinema_catalog
 
 
 NOW = datetime.fromisoformat("2026-12-05T10:00:00+08:00")
@@ -34,3 +38,61 @@ def test_fresh_browser_can_plan_without_session(tmp_path):
         })
         assert result.status_code == 200
         assert result.json()["action"]["kind"] == "share"
+
+
+def test_cinema_question_uses_same_public_knowledge_as_catalog(tmp_path):
+    with TestClient(create_app(f"sqlite:///{tmp_path / 'cinema.db'}")) as client:
+        turn_response = client.post("/v1/assistant/turn", json={
+            "text": "普通厅、IMAX 和杜比影院有什么差异？",
+            "now": NOW.isoformat(),
+        })
+        assert turn_response.status_code == 200
+        answer = turn_response.json()
+        assert answer["action"] is None
+        assert answer["draft"] is None
+        assert answer["cinema"]["pricing_status"] == "unavailable"
+        assert {option["id"] for option in answer["cinema"]["options"]} == {
+            "standard", "imax", "dolby_cinema", "dolby_atmos",
+        }
+        assert client.get("/v1/lifeatlas/cinema").json() == answer["cinema"]
+        contract = Path(__file__).parents[2] / "contracts/lifeatlas/cinema.schema.json"
+        schema = json.loads(contract.read_text(encoding="utf-8"))
+        Draft202012Validator.check_schema(schema)
+        Draft202012Validator(schema, format_checker=FormatChecker()).validate(answer["cinema"])
+
+
+def test_cinema_format_in_reminder_keeps_existing_intent():
+    answer = turn("明天上午九点提醒我买 IMAX 的票", None, NOW)
+    assert answer["action"]["kind"] == "save"
+    assert "cinema" not in answer
+
+
+def test_cinema_question_takes_precedence_over_day_review():
+    answer = turn("今天有什么影厅？IMAX 和普通厅怎么选？", None, NOW)
+    assert "cinema" in answer
+    assert answer["action"] is None
+
+
+def test_public_catalog_excludes_cards_after_the_review_due_date():
+    on_due_date = cinema_catalog(date(2027, 6, 6))
+    assert len(on_due_date.options) == 4
+    assert cinema_catalog(date(2027, 6, 7)).options == []
+
+
+def test_travel_keeps_user_stops_and_requests_a_start_without_guessing_times():
+    answer = turn("明天旅行，先去市档案馆再去独立书店", None, NOW)
+    assert answer["draft"]["data"]["places"] == ["市档案馆", "独立书店"]
+    assert answer["action"] is None
+    assert "09:30" not in answer["text"]
+    scheduled = turn("14:20 出发", answer["draft"], NOW)
+    trip = scheduled["action"]["data"]
+    assert trip["start_at"] == "2026-12-06T14:20:00+08:00"
+    assert "end_at" not in trip
+    assert "独立书店" in trip["details"]
+
+
+def test_unrecognized_request_asks_for_the_goal_without_suggesting_a_canned_activity():
+    answer = turn("我想处理一件事情", None, NOW)
+    assert answer["action"] is None
+    assert "想达成" in answer["text"]
+    assert "读书会" not in answer["text"]

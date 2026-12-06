@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from fastapi.testclient import TestClient
+import pytest
 from orchestra.api import create_app
 from orchestra.assistant import turn
 from orchestra.traffic import parse_amap_route
@@ -15,6 +16,39 @@ def test_order_draft_asks_for_shipping_before_confirm():
     completed = turn("运费6元，链接 https://example.com/checkout", incomplete["draft"], NOW)
     assert completed["action"]["kind"] == "order"
     assert completed["action"]["data"]["total_minor"] == 8200
+
+
+def test_new_purchase_starts_a_new_review_and_edits_keep_its_details():
+    first = turn("帮我下单2盒茶叶，单价38元，运费6元，商家茶叶店，链接 https://example.com/tea", None, NOW)
+    second = turn("我要购买1瓶果汁，单价12元，商家果汁店", first["draft"], NOW)
+    assert second["action"] is None and "运费" in second["text"]
+    edited = turn("改成3瓶，包邮", second["draft"], NOW)
+    assert edited["action"]["data"] == {
+        "title": "果汁", "merchant": "果汁店", "quantity": 3, "unit_minor": 1200,
+        "shipping_minor": 0, "total_minor": 3600, "checkout_url": None,
+    }
+
+
+@pytest.mark.parametrize("query", [
+    "现在开车从天府广场到成都东站大概多久？",
+    "天府广场到成都东站现在堵不堵？",
+    "从天府广场到成都东站的实时路况，城市：成都",
+])
+def test_chat_routes_natural_driving_queries_to_the_same_live_provider(monkeypatch, query):
+    calls = []
+
+    def driving(origin, destination, city):
+        calls.append((origin, destination, city))
+        return {"minutes": 21, "distance_meters": 5400, "coverage_meters": 580,
+                "slow_meters": 480, "roads": ["甲路"], "fetched_at": NOW.isoformat(),
+                "navigation": "https://uri.amap.com/navigation"}
+
+    monkeypatch.setattr("orchestra.traffic.driving", driving)
+    answer = turn(query, None, NOW)
+    assert answer["action"]["kind"] == "traffic_refresh"
+    refreshed = turn(answer["action"]["data"]["query"], answer["draft"], NOW)
+    assert "当前驾车预计 21 分钟" in refreshed["text"]
+    assert calls == [("天府广场", "成都东站", "成都" if "城市" in query else "")] * 2
 
 
 def test_persist_payment_pending_and_replay(tmp_path):

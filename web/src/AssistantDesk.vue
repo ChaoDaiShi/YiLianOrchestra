@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, ApiError, request, type Goal, type Session } from './api'
+import CinemaDecision from './CinemaDecision.vue'
+import type { CinemaCatalog } from './cinema'
 
 type Values = Record<string, unknown>
 type Action = {kind:string; label?:string; data:Values}
 type Draft = {kind:string; data:Values}
 type Link = {label:string; url:string}
-type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string}
+type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string; cinema?:CinemaCatalog}
 type Entry = Values & {id:string; type:string; title:string; start_at?:string; end_at?:string; done?:boolean; canceled?:boolean; notified?:boolean}
 type Purchase = {id:string; title:string; merchant:string; quantity:number; unit_minor:number; shipping_minor:number;
     total_minor:number; checkout_url?:string|null; status:'awaiting_merchant'|'merchant_reported'}
 type Invitation = { goal:Goal; schedule:Values; started?:boolean }
 type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string }
 type Run = { run_id:string; title:string; state:string; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
-type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase }
-const emit = defineEmits<{ workspace:[] }>()
+type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase; cinema?:CinemaCatalog }
+const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[] }>()
 const sessionKey = 'yilian-orchestra-participant'
 function load<T>(key:string, fallback:T):T {
   const item = localStorage.getItem('yilian-assistant-'+key)
@@ -28,6 +30,7 @@ const buffer = ref<number>(load('buffer', 10))
 const editing = ref<string|null>(load('editing', null))
 const writing = ref('')
 const busy = ref(false)
+const utcDay = ref(new Date().toISOString().slice(0, 10))
 const error = ref('')
 const runs = ref<Run[]>([])
 const changeTarget = ref('')
@@ -35,16 +38,6 @@ const changeType = ref('venue.availability.changed')
 const repairs = ref<Record<string,{ preview_id:string; affected:string[]; retained:string[]; blocked_nodes:string[] }>>({})
 const scrollAnchor = ref<HTMLElement|null>(null)
 const composer = ref<HTMLTextAreaElement|null>(null)
-const examples = [
-  {label:'安排日程', text:'明天下午三点安排项目会，半小时'},
-  {label:'设个提醒', text:'明早九点提醒我带证件'},
-  {label:'比较价格', text:'比较汤面18元、套餐24元，预算20元'},
-  {label:'算出发时间', text:'明天上午9点到机场，路上40分钟'},
-  {label:'规划旅行', text:'明天旅行，先去熊猫基地再去宽窄巷子，预算300元'},
-  {label:'组织活动', text:'明天下午3点和大家开读书会，1小时'},
-  {label:'实时路况', text:'从成都市天府广场到成都东站的实时路况，城市：成都'},
-  {label:'订单复核', text:'帮我下单2盒茶叶，单价38元，运费6元，商家示例茶叶店'},
-]
 
 const canAskModel = computed(() => history.value.at(-1)?.text.startsWith("你想安排什么？"))
 const active = computed(() => [...history.value].reverse().find(row => row.action)?.id)
@@ -52,7 +45,11 @@ const stateLabel:Record<string,string> = {READY:'准备中',WAITING:'等待参�
 
 watch(history, value => {
   localStorage.setItem('yilian-assistant-transcript', JSON.stringify(value))
-  void nextTick(() => scrollAnchor.value?.scrollIntoView({block:'end'}))
+  const last = value.at(-1)
+  void nextTick(() => {
+    if (last?.cinema) document.getElementById('assistant-message-' + last.id)?.scrollIntoView({block:'start'})
+    else scrollAnchor.value?.scrollIntoView({block:'end'})
+  })
 }, {deep:true})
 watch(entries, value => localStorage.setItem('yilian-assistant-entries', JSON.stringify(value)), {deep:true})
 watch(draft, value => localStorage.setItem('yilian-assistant-draft', JSON.stringify(value)), {deep:true})
@@ -90,7 +87,6 @@ function now() {
   return new Date(date.getTime() + offset*60000).toISOString().slice(0,19)+signed
 }
 function clearCards() { for(const row of history.value) delete row.action }
-function selectExample(text:string) { writing.value = text; void nextTick(() => composer.value?.focus()) }
 async function work(action:()=>Promise<void>) {
   if(busy.value) return
   busy.value = true
@@ -140,10 +136,10 @@ async function send(value = writing.value, useModel = false) {
     }
     if (out.action?.kind === 'collaboration') {
       await refreshRuns()
-      append('assistant',runs.value.length ? '已读取你的协作进度。' : '还没有协作记录。你可以说「组织周五读书会」。')
+      append('assistant',runs.value.length ? '已读取你的协作进度。' : '还没有协作记录。')
       return
     }
-    append('assistant',out.text,{action:out.action??undefined,links:out.links,source:out.source})
+    append('assistant',out.text,{action:out.action??undefined,links:out.links,source:out.source,cinema:out.cinema})
   })
 }
 function save(data:Values) {
@@ -287,6 +283,7 @@ async function applyRepair(run:Run) {
 }
 function resolveEntry(id:string){return entries.value.find(item=>item.id===id)}
 function tick(){
+  utcDay.value = new Date().toISOString().slice(0, 10)
   for(const item of entries.value) {
     if(item.type==='reminder' && !item.canceled && !item.notified && item.start_at && Date.parse(item.start_at)<=Date.now()){
       item.notified=true
@@ -299,7 +296,8 @@ onMounted(()=>{
   const invite=new URLSearchParams(location.search).get('invite')
   if(invite && /^([a-f0-9-]{36})\.[\w-]{5,}$/i.test(invite)){
     const [goal,code]=invite.split('.')
-    selectExample('加入活动 '+goal+' '+code)
+    writing.value = '加入活动 '+goal+' '+code
+    void nextTick(() => composer.value?.focus())
   }
   tick()
   interval=setInterval(tick,1500)
@@ -314,20 +312,24 @@ function keydown(event:KeyboardEvent) {
   <div class="assistant-shell">
     <header class="assistant-top">
       <a class="assistant-wordmark" href="./" aria-label="忆涟·万象序首页"><span class="assistant-mark" aria-hidden="true">涟</span>忆涟·万象序</a>
-      <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>
+      <nav class="assistant-tools" aria-label="助手工具">
+        <button class="assistant-detail" type="button" @click="emit('lifeatlas')">知涟</button>
+        <button class="assistant-detail" type="button" @click="emit('taskbridge')">涟桥</button>
+        <button class="assistant-detail" type="button" @click="emit('socialmirror')">言涟</button>
+        <button class="assistant-detail" type="button" @click="emit('lifemodel')">个人模型</button>
+        <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>
+      </nav>
     </header>
     <main class="assistant-chat">
-      <section class="assistant-intro">
-        <h1>今天想安排什么？</h1>
-        <p>说说你的计划，我来帮你理清并安排。</p>
+      <section v-if="!history.length" class="assistant-intro">
+        <h1>你想完成什么？</h1>
+        <p>描述你的目标，已知的条件也可以一起告诉我。</p>
       </section>
-      <div v-if="!history.length" class="assistant-examples" aria-label="试试这些请求">
-        <button v-for="example in examples" :key="example.label" type="button" @click="selectExample(example.text)">{{ example.label }}</button>
-      </div>
       <section class="assistant-history" aria-label="对话" aria-live="polite">
-        <article v-for="row in history" :key="row.id" class="assistant-message" :class="row.role==='user'?'assistant-mine':'assistant-answer'">
+        <article v-for="row in history" :key="row.id" :id="'assistant-message-'+row.id" class="assistant-message" :class="row.role==='user'?'assistant-mine':'assistant-answer'">
           <p class="assistant-text">{{ row.text }}</p>
           <small v-if="row.source === 'deepseek'" class="assistant-source">DeepSeek 理解</small>
+          <CinemaDecision v-if="row.cinema" :catalog="row.cinema" :today="utcDay" />
           <div v-if="row.links?.length" class="assistant-links">
             <a v-for="link in row.links" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ link.label }}</a>
           </div>

@@ -235,7 +235,7 @@ def main():
     registry = load(ROOT / "capabilities.v1.json")["capabilities"]
     flows = [load(path) for path in sorted(EXAMPLES.glob("0*-*.json"))]
     definitions = {(flow["id"], flow["definition_version"]): flow for flow in flows}
-    require(len(flows) == 6 and len(definitions) == len(flows), "expected six distinct definitions")
+    require(len(flows) == 7 and len(definitions) == len(flows), "expected seven distinct definitions")
     def check(flow):
         workflow_check.validate(flow)
         validate_flow(flow, definitions, registry)

@@ -62,8 +62,8 @@ internal fun FabricPane(session: Session?, busyWindow: TimeWindow?) {
     var working by remember(profile) { mutableStateOf(false) }
     var bound by remember(profile) { mutableStateOf(session?.let(device::deviceId) != null) }
     var title by rememberSaveable { mutableStateOf("") }
-    var start by rememberSaveable { mutableStateOf(formatInputTime(OffsetDateTime.now().plusHours(1))) }
-    var end by rememberSaveable { mutableStateOf(formatInputTime(OffsetDateTime.now().plusHours(2))) }
+    var start by rememberSaveable { mutableStateOf("") }
+    var end by rememberSaveable { mutableStateOf("") }
     var proposal by remember { mutableStateOf<LocalAgenda?>(null) }
 
     fun perform(action: suspend () -> Unit) {
@@ -99,7 +99,7 @@ internal fun FabricPane(session: Session?, busyWindow: TimeWindow?) {
                 OutlinedTextField(title, { title = it; proposal = null }, Modifier.fillMaxWidth(), label = { Text("日程名称") })
                 OutlinedTextField(start, { start = it; proposal = null }, Modifier.fillMaxWidth(), label = { Text("开始时间") })
                 OutlinedTextField(end, { end = it; proposal = null }, Modifier.fillMaxWidth(), label = { Text("结束时间") })
-                Button(enabled = !working && title.isNotBlank(), onClick = {
+                Button(enabled = !working && title.isNotBlank() && start.isNotBlank() && end.isNotBlank(), onClick = {
                     perform {
                         val window = TimeWindow(parseLocalTime(start), parseLocalTime(end))
                         require(window.start.isBefore(window.end)) { "结束时间必须晚于开始时间" }

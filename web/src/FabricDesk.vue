@@ -16,6 +16,7 @@ interface Run {
 }
 interface Event { event_seq: number; kind: string; occurred_at: string; payload: Record<string, unknown> }
 interface Repair { preview_id: string; status: string; affected: string[]; retained: string[]; blocked_nodes: string[] }
+interface RankedOffer { name: string; price_minor: number; currency: string; within_budget: boolean }
 
 const props = defineProps<{ actor: Session; goals: Goal[] }>()
 const emit = defineEmits<{ created: [goal: Goal] }>()
@@ -30,6 +31,8 @@ const intent = ref('')
 const draftMessage = ref('')
 const values = ref<Record<string, string>>({})
 const run = computed(() => runs.value.find(item => item.run_id === selected.value))
+const rankedOffers = computed(() => Array.isArray(run.value?.outputs.ranking)
+  ? run.value.outputs.ranking as RankedOffer[] : [])
 const template = computed(() => templates.value.find(item => item.id === templateId.value))
 const eligible = computed(() => props.goals.filter(goal =>
   goal.participants.some(member => member.id === props.actor.user_id && member.role === 'owner')
@@ -47,7 +50,8 @@ const labels: Record<string, string> = {
 }
 const fieldLabels: Record<string, string> = {
   origin: '起点经纬度', destination: '终点经纬度', budget_minor: '预算（分）', currency: '币种',
-  intent: '消费候选清单（JSON）', window_start: '活动开始时间', duration_min: '活动时长（分钟）',
+  intent: '候选名称与到手价', window_start: '活动开始时间', duration_min: '活动时长（分钟）',
+  arrival_at: '最晚到达时间', journey_min: '预计路程用时（分钟）', buffer_min: '预留缓冲（分钟）',
   activity_ref: '活动标识', deadline_at: '截止时间', route_ref: '路线标识',
 }
 const nodeLabels: Record<string, string> = {
@@ -55,10 +59,18 @@ const nodeLabels: Record<string, string> = {
   wait_report: '等待履约报告', verify: '记录履约证据', route: '估算路线', recheck: '重新估算',
   prepare: '读取选项', offers: '整理选项', merge: '汇总信息', rank: '比较候选',
   wait_time: '等待出发时点', wait_change: '等待路线更新', remind: '设备提醒',
+  depart: '计算出发时间',
   build: '组装行程', done: '汇合结果', stop: '记录待协调', decline: '汇合未通过路径',
 }
 const statusFor = (key: string) => labels[key] ?? key
 const nodeLabel = (id: string) => nodeLabels[id] ?? id
+const workflowLabel = (id: string, fallback: string) => ({
+  'travel.weekend': '整理行程', 'collaboration.activity': '协调活动',
+} as Record<string, string>)[id] ?? fallback
+const taskTitle = (item: Run) => props.goals.find(value => value.id === item.goal_id)?.title ?? workflowLabel(item.definition, item.title)
+const taskStatus = (item: Run) => item.state === 'WAITING'
+  && item.nodes.some(node => node.node_id === 'wait_time' && node.status === 'WAITING')
+  ? '等待出发时点' : statusFor(item.state)
 const runPath = (id: string) => '/workflow-runs/' + id
 const uuid = () => globalThis.crypto.randomUUID()
 
@@ -96,25 +108,11 @@ function suggest() {
       return [key, String(value)]
     }))
     const source = draft.source === 'model' ? '模型' : '本机服务规则'
-    draftMessage.value = source + '已选出场景，请核对并补齐字段。'
+    draftMessage.value = source + '已找到一种可用工作流，请核对已填写的信息和待补字段。'
   })
 }
 
-function sample() {
-  const now = new Date()
-  const localTime = (delta: number) => {
-    const value = new Date(now.getTime() + delta)
-    return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-  }
-  const example: Record<string, string> = {
-    origin: '30.6570,104.0667', destination: '30.6710,104.0820', currency: 'CNY', budget_minor: '3500',
-    intent: JSON.stringify({ title: '午餐', offers: [{ name: '米饭套餐', price_minor: 2400 }, { name: '汤面', price_minor: 1800 }] }, null, 2),
-    window_start: localTime(3_600_000), duration_min: '60', activity_ref: 'activity-' + uuid(),
-    route_ref: 'route-' + uuid(), deadline_at: localTime(86_400_000),
-  }
-  values.value = Object.fromEntries(Object.keys(template.value?.inputs ?? {}).map(key => [key, example[key] ?? '']))
-}
-watch(templateId, () => { values.value = {} })
+watch(templateId, () => { values.value = {}; draftMessage.value = '' })
 watch(selected, () => { repair.value = undefined; void work(refresh) })
 
 function createGoal() {
@@ -132,7 +130,7 @@ function start() {
   if (!chosen || !goalId.value) return
   return work(async () => {
     const inputs = Object.fromEntries(Object.entries(chosen.inputs).map(([name, port]) => {
-      const value = values.value[name] ?? ''
+      const value = name === 'activity_ref' ? goalId.value : values.value[name] ?? ''
       return [name, port.type === 'integer' ? Number(value) : port.type === 'timestamp' ? new Date(value).toISOString() : value]
     }))
     const created = await request<Run>('/workflow-runs', props.actor, {goal_id: goalId.value,
@@ -188,7 +186,13 @@ function commitRepair() {
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   void work(async () => {
-    templates.value = (await request<Template[]>('/workflow-definitions', props.actor)).filter(item => item.authority === 'shared' && item.id !== 'travel.routes')
+    const latest = new Map<string, Template>()
+    for (const item of await request<Template[]>('/workflow-definitions', props.actor)) {
+      if (item.authority !== 'shared' || item.id === 'travel.routes') continue
+      const previous = latest.get(item.id)
+      if (!previous || previous.definition_version < item.definition_version) latest.set(item.id, item)
+    }
+    templates.value = [...latest.values()]
     await refresh()
   })
   timer = setInterval(() => {
@@ -213,7 +217,7 @@ onUnmounted(() => clearInterval(timer))
           <ul v-else class="goal-list">
             <li v-for="item in runs" :key="item.run_id">
               <button class="goal-button" :aria-current="item.run_id === selected ? 'true' : undefined" :disabled="busy" @click="selected = item.run_id">
-                <strong>{{ item.title }}</strong><small>{{ statusFor(item.state) }}</small>
+                <strong>{{ taskTitle(item) }}</strong><small>{{ taskStatus(item) }}</small>
               </button>
             </li>
           </ul>
@@ -233,7 +237,7 @@ onUnmounted(() => clearInterval(timer))
           <h2>启动工作流</h2>
           <form class="fields" @submit.prevent="suggest">
             <label for="fabric-intent">用一句话描述要做的事</label>
-            <input id="fabric-intent" v-model.trim="intent" maxlength="500" placeholder="比较午餐，预算 35 元">
+            <input id="fabric-intent" v-model.trim="intent" maxlength="500">
             <button class="button quiet" :disabled="busy || intent.length < 2">生成草案</button>
             <p v-if="draftMessage" class="muted" role="status">{{ draftMessage }}</p>
           </form>
@@ -248,25 +252,28 @@ onUnmounted(() => clearInterval(timer))
               <p>邀请码 <code>{{ goal.invite_code }}</code></p>
               <p>邀请参与者在启动前加入。启动时确定参与名单。</p>
             </div>
-            <label for="fabric-template">场景</label>
+            <label for="fabric-template">工作流</label>
             <select id="fabric-template" v-model="templateId" required>
-              <option value="">选择场景</option>
-              <option v-for="item in templates" :value="item.id" :key="item.id">{{ item.title }}</option>
+              <option value="">选择工作流</option>
+              <option v-for="item in templates" :value="item.id" :key="item.id">{{ workflowLabel(item.id, item.title) }}</option>
             </select>
             <p class="muted compact-text">本机日程在 Android 工作流中办理。</p>
-            <button v-if="template" class="button quiet" type="button" @click="sample">填入示例</button>
             <template v-for="(spec, name) in template?.inputs" :key="name">
-              <label :for="'fabric-' + name">{{ fieldLabels[name] ?? name }}</label>
-              <textarea v-if="name === 'intent'" :id="'fabric-' + name" v-model="values[name]" rows="4" required />
-              <input v-else :id="'fabric-' + name" v-model="values[name]" :type="spec.type === 'integer' ? 'number' : spec.type === 'timestamp' ? 'datetime-local' : 'text'" required>
+              <template v-if="name !== 'activity_ref'">
+                <label :for="'fabric-' + name">{{ fieldLabels[name] ?? name }}</label>
+                <textarea v-if="name === 'intent'" :id="'fabric-' + name" v-model.trim="values[name]" rows="4" required />
+                <input v-else :id="'fabric-' + name" v-model.trim="values[name]"
+                  :type="spec.type === 'integer' ? 'number' : spec.type === 'timestamp' ? 'datetime-local' : 'text'" required>
+                <p v-if="name === 'intent'" class="muted">请填入你实际拿到的报价。每行填写一个候选名称，金额带上「元」。</p>
+              </template>
             </template>
             <button class="button primary" :disabled="busy || !goalId || !templateId">启动</button>
           </form>
         </section>
 
         <section v-if="run" class="panel rail-panel">
-          <h2>{{ run.title }}</h2>
-          <p>{{ statusFor(run.state) }} · 图版本 {{ run.graph_revision }}</p>
+          <h2>{{ taskTitle(run) }}</h2>
+          <p>{{ taskStatus(run) }} · 图版本 {{ run.graph_revision }}</p>
           <div v-if="run.owner" class="fabric-actions">
             <button v-if="run.state === 'WAITING' || run.state === 'BLOCKED'" class="button" :disabled="busy" @click="submit('/commands', {command:'pause'})">暂停</button>
             <button v-if="run.state === 'PAUSED'" class="button" :disabled="busy" @click="submit('/commands', {command:'resume'})">继续</button>
@@ -277,9 +284,12 @@ onUnmounted(() => clearInterval(timer))
             <li v-for="node in run.nodes" :key="node.node_id">
               <div class="fabric-step">
                 <strong>{{ nodeLabel(node.node_id) }}</strong>
-                <span>{{ statusFor(node.status) }}</span>
+                <span>{{ node.node_id === 'wait_time' && node.status === 'WAITING' ? '等待提醒' : statusFor(node.status) }}</span>
               </div>
               <p v-if="node.detail || node.summary" class="muted">{{ node.detail || node.summary }}</p>
+              <p v-if="node.node_id === 'depart' && typeof node.outputs?.depart_at === 'string'" class="muted">
+                出发时间 {{ new Date(node.outputs.depart_at).toLocaleString() }}
+              </p>
               <p v-if="node.window" class="muted">{{ new Date(node.window.start_at).toLocaleString() }} 至 {{ new Date(node.window.end_at).toLocaleString() }}</p>
               <div v-if="node.can_evaluate" class="fabric-actions">
                 <button class="button" :disabled="busy" @click="submit('/evaluations/' + node.node_id, { acceptable: true })">我可参加</button>
@@ -292,6 +302,15 @@ onUnmounted(() => clearInterval(timer))
               </div>
             </li>
           </ul>
+          <section v-if="rankedOffers.length" aria-label="比较结果">
+            <h3>比较结果</h3>
+            <ul>
+              <li v-for="(offer, index) in rankedOffers" :key="index">
+                {{ offer.name }} · {{ (offer.price_minor / 100).toFixed(2) }} {{ offer.currency }}
+                <span v-if="!offer.within_budget"> · 超预算</span>
+              </li>
+            </ul>
+          </section>
           <details v-if="Object.keys(run.outputs).length">
             <summary>查看结果和证据</summary>
             <pre>{{ JSON.stringify(run.outputs, null, 2) }}</pre>

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .storage import Base
 
 MONEY = r"(\d{1,7}(?:\.\d{1,2})?)\s*元"
-HEAD = r"^(?:请|帮我|我想|我要|给我|准备|确认|\s)*(?:下单|下个单|买下|购买|订单确认)\s*"
+ORDER_START = re.compile(r"^(?:请|帮我|我想|我要|给我|准备|确认|\s)*(?:下单|下个单|买下|购买|订单确认)\s*")
 QUANTITY = re.compile(r"(\d{1,3})\s*(?:件|份|盒|个|瓶|本|双|袋|包|套)")
 HTTPS = re.compile(r"https://[^\s，。；、！）》]+", re.I)
 FIELDS = ("title", "merchant", "quantity", "unit_minor", "shipping_minor", "checkout_url")
@@ -60,7 +60,7 @@ def reviewed_fields(previous, text, first):
     if store:
         fields["merchant"] = re.split(r"链接|https?://|单价|运费", store[1], 1)[0].strip()
     if first:
-        title = re.sub(HEAD, "", text)
+        title = ORDER_START.sub("", text)
         title = re.split(r"[，。；\n]|单价|每[件份盒个瓶本双袋包套]|运费|邮费|商家|店铺|链接|https?://", title, 1)[0]
         title = QUANTITY.sub("", title).strip()
         if title:

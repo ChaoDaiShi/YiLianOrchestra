@@ -7,9 +7,11 @@ from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
 from xml.etree.ElementTree import ParseError
-from .traffic import HK_SOURCE
-
 from pydantic import AwareDatetime, BaseModel, Field
+
+from .lifeatlas import cinema_intent, current_cinema_catalog
+from .orders import ORDER_START
+from .traffic import HK_SOURCE, traffic_intent
 
 
 class TurnRequest(BaseModel):
@@ -25,9 +27,8 @@ DAY = re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}月\d{1,2}[日号]|今天|
 DURATION = re.compile(r"(\d+(?:\.\d+)?)\s*(分钟|小时)")
 AMOUNT = r"(\d+(?:\.\d{1,2})?)\s*元"
 BUDGET = re.compile(r"(?:预算|上限)(?:不超过|不超|以内|约|为|是|：|:)?\s*" + AMOUNT)
-OFFER = re.compile(r"(?:^|[，、,；;\n])\s*([^，、,；;\n\d]{1,25}?)\s*" + AMOUNT + r"(?:[（(]?\s*(\d+)分钟[）)]?)?")
+OFFER = re.compile(r"(?:^|[，、,；;\n])\s*([^，、,；;\n]{1,45}?)\s*" + AMOUNT + r"(?:[（(]?\s*(\d+)分钟[）)]?)?")
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-SUGGESTIONS = "例如：明天下午三点开会半小时、提醒我带证件、比较汤面18元和套餐24元、组织周五读书会。"
 
 
 def chinese_number(text):
@@ -116,9 +117,9 @@ def map_link(place):
 def identify(text, raw):
     if re.search(r"(查看|查询|我的|列出).*(订单|下单记录)", raw):
         return "order_list"
-    if re.search(r"下单|下个单|订单确认|帮我购买|买下", raw):
+    if ORDER_START.match(raw.strip()) or re.search(r"下单|下个单|订单确认|帮我购买|买下", raw):
         return "order"
-    if re.search(r"实时路况|实时交通|路况|交通通告|拥堵情况", raw):
+    if traffic_intent(raw):
         return "traffic"
     if re.search(r"以后.*提前|出发缓冲", raw):
         return "preference"
@@ -128,15 +129,17 @@ def identify(text, raw):
         return "collaboration"
     if re.search(r"完结|完成|办完", raw) and re.search(r"待办|任务", raw):
         return "done"
+    if cinema_intent(raw) and not re.search(r"提醒|待办|记一下|记下", raw):
+        return "cinema"
     if re.search(r"(今天|明天|后天).*(有什么|安排吗|忙不忙|有什么事)|查看.*(安排|待办|提醒)|生活节奏|回顾今天", raw):
         return "review"
     if "天气" in raw:
         return "weather"
-    if re.search(r"出发|几点走|几点到|通勤|路上\d*|到达|(?:点|[:：]\d\d)到", text):
-        return "departure"
     if re.search(r"旅行|旅游|行程|周末游|一日游|游玩", raw):
         return "travel"
-    if re.search(r"比价|比较|预算|哪个好|划算|买哪个", raw):
+    if re.search(r"出发|几点走|几点到|通勤|路上\d*|到达|(?:点|[:：]\d\d)到", text):
+        return "departure"
+    if re.search(r"比价|比较|对比|预算|哪个好|划算|买哪个", raw):
         return "compare"
     if re.search(r"一起|大家|聚会|组局|多人|约.*(会|饭|球)|邀请|组织.*(会|活动)", raw):
         return "share"
@@ -166,7 +169,7 @@ def timetable(kind, text, data, now, initial):
             "action": {"kind": "save", "label": "记下待办", "data": payload},
         }
     if start is None:
-        return result("安排在什么时候？例如「明天下午三点，半小时」。", kind, data)
+        return result("安排在什么时候？请告诉我日期和开始时间。", kind, data)
     if start <= now:
         data.pop("clock", None)
         return result("这个时间已经过去。请告诉我下一个日期和时间。", kind, data)
@@ -187,22 +190,27 @@ def timetable(kind, text, data, now, initial):
     return result(desc, kind, data, {"kind": "share" if kind == "share" else "save", "label": labels[kind], "data": payload})
 
 
-def prices(text, data):
-    amount = BUDGET.search(text)
-    if amount:
-        data["budget"] = int(Decimal(amount[1]) * 100)
-    listing = BUDGET.sub("", text).replace("和", "、").replace("及", "、")
+def submitted_offers(text):
+    listing = re.sub(r"(?<=元)\s*(?:和|及)\s*", "、", BUDGET.sub("", text))
     listing = re.sub(r"^(?:帮我|想)?(?:对比|比较|比价|看下|选购|买哪个|买)(?:一下|下)?", "", listing).strip()
     offers = []
     for match in OFFER.finditer(listing):
         name = match[1].strip(" ：:（( ")
-        if name and not re.search(r"预算|上限|最多|改成", name):
+        if name and not name.isdecimal() and not re.search(r"预算|上限|最多|改成", name):
             offers.append([name, int(Decimal(match[2]) * 100), int(match[3]) if match[3] else None])
+    return offers
+
+
+def prices(text, data):
+    amount = BUDGET.search(text)
+    if amount:
+        data["budget"] = int(Decimal(amount[1]) * 100)
+    offers = submitted_offers(text)
     if offers:
         existing = {item[0]: item for item in data.get("offers", [])}
         data["offers"] = list((existing | {item[0]: item for item in offers}).values())[:12]
     if len(data.get("offers", [])) < 2:
-        return result("把两个以上的候选和到手价发给我，例如「汤面18元、套餐24元，预算20元」。也可补充预计耗时。", "compare", data)
+        return result("请提供至少两个候选的名称和到手价，可以另加预算或预计耗时。", "compare", data)
     rank = sorted(data["offers"], key=lambda x: (x[1], x[2] if x[2] is not None else 10_000))
     budget = data.get("budget")
     within = [x for x in rank if budget is None or x[1] <= budget]
@@ -229,7 +237,7 @@ def departure(text, data, now, buffer):
     start = at(data, now)
     links = [map_link(data["place"])] if data.get("place") else []
     if not start:
-        return result("你最晚要在几点到？例如「明天上午9点到机场」。", "departure", data, links=links)
+        return result("你最晚需要在几点到达？请补充日期和时间。", "departure", data, links=links)
     if not data.get("travel_minutes"):
         return result("预计路上要多久？你可以先在地图里查路线，再告诉我用时。", "departure", data, links=links)
     padding = data.get("buffer", buffer)
@@ -242,37 +250,42 @@ def departure(text, data, now, buffer):
 
 
 def travel(text, data, now):
-    token = DAY.search(text)
-    if token:
-        data["day"] = date_token(token[0], now.date()).isoformat()
+    details(text, data, now)
     amount = BUDGET.search(text)
     if amount:
         data["budget"] = int(Decimal(amount[1]) * 100)
     if re.search(r"倒序|反过来", text) and data.get("places"):
         data["places"] = data["places"][::-1]
     else:
-        phrase = re.search(r"(?:想去|要去|安排去|先去|先|去)(.+)", DAY.sub("", text))
+        phrase = re.search(r"(?:想去|要去|安排去|先去|先|去)(.+)", CLOCK.sub("", DAY.sub("", text)))
         places = phrase[1] if phrase else ""
-        if not places and data.get("asking_places") and not amount:
+        if not places and data.get("asking_places") and not (amount or DAY.search(text) or CLOCK.search(text)):
             places = text
         if places:
-            places = re.split(r"[，。；;]|预算|一日游|旅行|行程", places, maxsplit=1)[0]
-            data["places"] = [v.strip(" 去：: ") for v in re.split(r"、|然后|然后去|再去|再|和|及", places) if v.strip(" 去：: ")][:6]
+            places = re.split(r"[。；;]|[，,]\s*(?:预算|出发|开始|结束)|预算|一日游|旅行|行程", places, maxsplit=1)[0]
+            data["places"] = [value.strip(" 去：: ") for value in re.split(r"[、，,]|然后(?:去)?|再去|再到", places)
+                              if value.strip(" 去：: ")][:6]
     if not data.get("places"):
         data["asking_places"] = True
-        return result("想去哪些地点？可以回复「熊猫基地、宽窄巷子」。", "travel", data)
+        return result("这次想去哪些地点？有先后顺序的话请一起告诉我。", "travel", data)
+    data.pop("asking_places", None)
+    rows = "\n".join(f"• {place}" for place in data["places"])
+    links = [map_link(place) for place in data["places"]]
     if not data.get("day"):
-        return result("准备哪天去？可以回复「明天」或一个日期。", "travel", data)
-    first = datetime.fromisoformat(data["day"] + "T09:30").replace(tzinfo=now.tzinfo)
-    steps = [(first + timedelta(minutes=105*i), place) for i, place in enumerate(data["places"])]
-    rows = [f"• {time:%H:%M} {place}" for time, place in steps]
-    desc = f"{first:%m月%d日} 行程草案\n" + "\n".join(rows) + "\n时段预留了停留和移动空间。出发前请核对实际交通与营业时间。"
+        return result("地点已记录。准备哪天出发？\n" + rows, "travel", data, links=links)
+    first = at(data, now)
+    if first is None:
+        return result("地点已记录。准备几点出发？\n" + rows, "travel", data, links=links)
+    if first <= now:
+        data.pop("clock", None)
+        return result("这个出发时间已过。请更新日期或时间。", "travel", data, links=links)
+    desc = f"{first:%m月%d日 %H:%M} 出发\n" + rows + "\n各站停留和交通时间待确认。"
     if data.get("budget") is not None:
         desc += f"\n预算上限 ¥{data['budget']/100:g}。"
     return result(desc, "travel", data, {"kind": "save", "label": "保存行程草案", "data": {
         "type": "trip", "title": "、".join(data["places"]), "start_at": first.isoformat(),
-        "end_at": (steps[-1][0] + timedelta(minutes=90)).isoformat(), "details": desc,
-    }}, [map_link(place) for place in data["places"]])
+        "details": desc,
+    }}, links)
 
 
 def weather(text, data, now):
@@ -328,7 +341,7 @@ def traffic_reply(text, data, now, buffer):
                       "traffic", data, {"kind": "traffic_refresh", "label": "刷新路况", "data": {"query": query}},
                       [{"label": "查看官方来源", "url": news["source"]}])
     if not data.get("origin"):
-        return result("请告诉我从哪里出发。可直接发「从成都市天府广场到成都东站的实时路况」。",
+        return result("请告诉我从哪里出发，可以使用地点名称或详细地址。",
                       "traffic", {**data, "asked": "origin"})
     if not data.get("destination"):
         return result("要到哪里？发终点名称或详细地址即可。", "traffic", {**data, "asked": "destination"})
@@ -370,6 +383,8 @@ def traffic_reply(text, data, now, buffer):
 def order_reply(text, data):
     from .orders import OrderReview, QUESTIONS, reviewed_fields
 
+    if ORDER_START.match(text):
+        data = {}
     try:
         fields = reviewed_fields(data, text, not data)
     except ValueError as error:
@@ -394,10 +409,20 @@ def turn(raw, draft, now, buffer=10, use_model=False):
     if re.fullmatch(r"(取消|算了|重新开始|不要了)[。！! ]*", text):
         return result("好的，已清除这次草案。")
     identified = identify(text, raw)
+    if identified == "departure" and (draft or {}).get("kind") == "travel":
+        remainder = CLOCK.sub("", DAY.sub("", text)).strip(" ，。！？")
+        if remainder in {"出发", "开始", "出发时间", "出发时间改为"}:
+            identified = "travel"
     kind = identified or (draft or {}).get("kind")
     data = dict((draft or {}).get("data", {})) if kind == (draft or {}).get("kind") else {}
     initial = not data
     try:
+        if kind == "cinema":
+            catalog = current_cinema_catalog()
+            message = "先看影片版本和影厅配置，再判断多花的钱能换来什么。"
+            if not catalog.options:
+                message = "知涟的观影资料需要重新核验，暂无法提供影厅比较。"
+            return result(message) | {"cinema": catalog.model_dump(mode="json")}
         if kind in {"agenda", "share", "reminder", "task"}:
             return timetable(kind, text, data, now, initial)
         if kind == "compare":
@@ -444,7 +469,7 @@ def turn(raw, draft, now, buffer=10, use_model=False):
                 return propose("已识别活动邀请。", kind, data, "join", "加入活动")
             return result("请粘贴发起人给你的目标 ID 和邀请码。", kind, data)
     except (ValueError, TypeError):
-        return result("时间或金额格式无法识别。请用「明天15:00」或「20元」这样的格式。", kind, data)
+        return result("时间或金额格式无法识别。请补充明确的日期与时分，或带货币单位的金额。", kind, data)
     if use_model:
         from .deepseek import rewrite
         interpreted = rewrite(raw)
@@ -456,4 +481,4 @@ def turn(raw, draft, now, buffer=10, use_model=False):
             if interpreted.get("reply"):
                 return {**result(interpreted["reply"]), "source": "deepseek"}
         return result("DeepSeek 暂时无法理解这条请求。你可以换种说法。")
-    return result("你想安排什么？" + SUGGESTIONS)
+    return result("你想安排什么？请补充这次想达成的结果，或说明你希望我先帮你处理哪一部分。")

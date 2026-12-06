@@ -1,5 +1,6 @@
 package com.yilian.orchestra
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,15 +36,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 private val orchestraColors = lightColorScheme(
     primary = Color(0xFF255D4C),
@@ -62,69 +68,120 @@ private val orchestraColors = lightColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private var taskBridgeShare by mutableStateOf<TaskBridgeShare?>(null)
+    private var incomingMirrorText by mutableStateOf<String?>(null)
+    private var entryPage by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[OrchestraViewModel::class.java]
-        setContent { MaterialTheme(colorScheme = orchestraColors) { OrchestraApp(model) } }
+        if (savedInstanceState == null) acceptIntent(intent)
+        setContent {
+            MaterialTheme(colorScheme = orchestraColors) {
+                OrchestraApp(model, taskBridgeShare, incomingMirrorText, entryPage,
+                    { taskBridgeShare = null }, { incomingMirrorText = null }, { entryPage = null })
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        acceptIntent(intent)
+    }
+
+    private fun acceptIntent(intent: Intent) {
+        when (intent.action) {
+            OPEN_ASSISTANT -> entryPage = "助手"
+            OPEN_TASK_BRIDGE -> entryPage = "涟桥"
+            Intent.ACTION_SEND -> {
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                val hasStream = intent.hasExtra(Intent.EXTRA_STREAM) || intent.clipData?.getItemAt(0)?.uri != null
+                if (intent.type == "text/plain" && !text.isNullOrBlank() && !hasStream) {
+                    incomingMirrorText = text
+                } else {
+                    lifecycleScope.launch { taskBridgeShare = readTaskBridgeShare(this@MainActivity, intent) }
+                }
+            }
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OrchestraApp(model: OrchestraViewModel) {
+private fun OrchestraApp(
+    model: OrchestraViewModel,
+    taskBridgeShare: TaskBridgeShare?,
+    incomingMirrorText: String?,
+    entryPage: String?,
+    consumeTaskBridgeShare: () -> Unit,
+    consumeMirrorText: () -> Unit,
+    consumeEntryPage: () -> Unit,
+) {
     val state by model.state.collectAsStateWithLifecycle()
     val detail = state.detail
-    var localPage by rememberSaveable { mutableStateOf(false) }
-    var assistantPage by rememberSaveable { mutableStateOf(true) }
-    var fabricPage by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf("助手") }
+    var beforeFeature by rememberSaveable { mutableStateOf("助手") }
+    var mirrorDraft by remember { mutableStateOf<String?>(null) }
+    val featureOpen = page == "知涟" || page == "言涟" || page == "影院场次"
+    val pages = rememberSaveableStateHolder()
     val messages = remember { SnackbarHostState() }
     LaunchedEffect(state.message) { state.message?.let { messages.showSnackbar(it); model.clearMessage() } }
-    BackHandler(detail != null) { model.leaveGoal() }
+    LaunchedEffect(taskBridgeShare?.id) {
+        if (taskBridgeShare != null) {
+            model.leaveGoal()
+            page = "涟桥"
+        }
+    }
+    LaunchedEffect(entryPage) {
+        if (entryPage != null) {
+            model.leaveGoal()
+            page = entryPage
+            consumeEntryPage()
+        }
+    }
+    BackHandler(detail != null || featureOpen) {
+        if (detail != null) model.leaveGoal() else page = beforeFeature
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(if (detail == null) "忆涟·万象序" else "目标详情", fontWeight = FontWeight.SemiBold)
+                    val title = when {
+                        detail != null -> "目标详情"
+                        featureOpen -> page
+                        else -> "忆涟·万象序"
+                    }
+                    Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 navigationIcon = {
                     if (detail != null) TextButton(onClick = model::leaveGoal) { Text("返回") }
+                    else if (featureOpen) TextButton(onClick = { page = beforeFeature }) { Text("返回") }
                 },
                 actions = {
-                    if (state.session != null && !localPage && !fabricPage && !assistantPage) {
+                    if (state.session != null && page == "目标") {
                         TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
+                    }
+                    if (detail == null && !featureOpen) {
+                        TextButton(onClick = { beforeFeature = page; page = "知涟" }) { Text("知涟") }
+                        TextButton(onClick = { beforeFeature = page; page = "言涟" }) { Text("言涟") }
                     }
                 },
             )
         },
         snackbarHost = { SnackbarHost(messages) },
         bottomBar = {
-            if (detail == null) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = assistantPage,
-                    onClick = { assistantPage = true; localPage = false; fabricPage = false },
-                    icon = { TabMark(centered = true) },
-                    label = { Text("助手") },
-                )
-                NavigationBarItem(
-                    selected = !localPage && !fabricPage && !assistantPage,
-                    onClick = { localPage = false; fabricPage = false; assistantPage = false },
-                    icon = { TabMark(centered = true) },
-                    label = { Text("目标") },
-                )
-                NavigationBarItem(
-                    selected = localPage,
-                    onClick = { localPage = true; fabricPage = false; assistantPage = false },
-                    icon = { TabMark(centered = false) },
-                    label = { Text("本机") },
-                )
-                NavigationBarItem(
-                    selected = fabricPage,
-                    onClick = { localPage = false; fabricPage = true; assistantPage = false },
-                    icon = { TabMark(centered = false) },
-                    label = { Text("流程") },
-                )
+            if (detail == null && !featureOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                for (tab in listOf("助手", "目标", "本机", "流程", "涟桥")) {
+                    NavigationBarItem(
+                        selected = page == tab,
+                        onClick = { page = tab },
+                        icon = { TabMark(centered = tab == "助手" || tab == "目标") },
+                        label = { Text(tab) },
+                    )
+                }
             }
         },
     ) { padding ->
@@ -132,13 +189,39 @@ private fun OrchestraApp(model: OrchestraViewModel) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when {
                 detail != null -> GoalDetail(detail, state, model)
-                assistantPage -> AssistantPane(model) { assistantPage = false; fabricPage = true }
-                fabricPage -> FabricPane(state.session, state.busyWindow)
-                localPage -> LocalSchedule(state, model)
+                page == "助手" -> AssistantPane(model, openFabric = { page = "流程" }, openCinemaLive = {
+                    beforeFeature = page
+                    page = "影院场次"
+                })
+                page == "流程" -> FabricPane(state.session, state.busyWindow)
+                page == "本机" -> LocalSchedule(state, model)
+                page == "涟桥" -> pages.SaveableStateProvider("task-bridge") {
+                    TaskBridgePane(state.session, state.busy, taskBridgeShare,
+                        consumeTaskBridgeShare, model::startSession, model::adoptTaskBridgeSession,
+                        model::expireSession, model::queueTaskBridgeLookup)
+                }
+                page == "知涟" -> pages.SaveableStateProvider("knowledge") { LifeAtlasPane() }
+                page == "言涟" -> SocialMirrorPane(mirrorDraft) { mirrorDraft = null }
+                page == "影院场次" -> pages.SaveableStateProvider("cinema-live") { CinemaLivePane() }
                 else -> GoalsHome(state, model)
             }
         }
     }
+    if (incomingMirrorText != null) AlertDialog(
+        onDismissRequest = consumeMirrorText,
+        title = { Text("在言涟中打开共享文本") },
+        text = { Text("确认后，文本将填入言涟草稿，可在页面内编辑。") },
+        confirmButton = {
+            TextButton(onClick = {
+                if (!featureOpen) beforeFeature = page
+                mirrorDraft = incomingMirrorText
+                consumeMirrorText()
+                model.leaveGoal()
+                page = "言涟"
+            }) { Text("打开草稿") }
+        },
+        dismissButton = { TextButton(onClick = consumeMirrorText) { Text("取消") } },
+    )
 }
 
 @Composable

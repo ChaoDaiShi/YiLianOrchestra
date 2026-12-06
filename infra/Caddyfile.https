@@ -1,0 +1,17 @@
+{$ORCHESTRA_PUBLIC_HOST} {
+	@api path /v1/* /health
+	handle @api {
+		reverse_proxy api:8174
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+:8080 {
+	handle /health {
+		reverse_proxy api:8174
+	}
+}

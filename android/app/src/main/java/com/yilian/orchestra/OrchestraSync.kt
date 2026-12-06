@@ -23,7 +23,9 @@ internal class OrchestraSync private constructor(private val context: Context) {
     private val db = PrivateDatabase.open(context)
     private val dao = db.syncDao()
     private val lock = Mutex()
+    private val bridgeLock = Mutex()
     private val remote = GoalApi(endpoint)
+    private val bridge = TaskBridgeApi(remote)
     val privateDao = db.privateDao()
     val fabricDao = db.fabricDao()
     val assistantDao = db.assistantDao()
@@ -35,6 +37,64 @@ internal class OrchestraSync private constructor(private val context: Context) {
         dao.snapshots(profile(session)).map { rows -> rows.map { parseGoal(JSONObject(it.payload)) } }
 
     fun commands(session: Session) = dao.commands(profile(session))
+
+    private fun bridgeProfile(session: Session) = "${profile(session)}/taskbridge"
+
+    private fun bridgeDevicesProfile(session: Session) = "${bridgeProfile(session)}/devices"
+
+    fun bridgeCommands(session: Session) = dao.commands(bridgeProfile(session))
+
+    fun bridgeTasks(session: Session) = dao.snapshots(bridgeProfile(session)).map { rows ->
+        rows.map { JSONObject(it.payload).toTask() }.sortedByDescending(BridgeTask::createdAt)
+    }
+
+    fun bridgeDevices(session: Session) = dao.snapshots(bridgeDevicesProfile(session)).map { rows ->
+        rows.map { JSONObject(it.payload).toBridgeDevice() }.sortedBy(BridgeDevice::name)
+    }
+
+    suspend fun refreshBridge(session: Session) = bridgeLock.withLock {
+        val devices = bridge.devices(session)
+        val tasks = bridge.tasks(session)
+        db.withTransaction {
+            val deviceProfile = bridgeDevicesProfile(session)
+            dao.clearSnapshots(deviceProfile)
+            dao.saveSnapshots(devices.map { SharedSnapshot(deviceProfile, it.id, it.document.toString()) })
+            val taskProfile = bridgeProfile(session)
+            dao.clearSnapshots(taskProfile)
+            dao.saveSnapshots(tasks.map { SharedSnapshot(taskProfile, it.id, it.document.toString()) })
+        }
+    }
+
+    suspend fun cacheBridgeTask(session: Session, task: BridgeTask) = bridgeLock.withLock {
+        saveBridgeTask(bridgeProfile(session), task)
+    }
+
+    private suspend fun saveBridgeTask(owner: String, task: BridgeTask) {
+        val existing = dao.snapshot(owner, task.id)?.let { JSONObject(it.payload).toTask() }
+        if (existing == null || existing.revision <= task.revision) {
+            dao.saveSnapshot(SharedSnapshot(owner, task.id, task.document.toString()))
+        }
+    }
+
+    suspend fun queueBridgeLookup(session: Session, deviceId: String, clue: BlendClue) {
+        val requestId = UUID.randomUUID().toString()
+        val command = PendingCommand(
+            id = requestId,
+            profile = bridgeProfile(session),
+            scope = "lookup/$requestId",
+            label = clue.filename,
+            path = "/taskbridge/tasks",
+            payload = json("device_id" to deviceId, "filename" to clue.filename,
+                "size_bytes" to (clue.size ?: JSONObject.NULL), "request_id" to requestId).toString(),
+            createdAt = System.currentTimeMillis(),
+        )
+        dao.enqueue(command)
+        schedule(session)
+    }
+
+    suspend fun removeBridgeLookup(session: Session, id: String) = bridgeLock.withLock {
+        dao.removeCommand(id, bridgeProfile(session))
+    }
 
     suspend fun startSession(name: String): Session = remote.createSession(name).also(sessions::save)
 
@@ -81,15 +141,39 @@ internal class OrchestraSync private constructor(private val context: Context) {
     }
 
     suspend fun resume(session: Session) {
-        if (dao.waiting(profile(session)).isNotEmpty()) schedule(session)
+        if (dao.waiting(profile(session)).isNotEmpty() || dao.waiting(bridgeProfile(session)).isNotEmpty()) schedule(session)
     }
 
-    suspend fun flush(session: Session): Boolean = lock.withLock {
-        for (command in dao.waiting(profile(session))) {
-            if (deliver(session, command) == Delivery.Deferred) return@withLock false
+    suspend fun flush(session: Session): Boolean {
+        val goalsSynced = lock.withLock {
+            dao.waiting(profile(session)).all { deliver(session, it) != Delivery.Deferred }
         }
-        true
+        val bridgeSynced = bridgeLock.withLock {
+            for (command in dao.waiting(bridgeProfile(session))) {
+                if (sessions.load()?.userId != session.userId) return@withLock true
+                if (deliverBridge(session, command) == Delivery.Deferred) return@withLock false
+            }
+            true
+        }
+        return goalsSynced && bridgeSynced
     }
+
+    private suspend fun deliverBridge(session: Session, command: PendingCommand): Delivery<BridgeTask> =
+        when (val result = deliverPending { remote.deliver(session, command).toTask() }) {
+            is Delivery.Applied -> {
+                val task = result.value
+                db.withTransaction {
+                    saveBridgeTask(command.profile, task)
+                    dao.complete(command.id)
+                }
+                result
+            }
+            is Delivery.Rejected -> {
+                dao.reject(command.id, result.detail.ifBlank { "查找请求未获受理（${result.status}）。" })
+                result
+            }
+            Delivery.Deferred -> result
+        }
 
     private suspend fun deliver(session: Session, command: PendingCommand): Delivery<Goal> {
         return when (val result = deliverPending {

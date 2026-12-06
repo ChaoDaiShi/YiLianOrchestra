@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "CinemaOption": {
+      "properties": {
+        "id": {
+          "enum": [
+            "standard",
+            "imax",
+            "dolby_cinema",
+            "dolby_atmos"
+          ],
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "claim": {
+          "$ref": "#/$defs/KnowledgeClaim"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "claim"
+      ],
+      "title": "CinemaOption",
+      "type": "object"
+    },
+    "KnowledgeClaim": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "topic": {
+          "title": "Topic",
+          "type": "string"
+        },
+        "region": {
+          "title": "Region",
+          "type": "string"
+        },
+        "risk": {
+          "const": "low",
+          "title": "Risk",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        },
+        "review_due": {
+          "format": "date",
+          "title": "Review Due",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "details": {
+          "title": "Details",
+          "type": "string"
+        },
+        "applies_when": {
+          "title": "Applies When",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "topic",
+        "region",
+        "risk",
+        "version",
+        "review_due",
+        "summary",
+        "details",
+        "applies_when",
+        "sources"
+      ],
+      "title": "KnowledgeClaim",
+      "type": "object"
+    },
+    "SourceRef": {
+      "properties": {
+        "publisher": {
+          "title": "Publisher",
+          "type": "string"
+        },
+        "url": {
+          "format": "uri",
+          "maxLength": 2083,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "accessed_at": {
+          "format": "date",
+          "title": "Accessed At",
+          "type": "string"
+        },
+        "license": {
+          "title": "License",
+          "type": "string"
+        },
+        "validity": {
+          "title": "Validity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "publisher",
+        "url",
+        "accessed_at",
+        "license",
+        "validity"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "options": {
+      "items": {
+        "$ref": "#/$defs/CinemaOption"
+      },
+      "title": "Options",
+      "type": "array"
+    },
+    "pricing_status": {
+      "const": "unavailable",
+      "title": "Pricing Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "options",
+    "pricing_status"
+  ],
+  "title": "CinemaCatalog",
+  "type": "object"
+}

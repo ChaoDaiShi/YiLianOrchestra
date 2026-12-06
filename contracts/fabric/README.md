@@ -9,7 +9,9 @@
 | [node-message.schema.json](node-message.schema.json) | 设备派发、接收确认与执行结果 |
 | [api-draft.openapi.json](api-draft.openapi.json) | Fabric REST 接口设计合同 |
 | [persistence-design.sql](persistence-design.sql) | PostgreSQL 15 张表的设计草案 |
-| [examples](examples/) | 五个场景、一个路线子流程与四条设备消息 |
+| [examples](examples/) | 可运行的版本化工作流定义、路线子流程与设备消息验证数据 |
+
+新建出发提醒使用 `mobility.departure@2`。创建者明确提供最晚到达时间、预计路程分钟和预留缓冲，设备在计算出的出发时点接收提醒。已有运行继续使用创建时的定义版本。
 
 ## 定义与依赖
 

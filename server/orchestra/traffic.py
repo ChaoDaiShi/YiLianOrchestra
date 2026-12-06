@@ -133,17 +133,32 @@ def hk_news(area=""):
             "fetched_at": datetime.now(timezone(timedelta(hours=8))).isoformat()}
 
 
-_DIRECTIONS = re.compile(r"从\s*([^，。；\n]{1,70}?)\s*(?:到|去|前往)\s*([^，。；\n]{1,76})")
+_TRAFFIC_WORDS = re.compile(r"实时交通|路况|交通通告|拥堵情况|堵不堵|堵车吗|拥堵吗")
+_DRIVING_TIME = re.compile(r"(?:开车|驾车).*(?:多久|多长时间|多少分钟)")
+_ROUTE_PREFIX = re.compile(r"^(?:(?:请|帮我|查一下|查查|查|看看|现在|目前|开车|驾车)\s*)+")
+_ROUTE_END = re.compile(
+    r"(?:的?(?:实时交通|实时路况|路况|拥堵情况)|(?:现在|目前)?(?:堵不堵|堵车吗|拥堵吗)|"
+    r"(?:现在|目前)?(?:开车|驾车)?\s*(?:大概|预计)?\s*(?:需要|要)?\s*(?:多久|多长时间|多少分钟))\s*$"
+)
+_DIRECTIONS = re.compile(r"(?:从\s*)?([^，。；\n]{1,70}?)\s*(?:到|去|前往)\s*([^，。；\n]{1,76})")
 _HK_ROADS = ("龙翔道", "红隧", "红磡海底隧道", "东隧", "西隧", "东区走廊", "屯门公路", "沙田", "九龙",
              "将军澳", "港岛", "尖沙咀", "观塘", "香港")
 
 
+def traffic_intent(text):
+    return bool(_TRAFFIC_WORDS.search(text) or _DRIVING_TIME.search(text))
+
+
 def traffic_slots(text, data):
     result = dict(data)
-    route = _DIRECTIONS.search(text)
+    city = re.search(r"城市[：:\s]+([^，。；\n]+)", text)
+    clause = re.split(r"[，。；\n]", text, 1)[0].strip(" ？?")
+    clause = _ROUTE_PREFIX.sub("", clause)
+    route_text = _ROUTE_END.sub("", clause).strip()
+    route = _DIRECTIONS.fullmatch(route_text) if clause.startswith("从") or route_text != clause else None
     if route:
         result["origin"] = route[1].strip()
-        result["destination"] = re.split(r"的?(?:实时路况|路况|交通|驾车|要多久|预计|几点|，|[？?。])", route[2], 1)[0].strip()
+        result["destination"] = route[2].strip()
     else:
         origin = re.search(r"起点[：:\s]+([^，。；\n]+)", text)
         destination = re.search(r"终点[：:\s]+([^，。；\n]+)", text)
@@ -151,13 +166,14 @@ def traffic_slots(text, data):
             result["origin"] = origin[1].strip()
         if destination:
             result["destination"] = destination[1].strip()
-        if result.get("asked") in {"origin", "destination"} and not (origin or destination):
-            clean = text.strip(" ，。？")
-            if clean and not re.search(r"刷新|路况", clean):
+        if result.get("asked") in {"origin", "destination"} and not (origin or destination or city):
+            clean = text.strip(" ，。？?")
+            if clean and not re.search(r"刷新|再查", clean) and not traffic_intent(clean):
                 result[result["asked"]] = clean
-    city = re.search(r"城市[：:\s]+([^，。；\n]+)", text)
     if city:
         result["city"] = city[1].strip()
+    if result.get("origin") and result.get("destination"):
+        result.pop("asked", None)
     if not result.get("origin") and not result.get("destination"):
         if any(word in text for word in _HK_ROADS):
             result["region"] = "hk"

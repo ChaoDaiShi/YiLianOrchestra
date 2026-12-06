@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Candidate": {
+      "properties": {
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size_bytes",
+        "id"
+      ],
+      "title": "Candidate",
+      "type": "object"
+    },
+    "FileEvidence": {
+      "properties": {
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size_bytes"
+      ],
+      "title": "FileEvidence",
+      "type": "object"
+    },
+    "PreviewEvidence": {
+      "properties": {
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size_bytes",
+        "width",
+        "height"
+      ],
+      "title": "PreviewEvidence",
+      "type": "object"
+    },
+    "RenderReceipt": {
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/FileEvidence"
+        },
+        "output": {
+          "$ref": "#/$defs/PreviewEvidence"
+        },
+        "frame": {
+          "maximum": 1048574,
+          "minimum": 0,
+          "title": "Frame",
+          "type": "integer"
+        },
+        "exit_code": {
+          "const": 0,
+          "title": "Exit Code",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source",
+        "output",
+        "frame",
+        "exit_code"
+      ],
+      "title": "RenderReceipt",
+      "type": "object"
+    },
+    "TaskEvent": {
+      "properties": {
+        "status": {
+          "enum": [
+            "CREATED",
+            "LOCATING",
+            "APPROVAL_REQUIRED",
+            "AUTHORIZED",
+            "DISPATCHED",
+            "ACKNOWLEDGED",
+            "VERIFIED",
+            "FAILED",
+            "UNKNOWN",
+            "CANCELLED"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "integer"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "revision",
+        "at"
+      ],
+      "title": "TaskEvent",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "device_id": {
+      "format": "uuid",
+      "title": "Device Id",
+      "type": "string"
+    },
+    "filename": {
+      "title": "Filename",
+      "type": "string"
+    },
+    "size_bytes": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Size Bytes"
+    },
+    "status": {
+      "enum": [
+        "CREATED",
+        "LOCATING",
+        "APPROVAL_REQUIRED",
+        "AUTHORIZED",
+        "DISPATCHED",
+        "ACKNOWLEDGED",
+        "VERIFIED",
+        "FAILED",
+        "UNKNOWN",
+        "CANCELLED"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "revision": {
+      "title": "Revision",
+      "type": "integer"
+    },
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/Candidate"
+      },
+      "title": "Candidates",
+      "type": "array"
+    },
+    "selected": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Candidate"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frame": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Frame"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Error"
+    },
+    "receipt": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RenderReceipt"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/TaskEvent"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "device_id",
+    "filename",
+    "size_bytes",
+    "status",
+    "revision",
+    "candidates",
+    "selected",
+    "frame",
+    "error",
+    "receipt",
+    "events",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "TaskView",
+  "type": "object"
+}

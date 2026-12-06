@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">忆涟·万象序</string>
+    <string name="assistant_tile">万象序助手</string>
+    <string name="task_bridge_tile">涟桥</string>
     <style name="Theme.Orchestra" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowBackground">#F6F5EF</item>

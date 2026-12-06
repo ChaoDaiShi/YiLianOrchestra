@@ -17,6 +17,12 @@ class CommandDeliveryTest {
     }
 
     @Test
+    fun aRevokedTaskBridgeDeviceIsRejectedAndNotRetried() = runBlocking {
+        assertEquals(Delivery.Rejected(404, "找不到可用的 Windows 设备"),
+            deliverPending<String> { throw ApiException(404, "找不到可用的 Windows 设备") })
+    }
+
+    @Test
     fun staleRevisionRequiresUserReview() = runBlocking {
         assertEquals(Delivery.Rejected(409, "stale"), deliverPending<String> { throw ApiException(409, "stale") })
     }

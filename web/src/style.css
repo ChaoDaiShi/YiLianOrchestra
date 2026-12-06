@@ -144,17 +144,17 @@ h4 { font-size: 1.125rem; font-weight: 650; }
 .compact-text { overflow-wrap: anywhere; font-size: .88rem; }
 
 .assistant-shell{min-height:100dvh;background:#f6f5f0;color:#12372b;font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
-.assistant-top{height:60px;display:flex;justify-content:space-between;align-items:center;padding:0 clamp(16px,3vw,42px);border-bottom:1px solid #e6e6dd}
+.assistant-top{min-height:60px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:8px clamp(16px,3vw,42px);border-bottom:1px solid #e6e6dd}
+.assistant-tools{display:flex;flex-wrap:wrap}
 .assistant-wordmark{display:flex;gap:13px;align-items:center;color:#10392b;text-decoration:none;font-weight:750;font-size:19px;letter-spacing:.02em}
 .assistant-mark{display:inline-grid;place-items:center;border-radius:50%;width:31px;height:31px;background:#d9e7db;color:#164e38;font-size:14px}
-.assistant-detail,.assistant-actions button,.assistant-examples button{font:inherit;cursor:pointer;color:#225640;background:#edf3e9;border:1px solid #dae7d8;border-radius:13px;padding:8px 13px}
+.assistant-detail,.assistant-actions button{font:inherit;cursor:pointer;color:#225640;background:#edf3e9;border:1px solid #dae7d8;border-radius:13px;padding:8px 13px}
 .assistant-detail{background:transparent;border-color:transparent}
 .assistant-chat{margin:auto;width:min(100% - 34px,840px);padding:clamp(38px,7vh,72px) 0 150px;min-height:calc(100dvh - 60px)}
 .assistant-intro{margin:0 0 32px}
 .assistant-intro h1{font-size:clamp(30px,4vw,50px);letter-spacing:-.045em;margin:0 0 9px;line-height:1.18;color:#103729}
 .assistant-intro p{margin:0;color:#5d7165;font-size:clamp(15px,2vw,19px)}
-.assistant-examples{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0 25px}
-.assistant-examples button:hover,.assistant-actions button:hover{filter:brightness(.96)}
+.assistant-actions button:hover{filter:brightness(.96)}
 .assistant-history,.assistant-run-list{display:flex;flex-direction:column;gap:15px}
 .assistant-message{max-width:min(92%,700px);border-radius:17px;padding:11px 15px;min-width:0}
 .assistant-mine{align-self:flex-end;color:#fff;background:#20583f}

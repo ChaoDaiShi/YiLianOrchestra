@@ -1,15 +1,19 @@
 """Built-in capabilities use explicit input and label local estimates."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from json import loads
 from math import asin, cos, radians, sin, sqrt
 from uuid import NAMESPACE_URL, uuid5
 
+from ..assistant import submitted_offers
 
 def offer_context(intent):
     try:
         parsed = loads(intent)
     except ValueError:
-        return {"intent": intent, "offers": []}
+        offers = [{"name": name, "price_minor": price} for name, price, _ in submitted_offers(intent)]
+        if not offers:
+            raise ValueError("请填写要比较的候选名称和到手价")
+        return {"intent": intent, "offers": offers}
     if not isinstance(parsed, dict) or not isinstance(parsed.get("offers", []), list):
         raise ValueError("消费候选请提供名称与金额清单")
     return {"intent": parsed.get("title", "消费比较"), "offers": parsed.get("offers", [])}
@@ -53,12 +57,20 @@ def invoke(capability, args, run, now):
         return {"offers": candidates}
     if capability == "cloud.travel.estimate@1":
         return route(args, now)
+    if capability == "cloud.mobility.departure_time@1":
+        journey, buffer = args["journey_min"], args["buffer_min"]
+        if journey <= 0 or buffer < 0:
+            raise ValueError("路程用时需大于零，缓冲时间不能为负")
+        arrival = datetime.fromisoformat(args["arrival_at"])
+        departure = arrival - timedelta(minutes=journey + buffer)
+        if departure <= now:
+            raise ValueError("按当前条件计算的出发时间已过，请更新到达时间或用时")
+        return {"depart_at": departure.isoformat()}
     if capability == "cloud.offer.compare@1":
         offers = args["inputs"].get("offers", {}).get("offers", [])
         ranked = sorted(offers, key=lambda offer: (offer["price_minor"], offer["name"]))
         return {"ranking": [dict(item, currency=args["currency"], within_budget=item["price_minor"] <= args["budget_minor"]) for item in ranked]}
     if capability == "cloud.collaboration.candidates@1":
-        from datetime import datetime
         start = datetime.fromisoformat(args["window_start"])
         if not 0 < args["duration_min"] <= 1440:
             raise ValueError("活动时长须在 1 到 1440 分钟内")

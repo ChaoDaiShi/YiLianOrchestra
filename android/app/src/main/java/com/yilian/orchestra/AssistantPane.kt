@@ -27,8 +27,10 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -44,17 +46,22 @@ private data class ChatRow(
     val invite: JSONObject? = null,
     val model: Boolean = false,
     val purchase: JSONObject? = null,
+    val cinema: JSONObject? = null,
+    val cinemaInput: CinemaInput? = null,
 ) {
     fun encode() = JSONObject().apply {
         put("id", id); put("text", text); put("user", user); put("action", action); put("links", links)
         put("entries", JSONArray(entryIds)); put("invite", invite); put("model", model); put("purchase", purchase)
+        put("cinema", cinema)
+        put("cinema_input", cinemaInput?.encode())
     }
     companion object {
         fun decode(row: JSONObject): ChatRow {
             val ids = row.optJSONArray("entries") ?: JSONArray()
             return ChatRow(row.getString("id"), row.getString("text"), row.optBoolean("user"),
                 row.optJSONObject("action"), row.optJSONArray("links"), List(ids.length()) { ids.getString(it) },
-                row.optJSONObject("invite"), row.optBoolean("model"), row.optJSONObject("purchase"))
+                row.optJSONObject("invite"), row.optBoolean("model"), row.optJSONObject("purchase"),
+                row.optJSONObject("cinema"), row.optJSONObject("cinema_input")?.let(CinemaInput::decode))
         }
     }
 }
@@ -74,7 +81,7 @@ private fun AssistantEntry.action(): JSONObject = json("kind" to "save", "label"
 })
 
 @Composable
-internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
+internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit, openCinemaLive: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext
     val sync = remember(app) { OrchestraSync.get(app) }
@@ -94,6 +101,15 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var knowledgeDay by remember { mutableStateOf(LocalDate.now(ZoneOffset.UTC)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = OffsetDateTime.now(ZoneOffset.UTC)
+            knowledgeDay = now.toLocalDate()
+            val midnight = knowledgeDay.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC)
+            delay(Duration.between(now, midnight).toMillis() + 1)
+        }
+    }
     val list = rememberLazyListState()
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) error = "提醒已保存。系统通知关闭时，无法弹出到期通知。"
@@ -105,8 +121,9 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
             .putString("cloud_draft", cloudDraft?.toString()).putString("editing", editing).putInt("buffer", buffer).apply()
     }
     fun append(message: String, user: Boolean = false, action: JSONObject? = null, links: JSONArray? = null,
-               ids: List<String> = emptyList(), invite: JSONObject? = null, source: Boolean = false, purchase: JSONObject? = null) {
-        rows.add(ChatRow(UUID.randomUUID().toString(), message, user, action, links, ids, invite, source, purchase))
+               ids: List<String> = emptyList(), invite: JSONObject? = null, source: Boolean = false,
+               purchase: JSONObject? = null, cinema: JSONObject? = null) {
+        rows.add(ChatRow(UUID.randomUUID().toString(), message, user, action, links, ids, invite, source, purchase, cinema))
         persist()
     }
     fun clearCards() {
@@ -140,7 +157,7 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
     }
     suspend fun showRuns() {
         val actor = sync.sessions.load()
-        if (actor == null) { append("还没有协作记录。你可以说「组织周五读书会」。"); return }
+        if (actor == null) { append("还没有协作记录。"); return }
         val data = JSONArray(api.fabricGet(actor, "/workflow-runs"))
         if (data.length() == 0) { append("目前没有开始运行的协作。"); return }
         val labels = mapOf("WAITING" to "等待参与", "SUCCEEDED" to "已完成", "BLOCKED" to "待处理", "PAUSED" to "已暂停", "CANCELLED" to "已取消")
@@ -169,7 +186,7 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                         if (item == null) append("没有找到这项未完成的待办。你可以说「查看待办」。")
                         else { sync.assistantDao.save(item.copy(status="done")); append("已完成「${item.title}」。") }
                     }
-                    "preference" -> if (local.value == null) append("请告诉我具体分钟数，例如「以后出发提前15分钟」。") else {
+                    "preference" -> if (local.value == null) append("请告诉我出发前想预留多少分钟。") else {
                         val minutes = local.value.toIntOrNull()?.coerceIn(0,180) ?: 10
                         append("将默认出发缓冲设为 $minutes 分钟。", action=json("kind" to "preference","label" to "保存偏好","data" to json("buffer" to minutes)))
                     }
@@ -194,7 +211,8 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                     }
                     "collaboration" -> showRuns()
                     "review" -> review(action.getJSONObject("data").getString("day"))
-                    else -> append(response.getString("text"), action = action, links = response.optJSONArray("links"), source = response.optString("source") == "deepseek")
+                    else -> append(response.getString("text"), action = action, links = response.optJSONArray("links"),
+                        source = response.optString("source") == "deepseek", cinema = response.optJSONObject("cinema"))
                 }
             }
         }
@@ -302,24 +320,13 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
             append("已登记你报告的商家下单结果。")
         }
     }
-    val examples = listOf("安排日程" to "明天下午三点安排项目会，半小时","设个提醒" to "明早九点提醒我带证件",
-        "比较价格" to "比较汤面18元、套餐24元，预算20元","组织活动" to "明天下午3点和大家开读书会，1小时",
-        "实时路况" to "从成都市天府广场到成都东站的实时路况，城市：成都",
-        "订单复核" to "帮我下单2盒茶叶，单价38元，运费6元，商家示例茶叶店")
     LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.animateScrollToItem(rows.size) }
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state=list, contentPadding=PaddingValues(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            item {
-                Text("今天想安排什么？",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-                Text("说说你的计划，我来帮你理清并安排。",color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(rows.isEmpty()) {
-                    examples.chunked(2).forEach { pair ->
-                        Row(horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-                            pair.forEach { (title,value) -> SuggestionChip(onClick={text=value},label={Text(title)}) }
-                        }
-                    }
-                }
+            if (rows.isEmpty()) item {
+                Text("你想完成什么？",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                Text("描述你的目标，已知的条件也可以一起告诉我。",color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(rows,key={it.id}) { row ->
                 val colors=MaterialTheme.colorScheme
@@ -339,6 +346,14 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                             if (links!=null) for(i in 0 until links.length()) {
                                 val link=links.getJSONObject(i)
                                 TextButton(onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link.getString("url"))))}) {Text(link.getString("label"))}
+                            }
+                            row.cinema?.let { catalog ->
+                                TextButton(onClick = openCinemaLive) { Text("查询影院场次") }
+                                CinemaCard(catalog, row.cinemaInput ?: CinemaInput(), knowledgeDay) { input ->
+                                    val index = rows.indexOfFirst { it.id == row.id }
+                                    rows[index] = rows[index].copy(cinemaInput = input)
+                                    persist()
+                                }
                             }
                             row.purchase?.let { purchase ->
                                 val report = purchase.optString("status") == "merchant_reported"
@@ -395,13 +410,6 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
                 }
             }
         }
-        if (rows.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                examples.takeLast(2).forEach { (label,value) ->
-                    SuggestionChip(onClick={ text=value },enabled=!busy,label={ Text(label) })
-                }
-            }
-        }
         val current=rows.lastOrNull()
         val previous=rows.lastOrNull { it.user }
         if(current != null && current.text.startsWith("你想安排什么？") && previous != null) {
@@ -411,6 +419,9 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit) {
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(11.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(text,{text=it},Modifier.weight(1f),label={Text("说说你想做的事")},maxLines=3)
+            SpeechDraftButton(enabled = !busy, recognized = { speech ->
+                text = if (text.isBlank()) speech else "$text\n$speech"
+            }, failure = { error = it })
             Button(onClick={send()},enabled=!busy&&text.isNotBlank()) {Text(if(busy) "处理中" else "发送")}
         }
     }

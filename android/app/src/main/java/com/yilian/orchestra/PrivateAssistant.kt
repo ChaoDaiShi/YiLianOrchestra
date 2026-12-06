@@ -26,6 +26,8 @@ private val clockPattern = Regex("""(上午|中午|下午|晚上|早上|凌晨)?
 private val dayPattern = Regex("""\d{4}-\d{1,2}-\d{1,2}|\d{1,2}月\d{1,2}[日号]|今天|明早|明晚|明天|后天|(?:下)?(?:周|星期)[一二三四五六日天]""")
 private val durationPattern = Regex("""(\d+(?:\.\d+)?)\s*(分钟|小时)""")
 private val chinese = Regex("""(?<![周星期])[零一二两三四五六七八九十]+(?=\s*(?:点|时|分|元|月|日|号))""")
+private val cinemaFormat = Regex("普通厅|IMAX|杜比|Dolby|Atmos|全景声|影厅|影院|电影票", RegexOption.IGNORE_CASE)
+private val cinemaQuestion = Regex("比较|对比|区别|差别|差异|不同|为什么|是什么|哪个好|怎么选|选哪|值不值|值得|溢价|划算|一样吗")
 
 internal fun normalizedAssistantText(raw: String): String =
     chinese.replace(raw.trim()) { match ->
@@ -67,6 +69,8 @@ internal fun assistantClock(match: MatchResult, inherited: String? = null): Pair
 internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now: OffsetDateTime): PrivateReply? {
     val text = normalizedAssistantText(raw)
     if (Regex("^(取消|算了|重新开始)[。！! ]*$").matches(text)) return PrivateReply("好的，已清除这次草案。", operation = "clear")
+    if (cinemaFormat.containsMatchIn(text) && cinemaQuestion.containsMatchIn(text) &&
+        !Regex("提醒|待办|记一下|记下").containsMatchIn(text)) return null
     val review = Regex("(今天|明天|后天).*(有什么|安排吗|忙不忙|有什么事)|查看.*(安排|待办|提醒)|生活节奏|回顾今天")
     if (review.containsMatchIn(text)) {
         val day = dayPattern.find(text)?.value?.let { assistantDay(it, now.toLocalDate()) } ?: now.toLocalDate()
@@ -76,7 +80,9 @@ internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now
         return PrivateReply("", operation = "preference", value = Regex("""(\d+)\s*分钟""").find(text)?.groupValues?.get(1))
     if (Regex("待办|任务").containsMatchIn(text) && Regex("完成|办完").containsMatchIn(text))
         return PrivateReply("", operation = "done", value = text.replace(Regex("帮我|把|待办|任务|标记为|完成|办完|已经"), "").trim())
-    if (Regex("协作|邀请|加入|下单|订单|实时路况|交通通告|一起|大家|多人|聚会|组织.*(会|活动)|约.*(会|饭|球)|到达|通勤|出发|路上|旅行|行程|旅游|比价|比较|预算|天气|实时路况").containsMatchIn(text))
+    if (Regex("协作|邀请|加入|下单|订单|买下|^(请|帮我|我想|我要|给我|准备)*购买|" +
+            "实时交通|路况|交通通告|拥堵情况|堵不堵|堵车吗|拥堵吗|(开车|驾车).*(多久|多长时间|多少分钟)|" +
+            "一起|大家|多人|聚会|组织.*(会|活动)|约.*(会|饭|球)|到达|通勤|出发|路上|旅行|行程|旅游|比价|比较|对比|预算|天气").containsMatchIn(text))
         return null
     val detected = when {
         text.contains("提醒") -> "reminder"
@@ -103,7 +109,7 @@ internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now
         if (title.isBlank()) return PrivateReply("这件事叫什么？", state)
         if (detected == "task" && state.clock == null)
             return PrivateReply("记下待办「$title」。",state,AssistantEntry("", detected, title))
-        val time = state.clock ?: return PrivateReply("安排在什么时候？例如「明天下午三点，半小时」。", state)
+        val time = state.clock ?: return PrivateReply("安排在什么时候？请告诉我日期和开始时间。", state)
         val localDay = state.day?.let(LocalDate::parse) ?: now.toLocalDate()
         val start = OffsetDateTime.of(localDay, LocalTime.parse(time), now.offset)
         if (!start.isAfter(now)) return PrivateReply("这个时间已经过去。请告诉我下一个日期和时间。",state.copy(clock=null))
@@ -113,6 +119,6 @@ internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now
         val line = "「$title」\n${formatTime(start)}" + (end?.let { " 至 ${formatTime(it)}" } ?: "")
         PrivateReply(line,state,AssistantEntry("",detected,title,apiTime(start),end?.let(::apiTime)))
     } catch (_: java.time.DateTimeException) {
-        PrivateReply("时间格式无法识别。可以试试「明天下午三点」。", state)
+        PrivateReply("时间格式无法识别。请补充明确的日期与时分。", state)
     }
 }

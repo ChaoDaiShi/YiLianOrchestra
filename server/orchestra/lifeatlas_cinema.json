@@ -1,0 +1,98 @@
+[
+  {
+    "id": "standard",
+    "label": "普通数字厅",
+    "claim": {
+      "id": "cinema.standard.digital-projection",
+      "topic": "cinema",
+      "region": "global",
+      "risk": "low",
+      "version": 1,
+      "review_due": "2027-06-06",
+      "summary": "普通数字厅的实际清晰度和放映效果，要看片源、设备和影厅。",
+      "details": "数字电影规范包含 2K 和 4K 系统。普通厅的标识本身不能确定具体设备或片源规格，可将其作为同一部影片的价格基准。",
+      "applies_when": "比较同一部影片时，核对场次版本、投影规格和座位。",
+      "sources": [
+        {
+          "publisher": "Digital Cinema Initiatives",
+          "url": "https://documents.dcimovies.com/DCSS/release/1.4.5/Digital-Cinema-System-Specification-1.4.5.pdf#page=29",
+          "accessed_at": "2026-12-06",
+          "license": "原文权利归发布方，链接和释义",
+          "validity": "数字电影系统规范 1.4.5 第 4.3 节，具体场次设备由影院确认"
+        }
+      ]
+    }
+  },
+  {
+    "id": "imax",
+    "label": "IMAX",
+    "claim": {
+      "id": "cinema.imax.expanded-aspect-ratio",
+      "topic": "cinema",
+      "region": "global",
+      "risk": "low",
+      "version": 1,
+      "review_due": "2027-06-06",
+      "summary": "经适配的 IMAX 场次可能让部分镜头显示更多上下画面。",
+      "details": "部分影片会在部分段落或全片使用 1.90:1 或 1.43:1 的扩展画幅，实际呈现由影片版本和放映地点共同决定。",
+      "applies_when": "为扩展画幅多付费前，确认影片版本、适配段落和该厅可播放的画幅。",
+      "sources": [
+        {
+          "publisher": "IMAX",
+          "url": "https://www.imax.com/",
+          "accessed_at": "2026-12-06",
+          "license": "原文权利归发布方，链接和释义",
+          "validity": "官方扩展画幅说明，具体片源与场次配置需另查"
+        }
+      ]
+    }
+  },
+  {
+    "id": "dolby_cinema",
+    "label": "杜比影院（Dolby Cinema）",
+    "claim": {
+      "id": "cinema.dolby.cinema-system",
+      "topic": "cinema",
+      "region": "global",
+      "risk": "low",
+      "version": 1,
+      "review_due": "2027-06-06",
+      "summary": "Dolby Cinema 组合 Dolby Vision 放映与 Dolby Atmos 音效。",
+      "details": "Dolby Vision 对应画面的亮度、对比和色彩表现，Dolby Atmos 对应空间音效。若同时看重画面和声音，可以重点核对 Dolby Cinema 场次。",
+      "applies_when": "核对购票页的 Dolby Cinema 影厅标识和所选影片场次。",
+      "sources": [
+        {
+          "publisher": "Dolby",
+          "url": "https://www.dolby.com/movies-tv/cinema/",
+          "accessed_at": "2026-12-06",
+          "license": "原文权利归发布方，链接和释义",
+          "validity": "Dolby Cinema 官方技术介绍，具体场次由影院确认"
+        }
+      ]
+    }
+  },
+  {
+    "id": "dolby_atmos",
+    "label": "杜比全景声厅（Atmos）",
+    "claim": {
+      "id": "cinema.dolby.atmos-audio",
+      "topic": "cinema",
+      "region": "global",
+      "risk": "low",
+      "version": 1,
+      "review_due": "2027-06-06",
+      "summary": "Dolby Atmos 是声音系统。单凭全景声标识无法确认 Dolby Vision 放映。",
+      "details": "Atmos 影院播放借助音频对象和包括头顶在内的扬声器配置营造空间感。只想体验空间音效时，可单独比较 Atmos 场次和完整杜比影院的总花费。",
+      "applies_when": "核对所选场次的 Atmos 音轨和影厅标识。",
+      "sources": [
+        {
+          "publisher": "Dolby Professional",
+          "url": "https://professional.dolby.com/cinema/dolby-atmos/",
+          "accessed_at": "2026-12-06",
+          "license": "原文权利归发布方，链接和释义",
+          "validity": "Atmos 影院播放技术说明，具体场次音轨由影院确认"
+        }
+      ]
+    }
+  }
+]

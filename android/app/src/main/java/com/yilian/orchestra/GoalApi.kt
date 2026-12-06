@@ -1,8 +1,10 @@
 package com.yilian.orchestra
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLEncoder
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -71,9 +73,22 @@ class GoalApi(private val endpoint: String) {
 
     internal suspend fun assistantTurn(body: JSONObject): JSONObject = JSONObject(request("/assistant/turn", null, body.toString(), UUID.randomUUID().toString()))
 
+    internal suspend fun publicGet(path: String): JSONObject = JSONObject(request(path, null))
+
+    internal suspend fun socialMirrorSuggestions(draft: String, goal: String): JSONObject =
+        post("/socialmirror/suggestions", null, json("draft" to draft, "goal" to goal, "consent" to true))
+
     internal suspend fun fabricGet(session: Session, path: String): String = request(path, session)
     internal suspend fun fabricPost(session: Session, path: String, body: JSONObject, key: String): String =
         request(path, session, body.toString(), key)
+
+    internal suspend fun pairTaskBridgeAccount(code: String): Session {
+        val response = post("/taskbridge/account/pair", null, json("code" to code))
+        return Session(response.getString("user_id"), response.getString("display_name"), response.getString("token"))
+    }
+
+    internal suspend fun taskBridgeArtifact(session: Session, id: String): ByteArray =
+        exchange("/taskbridge/tasks/$id/artifact", session, accept = "image/png") { it.readBytes() }
 
     private suspend fun post(path: String, session: Session?, body: JSONObject): JSONObject =
         JSONObject(request(path, session, body.toString()))
@@ -83,14 +98,23 @@ class GoalApi(private val endpoint: String) {
         session: Session?,
         body: String? = null,
         commandId: String? = null,
-    ): String =
+    ): String = exchange(path, session, body, commandId) { it.bufferedReader(Charsets.UTF_8).readText() }
+
+    private suspend fun <T> exchange(
+        path: String,
+        session: Session?,
+        body: String? = null,
+        commandId: String? = null,
+        accept: String = "application/json",
+        read: (InputStream) -> T,
+    ): T =
         withContext(Dispatchers.IO) {
             if (endpoint.isBlank()) throw IOException("当前安装包未配置协作服务地址。")
             val connection = URI.create("${endpoint.trimEnd('/')}/v1$path").toURL().openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 12_000
-                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("Accept", accept)
                 session?.let { connection.setRequestProperty("Authorization", "Bearer ${it.token}") }
                 if (body != null) {
                     val key = commandId ?: sessionRequestKey(path, body)
@@ -102,7 +126,7 @@ class GoalApi(private val endpoint: String) {
                 }
                 val status = connection.responseCode
                 if (status in 200..299) {
-                    val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val response = connection.inputStream.use(read)
                     if (body != null && commandId == null) pendingPost = null
                     response
                 } else {
@@ -126,6 +150,8 @@ class GoalApi(private val endpoint: String) {
 
 internal fun json(vararg fields: Pair<String, Any>): JSONObject =
     JSONObject().apply { fields.forEach { (key, value) -> put(key, value) } }
+
+internal fun apiQueryParam(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 
 private inline fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> =
     List(length()) { transform(getJSONObject(it)) }

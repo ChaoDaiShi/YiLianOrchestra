@@ -1,0 +1,876 @@
+[
+  {
+    "id": "traffic.pedestrian.signal",
+    "title": "人行横道信号灯",
+    "topic": "traffic",
+    "region": "CN",
+    "risk": "high",
+    "revision": 1,
+    "review_due": "2027-03-06",
+    "summary": "人行横道信号灯区分是否允许开始进入人行横道。",
+    "details": "在专设的人行横道信号灯下，绿灯准许通过。红灯亮时，行人不得新进入横道。已经在横道内的行人，按条例规定可以继续通过或在道路中心线处停留等待。",
+    "applies_when": "仅用于中国大陆有专设人行横道信号灯的离线学习情境。",
+    "keywords": [
+      "交通信号灯",
+      "红灯",
+      "绿灯",
+      "斑马线",
+      "过马路"
+    ],
+    "sources": [
+      {
+        "publisher": "国务院（市场监管总局转载）",
+        "url": "https://www.samr.gov.cn/zljds/zcfg/art/2023/art_5c212e15369443b3b2bea4e17a1c565b.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "道路交通安全法实施条例第三十九条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "辨认信号",
+        "description": "在学习图中辨认面向行人的灯"
+      },
+      {
+        "title": "判断位置",
+        "description": "区分仍在路边与已经进入横道"
+      }
+    ],
+    "examples": [
+      {
+        "question": "模拟中你还在路边，行人红灯亮，可以进入横道吗？",
+        "answer": "应在路边等候，红灯时不能新进入横道。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "模拟中你还在路边，行人红灯亮，可以进入横道吗？",
+      "choices": [
+        "在路边等候",
+        "现在开始通过"
+      ],
+      "answer": 0,
+      "explanation": "应在路边等候，红灯时不能新进入横道。"
+    }
+  },
+  {
+    "id": "traffic.pedestrian.crossing",
+    "title": "人行横道与过街设施",
+    "topic": "traffic",
+    "region": "CN",
+    "risk": "high",
+    "revision": 1,
+    "review_due": "2027-03-06",
+    "summary": "行人过路时应辨认人行横道或过街设施。",
+    "details": "通过路口或横过道路时，应使用人行横道或过街设施。有行人信号灯时，按灯指示通行。没有这些设施的路段，条文要求确认安全后再通过。",
+    "applies_when": "用于中国大陆行人交通安全教学。",
+    "keywords": [
+      "斑马线",
+      "行人",
+      "天桥",
+      "过街",
+      "地下通道"
+    ],
+    "sources": [
+      {
+        "publisher": "全国人大常委会（市场监管总局转载）",
+        "url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_79dc72ea621f4a9b8adec327abf5d0e1.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "道路交通安全法第六十二条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "辨认设施",
+        "description": "在图上找出横道或人行过街设施"
+      },
+      {
+        "title": "辨认信号",
+        "description": "检查横道是否由人行信号灯控制"
+      }
+    ],
+    "examples": [
+      {
+        "question": "模拟图里有斑马线，哪里属于过街设施？",
+        "answer": "图中标出的斑马线是人行横道。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "模拟图里有斑马线，哪里属于过街设施？",
+      "choices": [
+        "人行横道",
+        "停车线"
+      ],
+      "answer": 0,
+      "explanation": "图中标出的斑马线是人行横道。"
+    }
+  },
+  {
+    "id": "traffic.driver.yield",
+    "title": "机动车在斑马线让行",
+    "topic": "traffic",
+    "region": "CN",
+    "risk": "high",
+    "revision": 1,
+    "review_due": "2027-03-06",
+    "summary": "机动车经过人行横道应减速，遇行人正在通过时应停车让行。",
+    "details": "条文区分驶近人行横道和遇到行人正在通过两种情况。前者应减速，后者应停车让行。",
+    "applies_when": "用于中国大陆机动车安全教学，不提供现场驾驶指令。",
+    "keywords": [
+      "机动车",
+      "礼让行人",
+      "斑马线",
+      "减速",
+      "停车"
+    ],
+    "sources": [
+      {
+        "publisher": "全国人大常委会（市场监管总局转载）",
+        "url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_79dc72ea621f4a9b8adec327abf5d0e1.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "道路交通安全法第四十七条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "识别标线",
+        "description": "在练习图中找到横道"
+      },
+      {
+        "title": "理解义务",
+        "description": "比较无人通过与有人正在通过的两种情境"
+      }
+    ],
+    "examples": [
+      {
+        "question": "模拟中行人已走上斑马线，此时应辨认哪项义务？",
+        "answer": "机动车应停车让行。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "模拟中行人已走上斑马线，此时应辨认哪项义务？",
+      "choices": [
+        "停车让行",
+        "鸣笛后正常通过"
+      ],
+      "answer": 0,
+      "explanation": "机动车应停车让行。"
+    }
+  },
+  {
+    "id": "traffic.passenger.seat-belt",
+    "title": "机动车乘员安全带",
+    "topic": "traffic",
+    "region": "CN",
+    "risk": "high",
+    "revision": 1,
+    "review_due": "2027-03-06",
+    "summary": "机动车行驶时，驾驶人和乘车人员均应按规定使用安全带。",
+    "details": "道路交通安全法第五十一条同时列出驾驶人和乘坐人员。读条文时，不能把乘坐人员只理解成前排乘客。",
+    "applies_when": "用于中国大陆道路安全的静态图文教学。",
+    "keywords": [
+      "安全带",
+      "后排",
+      "乘客",
+      "乘车"
+    ],
+    "sources": [
+      {
+        "publisher": "全国人大常委会（市场监管总局转载）",
+        "url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_79dc72ea621f4a9b8adec327abf5d0e1.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "道路交通安全法第五十一条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "辨认角色",
+        "description": "区分驾驶人、前排乘客和后排乘客"
+      },
+      {
+        "title": "理解范围",
+        "description": "阅读条文中驾驶人和乘坐人员的并列关系"
+      }
+    ],
+    "examples": [
+      {
+        "question": "模拟中的后排乘客属于条文所说的乘坐人员吗？",
+        "answer": "属于，后排乘客也是乘坐人员。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "模拟中的后排乘客属于条文所说的乘坐人员吗？",
+      "choices": [
+        "属于",
+        "只包括前排乘客"
+      ],
+      "answer": 0,
+      "explanation": "属于，后排乘客也是乘坐人员。"
+    }
+  },
+  {
+    "id": "traffic.cycle.crossing",
+    "title": "骑行横过机动车道",
+    "topic": "traffic",
+    "region": "CN",
+    "risk": "high",
+    "revision": 1,
+    "review_due": "2027-03-06",
+    "summary": "在路段上横过机动车道，条例要求骑行人下车推行。",
+    "details": "这一条适用于驾驶自行车、电动自行车或三轮车在路段上横过机动车道。有人行横道或过街设施时，使用相应设施通过。",
+    "applies_when": "用于中国大陆离线学习，题目场景限定为路段而非机动车道内骑行。",
+    "keywords": [
+      "自行车",
+      "电动自行车",
+      "下车",
+      "推行",
+      "过街"
+    ],
+    "sources": [
+      {
+        "publisher": "国务院（市场监管总局转载）",
+        "url": "https://www.samr.gov.cn/zljds/zcfg/art/2023/art_5c212e15369443b3b2bea4e17a1c565b.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "道路交通安全法实施条例第七十条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "确定场景",
+        "description": "先辨认是沿道路行驶还是横过机动车道"
+      },
+      {
+        "title": "辨认方式",
+        "description": "区分骑行和下车推行"
+      }
+    ],
+    "examples": [
+      {
+        "question": "在模拟路段上需要横过机动车道，应使用哪种方式？",
+        "answer": "下车推行。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "在模拟路段上需要横过机动车道，应使用哪种方式？",
+      "choices": [
+        "继续骑行",
+        "下车推行"
+      ],
+      "answer": 1,
+      "explanation": "下车推行。"
+    }
+  },
+  {
+    "id": "traffic.metro.wayfinding",
+    "title": "地铁站台方向与换乘标识",
+    "topic": "traffic",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "地铁线网图、站台方向和换乘指示分别回答路线、乘车方向和下一步怎么走。",
+    "details": "可先用线网图找到目标线和换乘站，再用站厅或站台标志核对所乘线路和列车方向。车厢内还可核对到站和换乘提示。",
+    "applies_when": "用于中国大陆城市轨道交通标识学习。临时调整以本次车站公告为准。",
+    "keywords": [
+      "地铁",
+      "轨道交通",
+      "换乘",
+      "站台",
+      "方向",
+      "出口"
+    ],
+    "sources": [
+      {
+        "publisher": "中华人民共和国交通运输部",
+        "url": "https://xxgk.mot.gov.cn/2020/gz/202112/W020211224373567937035.pdf#page=8",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "城市轨道交通运营管理规定第二十一条的公共服务信息说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "先看线网图",
+        "description": "标出当前站和目标站，若有换乘标出换乘站"
+      },
+      {
+        "title": "在站台核对",
+        "description": "对照列车方向，确认目标站位于该方向"
+      },
+      {
+        "title": "到站前核对",
+        "description": "参考车厢站点和换乘提示"
+      }
+    ],
+    "examples": [
+      {
+        "question": "已找到正确站台，怎样区分同一线路的两个方向？",
+        "answer": "根据站台的列车方向标识核对目标站所在方向。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "已找到正确站台，怎样区分同一线路的两个方向？",
+      "choices": [
+        "对照列车方向标识",
+        "只看线路颜色"
+      ],
+      "answer": 0,
+      "explanation": "根据站台的列车方向标识核对目标站所在方向。"
+    }
+  },
+  {
+    "id": "traffic.transit.operator-information",
+    "title": "公共交通站点与服务时段",
+    "topic": "traffic",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "运营方的线路、站点和服务时段是不同的查询项目。",
+    "details": "公共交通运营方会公开线路、站点、行驶方向、服务时间等服务信息。查看时先确认运营方及线路，再确认所选方向和当天适用时段。",
+    "applies_when": "用于中国大陆城市公共交通出行前查询。实际服务时间以运营方公告为准。",
+    "keywords": [
+      "公交",
+      "首末班",
+      "线路",
+      "运营时间",
+      "公共交通"
+    ],
+    "sources": [
+      {
+        "publisher": "中华人民共和国交通运输部",
+        "url": "https://xxgk.mot.gov.cn/2020/zhengcegd/202203/t20220330_3648475.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "公共交通企业信息公开规定运营服务信息"
+      }
+    ],
+    "steps": [
+      {
+        "title": "识别站点",
+        "description": "确认同名站点的所在位置和路线"
+      },
+      {
+        "title": "核对时段",
+        "description": "查看该线路该方向的运营服务时间"
+      }
+    ],
+    "examples": [
+      {
+        "question": "只有站名，能不能确认当天还有车？",
+        "answer": "还需核对该线路、方向及当日服务时间。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "只有站名，能不能确认当天还有车？",
+      "choices": [
+        "核对当日运营信息",
+        "凭站名就能确定"
+      ],
+      "answer": 0,
+      "explanation": "还需核对该线路、方向及当日服务时间。"
+    }
+  },
+  {
+    "id": "digital.image.png",
+    "title": "PNG 与常见 JPEG 的压缩区别",
+    "topic": "digital",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "PNG 支持无损压缩，常见照片 JPEG 主要用有损压缩减少尺寸。",
+    "details": "无损压缩可以从文件重建存入时的像素。将有损 JPEG 改存为 PNG，可以保留转换时读出的像素，但不能找回此前压缩已经丢失的细节。",
+    "applies_when": "用于普通光栅图片格式比较。具体接收格式仍以提交要求为准。",
+    "keywords": [
+      "PNG",
+      "JPEG",
+      "JPG",
+      "图片",
+      "截图",
+      "无损",
+      "压缩"
+    ],
+    "sources": [
+      {
+        "publisher": "美国国会图书馆",
+        "url": "https://www.loc.gov/preservation/digital/formats/fdd/fdd000153.shtml",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "PNG 格式说明及与常见 JPEG 的压缩对比"
+      }
+    ],
+    "steps": [
+      {
+        "title": "区分原文件",
+        "description": "找到原始截图或第一次导出的图像"
+      },
+      {
+        "title": "选择格式",
+        "description": "对细线、纯色区或文字截图优先考虑保留像素"
+      }
+    ],
+    "examples": [
+      {
+        "question": "把一张已有压缩痕迹的 JPEG 改成 PNG 能恢复原图细节吗？",
+        "answer": "不能。PNG 可保存转换时的图像，不能重建已丢失的数据。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "把一张已有压缩痕迹的 JPEG 改成 PNG 能恢复原图细节吗？",
+      "choices": [
+        "不能恢复",
+        "保存为 PNG 就会恢复"
+      ],
+      "answer": 0,
+      "explanation": "不能。PNG 可保存转换时的图像，不能重建已丢失的数据。"
+    }
+  },
+  {
+    "id": "digital.permission.camera",
+    "title": "Windows 相机访问权限",
+    "topic": "digital",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "Windows 的相机隐私设置区分设备访问、商店应用和桌面应用。",
+    "details": "设备允许相机访问后，Windows 可对 Microsoft Store 应用逐项设置许可。桌面应用的相机选项通常按应用类别管理，不提供同样的逐项开关。",
+    "applies_when": "适用于 Microsoft 提供的 Windows 10、11 相机隐私说明。",
+    "keywords": [
+      "windows",
+      "相机",
+      "摄像头",
+      "权限",
+      "视频会议"
+    ],
+    "sources": [
+      {
+        "publisher": "Microsoft 支持",
+        "url": "https://support.microsoft.com/zh-cn/windows/privacy/manage-app-permissions-for-a-camera-in-windows",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "Windows 相机隐私设置，操作路径随系统版本变化"
+      }
+    ],
+    "steps": [
+      {
+        "title": "打开隐私设置",
+        "description": "进入 Windows 设置中的相机隐私选项"
+      },
+      {
+        "title": "辨认应用类型",
+        "description": "查看软件属于商店应用还是桌面应用"
+      }
+    ],
+    "examples": [
+      {
+        "question": "一个浏览器没有出现在商店应用权限列表中，先检查哪一项？",
+        "answer": "查看允许桌面应用访问相机的选项。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "一个浏览器没有出现在商店应用权限列表中，先检查哪一项？",
+      "choices": [
+        "桌面应用开关",
+        "屏幕亮度"
+      ],
+      "answer": 0,
+      "explanation": "查看允许桌面应用访问相机的选项。"
+    }
+  },
+  {
+    "id": "digital.permission.location",
+    "title": "Android 大致与确切位置权限",
+    "topic": "digital",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "支持该设置的 Android 设备上，选择大致位置后，应用只能从该权限获得大致位置。",
+    "details": "Android 12 起，满足相应条件的设备系统可让用户选择大致或确切位置。即使应用请求确切位置，用户仍可仅授予大致位置。",
+    "applies_when": "面向支持位置类型选择的 Android 12 及更新版本。",
+    "keywords": [
+      "定位",
+      "位置",
+      "权限",
+      "android",
+      "地图",
+      "大致",
+      "确切"
+    ],
+    "sources": [
+      {
+        "publisher": "Android Developers",
+        "url": "https://developer.android.com/develop/sensors-and-location/location/permissions",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "位置权限文档关于 approximate location 的说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "先读申请用途",
+        "description": "判断当前功能是否依赖准确位置"
+      },
+      {
+        "title": "再选精度",
+        "description": "从系统对话框或应用权限中选择可用精度"
+      }
+    ],
+    "examples": [
+      {
+        "question": "应用请求确切位置，你选择大致位置，它通过此授权能得到什么？",
+        "answer": "只能获得大致位置。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "应用请求确切位置，你选择大致位置，它通过此授权能得到什么？",
+      "choices": [
+        "大致位置",
+        "一定会得到确切位置"
+      ],
+      "answer": 0,
+      "explanation": "只能获得大致位置。"
+    }
+  },
+  {
+    "id": "digital.account.verification-code",
+    "title": "账号验证码为什么不要转发",
+    "topic": "digital",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "验证码可以用来确认登录或者找回账号，应只在自己发起的官方流程中输入。",
+    "details": "以 Google 账号为例，登录、注册和找回密码均可能用到短信验证码。收到未主动请求的验证码时，可以忽略，并避免把验证码转发给声称是客服的人。",
+    "applies_when": "以 Google 账号官方说明为例，其他服务的正规验证入口以各自说明为准。",
+    "keywords": [
+      "验证码",
+      "短信",
+      "登录",
+      "找回",
+      "认证"
+    ],
+    "sources": [
+      {
+        "publisher": "Google 账号帮助",
+        "url": "https://support.google.com/accounts/answer/3367674?hl=zh-Hans",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "Google 发送验证码的情形和不与他人共享的说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "确认是否主动发起",
+        "description": "核对自己是否正在官方页面登录或恢复账号"
+      },
+      {
+        "title": "确认输入位置",
+        "description": "把验证码仅写入该流程对应输入框"
+      }
+    ],
+    "examples": [
+      {
+        "question": "突然收到验证码，又有人来电要求读出数字，该怎么做？",
+        "answer": "不要把收到的验证码给对方。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "突然收到验证码，又有人来电要求读出数字，该怎么做？",
+      "choices": [
+        "向对方提供数字",
+        "不提供验证码"
+      ],
+      "answer": 1,
+      "explanation": "不要把收到的验证码给对方。"
+    }
+  },
+  {
+    "id": "digital.account.passkey",
+    "title": "通行密钥与账号密码",
+    "topic": "digital",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "通行密钥可通过设备解锁验证登录，服务端依赖公钥验证。",
+    "details": "通行密钥登录时可使用指纹、脸部识别或屏幕锁解锁设备。对于支持该方式的服务，凭据与正确的网站关联，可减少在仿冒网页输入账号密码的机会。",
+    "applies_when": "用于支持通行密钥且设备已设置屏幕锁的账号。",
+    "keywords": [
+      "密码",
+      "通行密钥",
+      "passkey",
+      "指纹",
+      "登录"
+    ],
+    "sources": [
+      {
+        "publisher": "Google for Developers",
+        "url": "https://developers.google.com/identity/passkeys",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "通行密钥的设备验证、公钥存储和站点绑定说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "确认服务支持",
+        "description": "从服务的账号安全设置查看通行密钥选项"
+      },
+      {
+        "title": "辨认确认方式",
+        "description": "按设备提示使用屏幕锁或生物识别"
+      }
+    ],
+    "examples": [
+      {
+        "question": "使用通行密钥，是否应把锁屏密码告知网站客服？",
+        "answer": "不需要，设备解锁由本机验证。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "使用通行密钥，是否应把锁屏密码告知网站客服？",
+      "choices": [
+        "需要提供给客服",
+        "不需要提供"
+      ],
+      "answer": 1,
+      "explanation": "不需要，设备解锁由本机验证。"
+    }
+  },
+  {
+    "id": "public-service.portal.guide",
+    "title": "国家政务服务平台办事指南",
+    "topic": "public_service",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "官方办事指南用于核对事项入口、材料和办理方式。",
+    "details": "国家政务服务平台的审批事项服务提供可受理的事项清单、指南和线上地址。先确认正确的部门或地区，再打开具体事项看受理条件和所需材料。",
+    "applies_when": "中国大陆政务服务事项。实际材料和办理渠道因地区和事项而异。",
+    "keywords": [
+      "办事",
+      "材料",
+      "国家政务服务平台",
+      "窗口",
+      "政务",
+      "办理指南"
+    ],
+    "sources": [
+      {
+        "publisher": "国家政务服务平台",
+        "url": "https://gjzwfw.www.gov.cn/col/col1599/index.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "国家政务服务平台使用指南的审批事项服务说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "选事项和地区",
+        "description": "按名称查找对应事项，核对服务部门及地区"
+      },
+      {
+        "title": "看办理指南",
+        "description": "读清受理条件、材料和办理入口"
+      }
+    ],
+    "examples": [
+      {
+        "question": "同一事项在两地都有入口，先看哪里？",
+        "answer": "看拟办理地区对应的办事指南。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "同一事项在两地都有入口，先看哪里？",
+      "choices": [
+        "拟办理地区的指南",
+        "任意地区的材料清单"
+      ],
+      "answer": 0,
+      "explanation": "看拟办理地区对应的办事指南。"
+    }
+  },
+  {
+    "id": "public-service.hotline.12345",
+    "title": "12345 政务服务便民热线",
+    "topic": "public_service",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "12345 面向地方政务服务咨询、建议等非紧急诉求。",
+    "details": "国务院办公厅的指导意见将地方政务服务便民热线归并到 12345，规定归并范围排除 110、119、120、122 等紧急热线。",
+    "applies_when": "用于中国大陆对政务服务受理渠道的识别，具体服务范围以当地公布为准。",
+    "keywords": [
+      "热线",
+      "12345",
+      "政务",
+      "咨询",
+      "便民"
+    ],
+    "sources": [
+      {
+        "publisher": "国务院办公厅（财政部转载）",
+        "url": "https://jsz.mof.gov.cn/zhengcefagui/202111/t20211130_3770322.htm",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "国办发〔2020〕53 号公布的热线服务边界"
+      }
+    ],
+    "steps": [
+      {
+        "title": "确认诉求",
+        "description": "区分窗口材料咨询和需要紧急处理的事件"
+      },
+      {
+        "title": "选政务入口",
+        "description": "向当地 12345 查询非紧急服务问题"
+      }
+    ],
+    "examples": [
+      {
+        "question": "想咨询当地政务大厅的办理材料，这是哪类诉求？",
+        "answer": "属于可向地方政务服务便民热线咨询的非紧急政务事项。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "想咨询当地政务大厅的办理材料，这是哪类诉求？",
+      "choices": [
+        "非紧急政务事项",
+        "紧急救援事项"
+      ],
+      "answer": 0,
+      "explanation": "属于可向地方政务服务便民热线咨询的非紧急政务事项。"
+    }
+  },
+  {
+    "id": "public-service.insurance.code",
+    "title": "医保码的办事入口",
+    "topic": "public_service",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "医保码是统一医保信息平台颁发的电子身份标识，申领不依赖实体卡。",
+    "details": "国家医保局说明，参保人可以通过国家医保服务平台等授权入口申领。可在支持的办理场景出示医保码，用于医保身份核验。",
+    "applies_when": "仅介绍办事入口，具体结算范围、待遇和经办条件以参保地及办理机构为准。",
+    "keywords": [
+      "医保",
+      "电子凭证",
+      "医保码",
+      "实体卡",
+      "政务"
+    ],
+    "sources": [
+      {
+        "publisher": "国家医疗保障局",
+        "url": "https://www.nhsa.gov.cn/art/2025/1/17/art_14_15488.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "国家医保局公布的医保码使用说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "找官方入口",
+        "description": "打开国家医保服务平台中的医保码服务"
+      },
+      {
+        "title": "确认使用场景",
+        "description": "向办理机构确认支持医保码后，按官方流程出示"
+      }
+    ],
+    "examples": [
+      {
+        "question": "医保码是否等同于某一项具体的报销待遇？",
+        "answer": "不是，医保码用于身份核验，具体待遇应查参保地规定。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "医保码是否等同于某一项具体的报销待遇？",
+      "choices": [
+        "是同一事物",
+        "是身份标识，待遇另查"
+      ],
+      "answer": 1,
+      "explanation": "不是，医保码用于身份核验，具体待遇应查参保地规定。"
+    }
+  },
+  {
+    "id": "public-service.railway.identification",
+    "title": "铁路电子客票的证件核验",
+    "topic": "public_service",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-06",
+    "summary": "铁路实名制检票时，应核对所使用的身份证件与购票记录。",
+    "details": "可识读的原件可在具备条件的闸机使用。中国铁路 12306 说明，其他有效证件可按现场指引走人工通道完成核验。",
+    "applies_when": "适用于中国大陆铁路实名制乘车，证件支持与核验方式以 12306 说明和车站指引为准。",
+    "keywords": [
+      "身份证",
+      "12306",
+      "电子客票",
+      "铁路",
+      "高铁",
+      "检票"
+    ],
+    "sources": [
+      {
+        "publisher": "中国铁路 12306",
+        "url": "https://kyfw.12306.cn/otn/gonggao/realNameTicket.html",
+        "accessed_at": "2026-12-06",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "铁路实名制有效证件与人工核验说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "查购票信息",
+        "description": "核对当时使用的证件种类"
+      },
+      {
+        "title": "看进站指示",
+        "description": "按车站提示选择能读取该证件的通道"
+      }
+    ],
+    "examples": [
+      {
+        "question": "买票用的证件无法由闸机读取，查询哪个方向？",
+        "answer": "按车站提示了解人工核验通道。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "买票用的证件无法由闸机读取，查询哪个方向？",
+      "choices": [
+        "查询人工核验通道",
+        "借他人证件通行"
+      ],
+      "answer": 0,
+      "explanation": "按车站提示了解人工核验通道。"
+    }
+  }
+]

@@ -65,6 +65,26 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
         mutableState.update { it.copy(session = session) }
     }
 
+    internal fun adoptTaskBridgeSession(session: Session) {
+        val switched = state.value.session?.userId != session.userId
+        sync.sessions.save(session)
+        mutableState.update {
+            if (switched) it.copy(session = session, detail = null, goals = emptyList(), commands = emptyList())
+            else it.copy(session = session)
+        }
+        viewModelScope.launch { sync.resume(session) }
+        refresh()
+    }
+
+    internal fun expireSession() {
+        sync.sessions.clear()
+        mutableState.update { it.copy(session = null, goals = emptyList(), detail = null, commands = emptyList()) }
+    }
+
+    internal fun queueTaskBridgeLookup(session: Session, deviceId: String, clue: BlendClue) {
+        viewModelScope.launch { sync.queueBridgeLookup(session, deviceId, clue) }
+    }
+
     fun clearMessage() = mutableState.update { it.copy(message = null) }
 
     fun startSession(name: String) = perform {
@@ -208,8 +228,7 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
                 throw error
             } catch (error: ApiException) {
                 if (error.status == 401) {
-                    sync.sessions.clear()
-                    mutableState.update { it.copy(session = null, goals = emptyList(), detail = null, commands = emptyList()) }
+                    expireSession()
                 }
                 inform(
                     when (error.status) {
