@@ -19,6 +19,7 @@ PRESENCE_SECONDS = 45
 PAIRING_SECONDS = 600
 ARTIFACT_LIMIT = 20 * 1024 * 1024
 MAX_FRAME = 1048574
+LOOKUP_NOT_FOUND = "授权目录内没有找到同名文件"
 ACTIVE = ("LOCATING", "DISPATCHED", "ACKNOWLEDGED")
 CANCELLABLE = ("CREATED", "LOCATING", "APPROVAL_REQUIRED", "AUTHORIZED", "DISPATCHED")
 
@@ -207,6 +208,7 @@ class TaskView(BaseModel):
     selected: Candidate | None
     frame: int | None
     error: str | None
+    can_retry_lookup: bool = False
     receipt: RenderReceipt | None
     events: list[TaskEvent]
     created_at: datetime
@@ -261,12 +263,17 @@ def device_view(device: Device, now: int) -> dict:
     }
 
 
+def can_retry_lookup(task: Task) -> bool:
+    return task.status == "FAILED" and task.selected is None and task.error == LOOKUP_NOT_FOUND
+
+
 def task_view(task: Task) -> dict:
     return {
         "id": task.id, "device_id": task.device_id, "filename": task.filename,
         "size_bytes": task.size_bytes, "status": task.status, "revision": task.revision,
         "candidates": task.candidates, "selected": task.selected, "frame": task.frame,
         "error": task.error, "receipt": task.receipt, "events": task.events,
+        "can_retry_lookup": can_retry_lookup(task),
         "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
     }
 

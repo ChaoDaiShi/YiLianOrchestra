@@ -23,6 +23,13 @@ class TaskBridgeTest {
         assertNull(taskBridgeFrame("-1"))
     }
 
+    @Test fun theSelectedSourceMatchesTheTaskNameAndAnyKnownSize() {
+        assertTrue(matchesBridgeSource(BlendClue("场景.BLEND", 2048), "场景.blend", 2048))
+        assertTrue(matchesBridgeSource(BlendClue("场景.blend", null), "场景.blend", 2048))
+        assertFalse(matchesBridgeSource(BlendClue("场景.blend", 1024), "场景.blend", 2048))
+        assertFalse(matchesBridgeSource(BlendClue("另一场景.blend", 2048), "场景.blend", 2048))
+    }
+
     @Test fun cancellationStopsAtAcknowledgementAndUnknownIsNotVerified() {
         assertTrue(BridgeStatus.DISPATCHED.canCancel)
         assertFalse(BridgeStatus.ACKNOWLEDGED.canCancel)

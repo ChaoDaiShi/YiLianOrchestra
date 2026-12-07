@@ -138,6 +138,14 @@ class GoalApi(
     internal suspend fun fabricPost(session: Session, path: String, body: JSONObject, key: String): String =
         request(path, session, body.toString(), key)
 
+    internal suspend fun personalModelSnapshot(session: Session): PersonalModelSnapshot =
+        JSONObject(request("/personal-model/sync", session)).toPersonalModelSnapshot()
+
+    internal suspend fun syncPersonalModel(session: Session, revision: Long, envelope: PersonalModelEnvelope) {
+        request("/personal-model/sync", session, json("expected_revision" to revision, "envelope" to envelope.encode()).toString(),
+            UUID.randomUUID().toString(), method = "PUT")
+    }
+
     internal suspend fun pairTaskBridgeAccount(code: String): Session {
         val response = post("/taskbridge/account/pair", null, json("code" to code))
         return parseSession(response)

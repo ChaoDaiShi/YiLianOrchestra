@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -72,7 +73,9 @@ def create_scenes(blender, authorized):
 
 def smoke(options, temporary):
     authorized = temporary / "authorized"
-    scenes = create_scenes(options.blender, authorized)
+    scene_directory = temporary / "handoff" if options.retry_lookup else authorized
+    scenes = create_scenes(options.blender, scene_directory)
+    authorized.mkdir(exist_ok=True)
     source = scenes[0]
     source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
     base = f"http://127.0.0.1:{options.port}"
@@ -136,16 +139,25 @@ def smoke(options, temporary):
 
         def status(expected):
             current = request(route, token=owner)
+            if current["status"] == expected:
+                return current
             if current["status"] in {"FAILED", "UNKNOWN", "CANCELLED"}:
                 raise RuntimeError(current)
-            return current if current["status"] == expected else None
+            return None
 
         run = [*agent, "run", "--config", str(config), "--poll-interval", "1"]
         agent_log = temporary / "agent-lookup.log"
         with process(run, agent_log) as worker:
+            observers = [server_observer, (worker, agent_log)]
+            if options.retry_lookup:
+                missing = wait_for(lambda: status("FAILED"), "initial lookup should miss", observers)
+                assert missing["can_retry_lookup"], missing
+                shutil.copy2(source, authorized / source.name)
+                retry = request(route + "/retry-lookup", {"expected_revision": missing["revision"]}, owner)
+                assert retry["id"] == task["id"] and retry["status"] == "CREATED", retry
             candidate_state = wait_for(lambda: status("APPROVAL_REQUIRED"), "missing candidates",
-                                       [server_observer, (worker, agent_log)])
-            assert len(candidate_state["candidates"]) == 2, candidate_state
+                                       observers)
+            assert len(candidate_state["candidates"]) == (1 if options.retry_lookup else 2), candidate_state
             assert not list(authorized.rglob("*.png"))
 
         candidate = next(item for item in candidate_state["candidates"] if item["sha256"] == source_hash)
@@ -169,8 +181,9 @@ def smoke(options, temporary):
         phases = {event["status"] for event in verified["events"]}
         assert {"APPROVAL_REQUIRED", "AUTHORIZED", "ACKNOWLEDGED", "VERIFIED"}.issubset(phases), phases
         mode = "production account" if options.production else "development session"
+        lookup = "explicit local handoff and retry" if options.retry_lookup else "two candidates"
         print(f"PASS {mode}, installed Windows agent, DPAPI pairing, Blender {version} capabilities, "
-              f"two candidates, approval, restart, frame 7 and 32x24 PNG SHA-256 {digest}")
+              f"{lookup}, approval, restart, frame 7 and 32x24 PNG SHA-256 {digest}")
 
 
 def main():
@@ -179,6 +192,7 @@ def main():
     parser.add_argument("--server-python", type=Path, default=SERVER / ".venv" / "Scripts" / "python.exe")
     parser.add_argument("--port", type=int, default=8178)
     parser.add_argument("--production", action="store_true", help="Exercise registration and sign-in in production mode.")
+    parser.add_argument("--retry-lookup", action="store_true", help="Test the missing-file handoff and manual retry.")
     parser.add_argument("--database-url", default=os.getenv("TEST_TASKBRIDGE_DATABASE_URL"),
                         help="Isolated test database URL. Defaults to a temporary SQLite database.")
     options = parser.parse_args()

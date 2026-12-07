@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -43,13 +44,22 @@ private val knowledgeTopics = linkedMapOf(
     "traffic" to "交通",
     "digital" to "数字生活",
     "public_service" to "公共服务",
+    "home_life" to "居家安全",
+    "learning_work" to "学习工作",
+    "social" to "社交沟通",
+    "health" to "健康常识",
 )
+
+private val correctionCategories = linkedMapOf("fact" to "事实错误", "source" to "来源问题", "scope" to "适用范围", "other" to "其他")
+private val correctionStatuses = mapOf("pending" to "等待维护者处理", "resolved" to "已处理", "dismissed" to "未采纳")
 
 private class KnowledgeCard(private val data: JSONObject) {
     val id: String get() = data.getString("id")
     val title: String get() = data.getString("title")
     val topic: String get() = data.getString("topic")
+    val topicLabel: String get() = knowledgeTopics[topic] ?: topic
     val region: String get() = data.getString("region")
+    val riskLabel: String get() = if (data.optString("risk") == "high") "高风险" else "低风险"
     val reviewDue: String get() = data.getString("review_due")
     val version: JSONObject get() = data.getJSONObject("version")
     val revision: Int get() = version.getInt("revision")
@@ -187,7 +197,7 @@ internal fun LifeAtlasPane() {
 
     val detail = cache.firstOrNull { it.id == selectedId }
     if (selectedId != null) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding,
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { TextButton(onClick = { selectedId = null; message = "" }) { Text("返回知识目录") } }
             if (message.isNotEmpty()) item { Hint(message) }
@@ -197,6 +207,7 @@ internal fun LifeAtlasPane() {
                     attempts = attempts + (detail.progressKey to choice)
                 }
             }
+            if (detail != null) item { KnowledgeCorrections(detail) }
         }
         return
     }
@@ -222,7 +233,7 @@ internal fun LifeAtlasPane() {
         items(matches, key = KnowledgeCard::id) { card ->
             Panel {
                 SectionTitle(card.title)
-                Hint("${knowledgeTopics.getValue(card.topic)} · ${card.region}")
+                Hint("${card.topicLabel} · ${card.region}")
                 if (card.available(today)) {
                     Text(card.summary)
                     val answer = attempts[card.progressKey]
@@ -238,7 +249,7 @@ internal fun LifeAtlasPane() {
 private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?, submit: (Int) -> Unit) {
     Panel {
         SectionTitle(card.title)
-        Hint("${knowledgeTopics.getValue(card.topic)} · ${card.region}")
+        Hint("${card.topicLabel} · ${card.region} · ${card.riskLabel}")
         Hint("版本 ${card.revision} · 复核截止 ${card.reviewDue}")
         if (card.available(today)) {
             Text(card.summary, style = MaterialTheme.typography.titleSmall)
@@ -264,6 +275,101 @@ private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?,
             Text("该条目待复核。可查看出处和版本。")
         }
         LifeAtlasSources(card.sources)
+    }
+}
+
+@Composable
+private fun KnowledgeCorrections(card: KnowledgeCard) {
+    val context = LocalContext.current
+    val sync = remember(context) { OrchestraSync.get(context) }
+    val scope = rememberCoroutineScope()
+    val path = "/lifeatlas/knowledge/${apiQueryParam(card.id)}/corrections"
+    var expanded by rememberSaveable(card.id) { mutableStateOf(false) }
+    var description by rememberSaveable(card.progressKey) { mutableStateOf("") }
+    var link by rememberSaveable(card.progressKey) { mutableStateOf("") }
+    var category by rememberSaveable(card.progressKey) { mutableStateOf("fact") }
+    var pendingKey by rememberSaveable(card.progressKey) { mutableStateOf<String?>(null) }
+    var reports by remember(card.id) { mutableStateOf(emptyList<JSONObject>()) }
+    var busy by remember(card.id) { mutableStateOf(false) }
+    var feedback by remember(card.id) { mutableStateOf("") }
+    val session = sync.sessions.load()
+
+    fun refresh() {
+        val actor = sync.sessions.load() ?: return
+        if (busy) return
+        busy = true
+        feedback = ""
+        scope.launch {
+            try {
+                reports = sync.remote.publicGet(path, actor).getJSONArray("items").objects()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                feedback = (failure as? ApiException)?.detail?.ifBlank { null }
+                    ?: failure.message ?: "暂时无法读取我的纠错。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun submit() {
+        val actor = sync.sessions.load() ?: return
+        if (busy || description.isBlank()) return
+        val key = pendingKey ?: UUID.randomUUID().toString().also { pendingKey = it }
+        val payload = json("revision" to card.revision, "category" to category, "description" to description.trim(),
+            "source_url" to (link.trim().ifBlank { null } ?: JSONObject.NULL))
+        busy = true
+        feedback = ""
+        scope.launch {
+            try {
+                val report = JSONObject(sync.remote.fabricPost(actor, path, payload, key))
+                reports = listOf(report) + reports.filterNot { it.optString("id") == report.getString("id") }
+                pendingKey = null
+                description = ""
+                link = ""
+                feedback = "已提交给维护者。"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                feedback = (failure as? ApiException)?.detail?.ifBlank { null }
+                    ?: failure.message ?: "纠错提交失败，请重试。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Panel {
+        TextButton(onClick = {
+            expanded = !expanded
+            if (expanded) refresh()
+        }) { Text(if (expanded) "收起纠错与处理结果" else "纠错与处理结果") }
+        if (expanded && session == null) Hint("请先从账号页面登录，再提交纠错或查看处理结果。")
+        if (expanded && session != null) {
+            for (part in correctionCategories.entries.chunked(2)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((key, label) in part) FilterChip(category == key, { category = key; pendingKey = null },
+                        label = { Text(label) }, enabled = !busy)
+                }
+            }
+            OutlinedTextField(description, { description = it.take(1000); pendingKey = null }, Modifier.fillMaxWidth(),
+                label = { Text("问题说明") }, enabled = !busy)
+            OutlinedTextField(link, { link = it; pendingKey = null }, Modifier.fillMaxWidth(),
+                label = { Text("公开出处（选填）") }, singleLine = true, enabled = !busy)
+            Button(enabled = !busy && description.isNotBlank(), onClick = ::submit) { Text("提交纠错") }
+            TextButton(enabled = !busy, onClick = ::refresh) { Text("刷新处理结果") }
+            if (busy) Hint("正在连接知涟知识库。")
+            if (feedback.isNotBlank()) Hint(feedback)
+            for (report in reports) {
+                val status = report.getString("status")
+                Text("第 ${report.getInt("revision")} 版 · ${correctionStatuses[status] ?: status}",
+                    style = MaterialTheme.typography.titleSmall)
+                Text(report.getString("description"))
+                if (!report.isNull("decision_reason")) Hint(report.getString("decision_reason"))
+                if (!report.isNull("resolution_revision")) Hint("处理关联第 ${report.getInt("resolution_revision")} 版")
+            }
+        }
     }
 }
 

@@ -13,6 +13,7 @@
 | `GET /tasks`、`GET /tasks/{id}` | 读取账号私有快照和按版本记录的状态。[TaskView 结构](task.schema.json) |
 | `POST /tasks/{id}/approve` | 提交 `candidate_id`、非负整数 `frame`、`expected_revision`。所有任务都需要明确选择候选和确认 |
 | `POST /tasks/{id}/cancel` | 提交 `expected_revision`，允许取消到已派发但尚未确认开始为止 |
+| `POST /tasks/{id}/retry-lookup` | 当 `can_retry_lookup` 为 `true` 时，操作者确认文件已复制到已授权 Windows 目录，再提交 `expected_revision` 重新查找 |
 | `GET /tasks/{id}/artifact` | 下载同账号的已核验 `image/png`，ETag 对应回执产物 SHA-256 |
 
 | Windows 接口 | 请求与行为 |
@@ -28,5 +29,7 @@
 设备、任务、回执和 PNG 受账号权限约束。设备批准资源包含所选候选的摘要、大小和相对位置。服务收到成功回执时复核选定工程、帧、退出码及产物摘要再设为 `VERIFIED`。这条链路只传 .blend 的线索和渲染输出，工程文件在 Windows 目录中读取。网络部署通过 HTTPS 传输账号凭据、任务元数据和结果。
 
 Windows 能力记录包含 `platform: "windows"`、`agent_version`、`blender_version` 与 `actions`。代理在配对和启动时执行本机 `blender --version`。查找能力为 `blend.lookup`，识别 Blender 版本时增加 `blend.render.preview`。能力记录只含版本与操作类型，旧代理继续按原方式领取任务，未上报设备的 `capabilities` 为 `null`。
+
+原位查找未发现同名文件时，任务为 `FAILED` 且 `can_retry_lookup` 为 `true`。操作者可以选择原件，经系统分享选择接收方式，或手动复制到 Windows 已授权目录。服务只处理任务状态、候选和回执。确认复制完成后重试沿用任务 ID 和原设备，旧租约失效。新候选仍由操作者选择工程、帧号并批准。查找错误和渲染失败沿用各自的失败状态。
 
 运行时 OpenAPI 由 `GET /openapi.json` 提供。端到端可复跑用例参见 [Windows 代理验收](../../windows/smoke_taskbridge_agent.py)。

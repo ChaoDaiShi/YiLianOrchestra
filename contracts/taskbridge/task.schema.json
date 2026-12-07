@@ -254,6 +254,12 @@
       ],
       "title": "Error"
     },
+    "can_retry_lookup": {
+      "default": false,
+      "description": "The last lookup found no file with the requested name in the authorized Windows directory.",
+      "title": "Can Retry Lookup",
+      "type": "boolean"
+    },
     "receipt": {
       "anyOf": [
         {

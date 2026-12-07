@@ -154,5 +154,5 @@ function apply() {
 .live-results li { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--border); font-size: .875rem; }
 .live-results button { justify-self: start; }
 .live-context { overflow-wrap: anywhere; }
-.cinema-live .live-error { color: #943a33; }
+.cinema-live .live-error { color: var(--issue); }
 </style>

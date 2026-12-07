@@ -2,7 +2,7 @@
 
 ## 结构版本
 
-服务端以 Alembic 记录数据库版本。`0001_legacy_schema` 冻结 v0.7.1 的 14 张业务表及索引。旧版 PostgreSQL 和 SQLite 库可原地接管，已有表和索引继续使用。`0002_product_accounts` 新增账号资料、设备会话、使用量和审计表。`0003_taskbridge_capabilities` 增加 Windows 设备能力记录。数据库迁移保留旧协作身份、签名密钥、共享目标、幂等记录、Fabric 和 TaskBridge 数据。
+服务端以 Alembic 记录数据库版本。`0001_legacy_schema` 冻结 v0.7.1 的 14 张业务表及索引。旧版 PostgreSQL 和 SQLite 库可原地接管，已有表和索引继续使用。`0002_product_accounts` 新增账号资料、设备会话、使用量和审计表。`0003_taskbridge_capabilities` 增加 Windows 设备能力记录。`0004_personal_model_sync` 增加账号个人模型密文快照。数据库迁移保留旧协作身份、签名密钥、共享目标、幂等记录、Fabric 和 TaskBridge 数据。
 
 Compose 的 `migrate` 服务先执行迁移，完成后启用 API，Worker 和 Web 在 API 健康后启动。正式环境的 API 启动时核对结构版本。直接运行的开发 API 使用同一套迁移。
 
@@ -14,7 +14,7 @@ uv run --locked python -m orchestra.migrations upgrade
 uv run --locked python -m orchestra.migrations current
 ```
 
-当前版本记录为 `0003_taskbridge_capabilities`。每次结构调整增加独立修订，并在升级验证时比对旧数据与服务模型。
+当前版本记录为 `0004_personal_model_sync`。每次结构调整增加独立修订，并在升级验证时比对旧数据与服务模型。
 
 ## 公网发布
 

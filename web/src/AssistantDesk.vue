@@ -17,7 +17,7 @@ type Invitation = { goal:Goal; schedule:Values; started?:boolean }
 type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string }
 type Run = { run_id:string; title:string; state:string; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
 type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase; cinema?:CinemaCatalog }
-const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; account:[] }>()
+const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; capabilities:[]; microripple:[]; account:[] }>()
 function load<T>(key:string, fallback:T):T {
   const item = localStorage.getItem('yilian-assistant-'+key)
   try { return item ? JSON.parse(item) as T : fallback } catch { return fallback }
@@ -313,7 +313,9 @@ function keydown(event:KeyboardEvent) {
       <nav class="assistant-tools" aria-label="助手工具">
         <button class="assistant-detail" type="button" @click="emit('lifeatlas')">知涟</button>
         <button class="assistant-detail" type="button" @click="emit('taskbridge')">涟桥</button>
+        <button class="assistant-detail" type="button" @click="emit('capabilities')">能力枢纽</button>
         <button class="assistant-detail" type="button" @click="emit('socialmirror')">言涟</button>
+        <button class="assistant-detail" type="button" @click="emit('microripple')">微涟</button>
         <button class="assistant-detail" type="button" @click="emit('lifemodel')">个人模型</button>
         <button class="assistant-detail" type="button" @click="emit('account')">账号</button>
         <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>

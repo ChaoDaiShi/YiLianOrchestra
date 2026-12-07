@@ -211,6 +211,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     from .socialmirror import router as socialmirror_router
     from .account_routes import router as account_router
     from .capability_hub import router as capability_hub_router
+    from .personal_sync import router as personal_sync_router
 
     app.include_router(router)
     app.include_router(orders_router)
@@ -220,4 +221,5 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(socialmirror_router)
     app.include_router(account_router)
     app.include_router(capability_hub_router)
+    app.include_router(personal_sync_router)
     return app

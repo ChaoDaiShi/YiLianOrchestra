@@ -2,6 +2,7 @@ package com.yilian.orchestra
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,6 +100,7 @@ internal fun TaskBridgePane(
     var loadError by remember(session) { mutableStateOf("") }
     var devicesCurrent by remember(session) { mutableStateOf(false) }
     var preview by remember(session) { mutableStateOf<BridgePreview?>(null) }
+    var shareTaskId by rememberSaveable(session?.userId) { mutableStateOf<String?>(null) }
 
     val parsedSize = sizeText.trim().toLongOrNull()?.takeIf { it >= 0 }
     val clue = blendClue(filename.trim(), parsedSize)
@@ -147,6 +149,24 @@ internal fun TaskBridgePane(
                 output.use { it.write(value.png) }
             }
             message = "已保存 PNG。"
+        }
+    }
+
+    val openSource = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val task = tasks.firstOrNull { it.id == shareTaskId && it.canRetryLookup }
+        shareTaskId = null
+        if (uri != null && task != null) perform {
+            val source = readBlendClue(context, uri)
+            if (source == null || !matchesBridgeSource(source, task.filename, task.size)) {
+                throw IOException("请选择任务中的原件「${task.filename}」。")
+            }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(context.contentResolver, source.filename, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(send, "选择工程接收端"))
         }
     }
 
@@ -299,6 +319,22 @@ internal fun TaskBridgePane(
                     perform { sync.cacheBridgeTask(session, api.approve(session, task, candidate, frame)) }
                 },
                 cancel = { perform { sync.cacheBridgeTask(session, api.cancel(session, task)) } },
+                shareSource = {
+                    shareTaskId = task.id
+                    openSource.launch(arrayOf("*/*"))
+                },
+                retryLookup = {
+                    perform {
+                        try {
+                            sync.cacheBridgeTask(session, api.retryLookup(session, task))
+                            message = "已请求 Windows 重新查找。找到工程后仍需选择候选与帧号并批准。"
+                        } catch (error: ApiException) {
+                            if (error.status != 409) throw error
+                            sync.cacheBridgeTask(session, api.task(session, task.id))
+                            message = "任务状态已变化，已刷新当前状态。"
+                        }
+                    }
+                },
                 download = {
                     perform {
                         val bytes = api.artifact(session, task.id)
@@ -370,6 +406,8 @@ private fun BridgeTaskCard(
     refresh: () -> Unit,
     approve: (String, Int) -> Unit,
     cancel: () -> Unit,
+    shareSource: () -> Unit,
+    retryLookup: () -> Unit,
     download: () -> Unit,
     save: () -> Unit,
 ) {
@@ -381,6 +419,11 @@ private fun BridgeTaskCard(
         Text(task.status.label, style = MaterialTheme.typography.titleSmall)
         Hint(listOfNotNull(device, task.size?.let { "$it 字节" }, "更新于 ${bridgeTime(task.updatedAt)}").joinToString(" · "))
         task.error?.takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (task.canRetryLookup) {
+            Hint("把原件复制到该 Windows 设备已授权的目录，再重新查找。")
+            OutlinedButton(enabled = !working, onClick = shareSource) { Text("选取原件并系统分享") }
+            Button(enabled = !working, onClick = retryLookup) { Text("已复制，重新查找") }
+        }
         if (task.status == BridgeStatus.UNKNOWN) Hint("等待 Windows 结果核对，可刷新查看后续回执。")
         if (task.status == BridgeStatus.APPROVAL_REQUIRED) {
             for (option in task.candidates) {

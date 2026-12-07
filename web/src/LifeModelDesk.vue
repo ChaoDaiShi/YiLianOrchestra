@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
+import { readIdentity } from './identity'
+import PersonalSyncPanel from './PersonalSyncPanel.vue'
 import {
-  blocksTarget, lifeTargets, nextSteps, readLifeModel, removeRecord, saveLifeModel, searchMemories,
+  blocksTarget, lifeTargets, nextSteps, readLegacyLifeModel, readLifeModel, removeRecord, saveLifeModel, searchMemories,
   setRecordActive, splitKeywords, upsertRecord, validCinemaBudget,
   type LifeModel, type LifeRecord, type LifeRecordDraft, type LifeRecordKind, type LifeTarget,
 } from './lifeModel'
@@ -18,6 +20,9 @@ const recordTypes: Record<LifeRecordKind, { title: string; source: string; empty
 }
 
 const model = ref(readLifeModel())
+const formal = readIdentity()?.session_id != null
+const legacy = formal ? readLegacyLifeModel() : null
+const importable = computed(() => legacy?.records.filter(row => !model.value.records.some(current => current.id === row.id)) ?? [])
 const kind = ref<LifeRecordKind>('goal')
 const editingId = ref<string | undefined>()
 const content = ref('')
@@ -99,6 +104,18 @@ function saveCinema() {
     cinema.value = value
   }
 }
+
+function applySyncedModel(updated: LifeModel) {
+  if (persist(updated, '已更新当前账号的本机模型。')) {
+    cinema.value = { ...updated.cinema }
+    clearEditor()
+  }
+}
+
+function importLegacy() {
+  if (importable.value.length) persist({ ...model.value, records: [...model.value.records, ...importable.value] },
+    '已导入此前本机记录。当前模型仍保存在本机。')
+}
 </script>
 
 <template>
@@ -110,6 +127,9 @@ function saveCinema() {
       </div>
       <button type="button" class="button" @click="emit('back')">返回助手</button>
     </header>
+    <button v-if="importable.length" class="button" type="button" @click="importLegacy">
+      导入此前的 {{ importable.length }} 条本机记录
+    </button>
 
     <div class="life-grid">
       <section class="panel life-panel" aria-labelledby="life-entries">
@@ -230,6 +250,7 @@ function saveCinema() {
         </section>
       </aside>
     </div>
+    <PersonalSyncPanel :model="model" @apply="applySyncedModel" />
   </main>
 </template>
 
@@ -245,7 +266,7 @@ function saveCinema() {
 .life-form label { font-weight: 630; }
 .life-form input:not([type="checkbox"]), .life-form select, .life-form textarea {
   width: 100%; min-width: 0; min-height: 38px; padding: 7px 9px; border: 1px solid #bacdc6;
-  border-radius: 8px; color: inherit; background: white; font: inherit;
+  border-radius: 8px; color: inherit; background: var(--surface); font: inherit;
 }
 .life-form textarea { resize: vertical; }
 .life-form input[aria-invalid="true"] { border-color: #943a33; }
@@ -261,7 +282,7 @@ function saveCinema() {
 .life-cinema-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .life-cinema-fields label { display: grid; gap: 4px; }
 .life-switch { display: flex; gap: 6px; align-items: center; }
-.life-delete, .life-error { color: #8b3026; }
+.life-delete, .life-error { color: var(--issue); }
 .life-status { color: var(--accent-strong); font-size: .875rem; }
 @media (max-width: 760px) { .life-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 390px) { .life-cinema-fields { grid-template-columns: minmax(0, 1fr); } }

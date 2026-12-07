@@ -31,6 +31,8 @@ python windows/taskbridge_agent.py run
 
 查找任务只回传候选相对路径、大小和 SHA-256。用户在涟桥界面选择源工程和帧号并批准后，代理领取渲染任务，等待服务端确认接收，再验证所选源文件的大小和哈希。原始 `.blend` 保存在 Windows，生成的 PNG 和执行回执会回传。PNG 上限为 20 MiB，超限时本机仍保留预览。
 
+授权目录内没有同名工程时，可用系统分享或手工将选定的原件复制到该目录，然后在涟桥任务中确认重新查找。代理会沿用原设备和任务，重新给出候选供确认。
+
 查找和渲染期间每 15 秒续租。租约失效时停止 Blender，依服务端状态处理。已完成的候选或结果写到配置旁的 `.outbox` 目录，临时失败时按最长 60 秒的间隔重试，恢复后补交。已确认、执行结果未知的任务不会在重启时重跑。对网络服务使用 HTTPS，Windows 本机环回联调可使用 HTTP。
 
 可在配对时传入 `--render-timeout 秒数` 保存任务渲染时限，或在 `run` 时覆盖。超时后代理停止本次 Blender 进程并提交 `BLENDER_TIMEOUT` 失败回执。单次本机预览使用 `render --timeout 秒数`。
@@ -61,3 +63,5 @@ PNG 保存在源文件旁边，名称包含帧号。标准输出为 JSON，记�
 python -B -m unittest discover -s windows -v
 python -B windows/smoke_taskbridge_agent.py --blender 'E:/SteamLibrary/steamapps/common/Blender/blender.exe'
 ```
+
+在隔离数据库中演练正式账号和缺失后的重查时，设置 `TEST_TASKBRIDGE_DATABASE_URL`，给烟雾测试追加 `--production --retry-lookup`。测试将生成文件复制到代理的临时授权目录，覆盖原位缺失、重新查找、批准及预览回传。

@@ -6,7 +6,7 @@ from alembic.migration import MigrationContext
 from sqlalchemy import Column, ForeignKey, Integer, MetaData, String, Table, Text, create_engine, event, inspect
 from sqlalchemy.orm import Session
 
-from orchestra import accounts, orders, taskbridge
+from orchestra import accounts, orders, personal_sync, taskbridge
 from orchestra.fabric import storage as fabric_storage
 from orchestra.migrations import require_current_revision, upgrade_database
 from orchestra.storage import Base, Goal, ServiceSetting, User
@@ -17,7 +17,7 @@ LEGACY_TABLES = {
     "shared_goals", "taskbridge_artifacts", "taskbridge_devices", "taskbridge_pairings",
     "taskbridge_tasks", "users",
 }
-ACCOUNT_TABLES = {"account_audit", "account_profiles", "account_sessions", "account_usage"}
+PRODUCT_TABLES = {"account_audit", "account_profiles", "account_sessions", "account_usage", "personal_model_sync"}
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -73,7 +73,7 @@ def test_versioned_upgrade_preserves_legacy_data(migration_engine):
     upgrade_database(engine)
     upgrade_database(engine)
     require_current_revision(engine)
-    assert set(inspect(engine).get_table_names()) == LEGACY_TABLES | ACCOUNT_TABLES | {"alembic_version"}
+    assert set(inspect(engine).get_table_names()) == LEGACY_TABLES | PRODUCT_TABLES | {"alembic_version"}
     with Session(engine) as db:
         user = db.get(User, "legacy-user")
         assert user.token_hash == "legacy-hash"
@@ -90,7 +90,7 @@ def test_versioned_bootstrap_on_empty_database(tmp_path):
     try:
         upgrade_database(engine)
         require_current_revision(engine)
-        assert set(inspect(engine).get_table_names()) == LEGACY_TABLES | ACCOUNT_TABLES | {"alembic_version"}
+        assert set(inspect(engine).get_table_names()) == LEGACY_TABLES | PRODUCT_TABLES | {"alembic_version"}
         with engine.connect() as connection:
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
     finally:

@@ -30,6 +30,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,9 +69,26 @@ private val orchestraColors = lightColorScheme(
     outline = Color(0xFF747E73),
 )
 
+private val orchestraNight = darkColorScheme(
+    primary = Color(0xFFB8F4D8),
+    onPrimary = Color(0xFF12372B),
+    primaryContainer = Color(0xFF2A4238),
+    onPrimaryContainer = Color(0xFFD8F7E8),
+    secondary = Color(0xFF9EDBC4),
+    background = Color(0xFF10191C),
+    onBackground = Color(0xFFF4FAFC),
+    surface = Color(0xFF192826),
+    onSurface = Color(0xFFF4FAFC),
+    surfaceVariant = Color(0xFF21332E),
+    onSurfaceVariant = Color(0xFFA5B8B1),
+    outline = Color(0xFF6E8E83),
+    error = Color(0xFFFFB7A2),
+)
+
 class MainActivity : ComponentActivity() {
     private var taskBridgeShare by mutableStateOf<TaskBridgeShare?>(null)
     private var incomingMirrorText by mutableStateOf<String?>(null)
+    private var incomingScreenImage by mutableStateOf<ScreenImageSelection?>(null)
     private var entryPage by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,9 +97,10 @@ class MainActivity : ComponentActivity() {
         val model = ViewModelProvider(this)[OrchestraViewModel::class.java]
         if (savedInstanceState == null) acceptIntent(intent)
         setContent {
-            MaterialTheme(colorScheme = orchestraColors) {
-                OrchestraApp(model, taskBridgeShare, incomingMirrorText, entryPage,
-                    { taskBridgeShare = null }, { incomingMirrorText = null }, { entryPage = null })
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) orchestraNight else orchestraColors) {
+                OrchestraApp(model, taskBridgeShare, incomingMirrorText, incomingScreenImage, entryPage,
+                    { taskBridgeShare = null }, { incomingMirrorText = null }, { incomingScreenImage = null },
+                    { entryPage = null })
             }
         }
     }
@@ -93,9 +113,13 @@ class MainActivity : ComponentActivity() {
 
     private fun acceptIntent(intent: Intent) {
         when (intent.action) {
-            OPEN_ASSISTANT -> entryPage = "助手"
+            OPEN_ASSISTANT, Intent.ACTION_ASSIST -> entryPage = "助手"
             OPEN_TASK_BRIDGE -> entryPage = "涟桥"
             Intent.ACTION_SEND -> {
+                if (intent.type?.startsWith("image/", ignoreCase = true) == true) {
+                    incomingScreenImage = screenImageFromShare(intent)
+                    return
+                }
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                 val hasStream = intent.hasExtra(Intent.EXTRA_STREAM) || intent.clipData?.getItemAt(0)?.uri != null
                 if (intent.type == "text/plain" && !text.isNullOrBlank() && !hasStream) {
@@ -114,20 +138,37 @@ private fun OrchestraApp(
     model: OrchestraViewModel,
     taskBridgeShare: TaskBridgeShare?,
     incomingMirrorText: String?,
+    incomingScreenImage: ScreenImageSelection?,
     entryPage: String?,
     consumeTaskBridgeShare: () -> Unit,
     consumeMirrorText: () -> Unit,
+    consumeScreenImage: () -> Unit,
     consumeEntryPage: () -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val detail = state.detail
     var page by rememberSaveable { mutableStateOf("助手") }
     var beforeFeature by rememberSaveable { mutableStateOf("助手") }
+    var beforeScreenAssist by rememberSaveable { mutableStateOf("助手") }
     var mirrorDraft by remember { mutableStateOf<String?>(null) }
-    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号")
+    var screenDraft by remember { mutableStateOf<String?>(null) }
+    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助")
     fun openAccount() {
         beforeFeature = page
         page = "账号"
+    }
+    fun openScreenAssist() {
+        if (page != "屏幕辅助") {
+            beforeScreenAssist = page
+            page = "屏幕辅助"
+        }
+    }
+    fun closeFeature() {
+        page = when (page) {
+            "个人模型" -> "账号"
+            "屏幕辅助" -> beforeScreenAssist
+            else -> beforeFeature
+        }
     }
     val pages = rememberSaveableStateHolder()
     val messages = remember { SnackbarHostState() }
@@ -145,8 +186,14 @@ private fun OrchestraApp(
             consumeEntryPage()
         }
     }
+    LaunchedEffect(incomingScreenImage?.id) {
+        if (incomingScreenImage != null) {
+            model.leaveGoal()
+            openScreenAssist()
+        }
+    }
     BackHandler(detail != null || featureOpen) {
-        if (detail != null) model.leaveGoal() else page = beforeFeature
+        if (detail != null) model.leaveGoal() else closeFeature()
     }
 
     Scaffold(
@@ -162,7 +209,7 @@ private fun OrchestraApp(
                 },
                 navigationIcon = {
                     if (detail != null) TextButton(onClick = model::leaveGoal) { Text("返回") }
-                    else if (featureOpen) TextButton(onClick = { page = beforeFeature }) { Text("返回") }
+                    else if (featureOpen) TextButton(onClick = ::closeFeature) { Text("返回") }
                 },
                 actions = {
                     if (state.session != null && page == "目标") {
@@ -194,17 +241,25 @@ private fun OrchestraApp(
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when {
                 detail != null -> GoalDetail(detail, state, model)
-                page == "助手" -> AssistantPane(model, openFabric = { page = "流程" }, openCinemaLive = {
-                    beforeFeature = page
-                    page = "影院场次"
-                })
+                page == "助手" -> pages.SaveableStateProvider("assistant") {
+                    AssistantPane(model, openFabric = { page = "流程" }, openCinemaLive = {
+                        beforeFeature = page
+                        page = "影院场次"
+                    }, openScreenAssist = ::openScreenAssist, screenDraft = screenDraft,
+                        consumeScreenDraft = { screenDraft = null })
+                }
                 page == "流程" -> FabricPane(state.session, state.busyWindow)
                 page == "本机" -> LocalSchedule(state, model)
                 page == "涟桥" -> pages.SaveableStateProvider("task-bridge") {
                     TaskBridgePane(state.session, state.busy, taskBridgeShare,
                         consumeTaskBridgeShare, ::openAccount, model::adoptSession, model::queueTaskBridgeLookup)
                 }
-                page == "账号" -> AccountPane(state.session, model)
+                page == "账号" -> AccountPane(state.session, model) { page = "个人模型" }
+                page == "个人模型" -> PersonalModelPane(state.session)
+                page == "屏幕辅助" -> ScreenAssistPane(incomingScreenImage, consumeScreenImage) { approved ->
+                    screenDraft = approved
+                    page = "助手"
+                }
                 page == "知涟" -> pages.SaveableStateProvider("knowledge") { LifeAtlasPane() }
                 page == "言涟" -> SocialMirrorPane(mirrorDraft) { mirrorDraft = null }
                 page == "影院场次" -> pages.SaveableStateProvider("cinema-live") { CinemaLivePane() }

@@ -125,12 +125,12 @@ const conclusion = computed(() => {
   border: 1px solid #bacdc6;
   border-radius: 8px;
   padding: 7px 9px;
-  background: white;
+  background: var(--surface);
   color: inherit;
   font: inherit;
 }
 .cinema-card input[aria-invalid="true"] { border-color: #943a33; }
-.cinema-card .cinema-input-error { color: #943a33; }
+.cinema-card .cinema-input-error { color: var(--issue); }
 .cinema-choice {
   display: block;
   margin-top: 12px;

@@ -3,7 +3,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, request, type Session } from './api'
 import { accountRequest, authorizedFetch, readIdentity, saveIdentity } from './identity'
 
-type Device = { id: string; name: string; online: boolean; revoked: boolean; last_seen_at: string }
+type Device = { id: string; name: string; online: boolean; revoked: boolean; last_seen_at: string;
+  capabilities?: { platform: 'windows'; agent_version: string; blender_version: string | null; actions: string[] } | null }
 type Evidence = { path: string; size_bytes: number; sha256: string }
 type Candidate = Evidence & { id: string }
 type Receipt = { source: Evidence; output: Evidence & { width: number; height: number }; frame: number; exit_code: number }
@@ -11,7 +12,7 @@ type Status = 'CREATED' | 'LOCATING' | 'APPROVAL_REQUIRED' | 'AUTHORIZED' | 'DIS
 type Task = {
   id: string; device_id: string; filename: string; size_bytes?: number | null; status: Status; revision: number
   candidates: Candidate[]; selected?: Candidate | null; frame?: number | null; error?: string | null
-  receipt?: Receipt | null; created_at: string; updated_at: string
+  receipt?: Receipt | null; created_at: string; updated_at: string; can_retry_lookup?: boolean
   events: { status: Status; revision: number; at: string }[]
 }
 type Pairing = { code: string; expires_at: string }
@@ -177,7 +178,7 @@ async function submit() {
   })
 }
 
-async function command(item: Task, kind: 'approve' | 'cancel') {
+async function command(item: Task, kind: 'approve' | 'cancel' | 'retry-lookup') {
   const account = session.value
   if (!account) return
   await action(async () => {
@@ -252,6 +253,9 @@ onUnmounted(() => {
           <li v-for="device in devices" :key="device.id">
             <strong>{{ device.name }}</strong>
             <span>{{ device.revoked ? '已撤销' : device.online ? '在线' : '离线' }}</span>
+            <small v-if="device.capabilities" class="muted">
+              {{ device.capabilities.blender_version ?? '当前未检测到 Blender' }}
+            </small>
             <button v-if="!device.revoked" type="button" class="button" :disabled="busy" @click="revoke(device)">撤销</button>
           </li>
         </ul>
@@ -309,6 +313,10 @@ onUnmounted(() => {
           <div class="bridge-heading"><h2>{{ task.filename }}</h2><span role="status">{{ status(task.status) }}</span></div>
           <p class="muted">{{ deviceName(task.device_id) }} · {{ dateTime.format(new Date(task.updated_at)) }}</p>
           <p v-if="task.error" role="status" class="bridge-error">{{ task.error }}</p>
+          <div v-if="task.can_retry_lookup" class="bridge-stack">
+            <p>将原件复制到所选 Windows 电脑的授权目录后，可重新查找。</p>
+            <button type="button" class="button" :disabled="busy" @click="command(task, 'retry-lookup')">已复制，重新查找</button>
+          </div>
           <form v-if="task.status === 'APPROVAL_REQUIRED'" class="bridge-stack" @submit.prevent="command(task, 'approve')">
             <fieldset class="bridge-stack">
               <legend>确认授权目录中的目标工程</legend>
@@ -363,7 +371,7 @@ onUnmounted(() => {
 .bridge label { display: grid; gap: 4px; min-width: 0; font-size: .875rem; }
 .bridge input:not([type=radio], [type=checkbox], [type=file]), .bridge select {
   width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #bacdc6; border-radius: 8px;
-  color: inherit; background: white; font: inherit;
+  color: inherit; background: var(--surface); font: inherit;
 }
 .bridge-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .bridge-row label { flex: 1; min-width: min(180px, 100%); }
@@ -374,7 +382,7 @@ onUnmounted(() => {
 .bridge-devices { list-style: none; display: grid; gap: 7px; padding: 0; }
 .bridge-devices li { border-block-end: 1px solid var(--border); padding-block: 5px; }
 .bridge-devices li button { margin-inline-start: auto; }
-.bridge-error { color: #942f2a; }
+.bridge-error { color: var(--issue); }
 .bridge-code { padding: 9px; border-radius: 8px; background: var(--accent-light); }
 .bridge-code code { font-size: 1.12rem; user-select: all; }
 .bridge-preview { width: 100%; height: auto; border-radius: 8px; }

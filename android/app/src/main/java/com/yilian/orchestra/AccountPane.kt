@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -47,7 +48,12 @@ private enum class AccountAction(val route: String, val title: String) {
 private data class AccountDevice(val id: String, val name: String, val active: Boolean, val current: Boolean, val expires: String)
 
 @Composable
-internal fun AccountPane(session: Session?, model: OrchestraViewModel) {
+internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPersonalModel: () -> Unit) {
+    var microRippleOpen by rememberSaveable { mutableStateOf(false) }
+    if (microRippleOpen) {
+        MicroRipplePane(session) { microRippleOpen = false }
+        return
+    }
     val context = LocalContext.current
     val sync = remember(context) { OrchestraSync.get(context) }
     val api = sync.remote
@@ -130,8 +136,10 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel) {
         item {
             Panel {
                 SectionTitle(if (session?.isAccount == true) session.displayName else "协作账号")
+                OutlinedButton(onClick = { microRippleOpen = true }, enabled = !working) { Text("微涟行为辅助") }
                 if (session?.isAccount == true) {
                     if (accountName.isNotBlank()) Hint(accountName)
+                    Button(onClick = openPersonalModel, enabled = !working) { Text("个人模型") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = !working && pendingExport == null, onClick = {
                             perform {

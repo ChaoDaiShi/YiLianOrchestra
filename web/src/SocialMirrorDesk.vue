@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { authorizedFetch, readIdentity } from './identity'
+import { readMicroRipple, saveMicroRipple, submitSocialFeedback, type Feedback } from './microRipple'
 
-const emit = defineEmits<{ back: [] }>()
+const emit = defineEmits<{ back: []; microripple: [] }>()
 const styles = { clear_firm: '清晰坚定', collaborative: '协作沟通' } as const
 type Suggestions = {
   original: string
@@ -21,13 +22,30 @@ const pending = ref(false)
 const result = ref<Suggestions | null>(null)
 const error = ref('')
 const clipboardStatus = ref('')
+const feedbackOpen = ref(false)
+const feedbackGoal = ref('')
+const feedbackStatus = ref('')
+const feedbackSaved = ref(false)
+const feedbackGoals = ref<{ id: string; title: string }[]>([])
+let feedbackResponse = ''
+let feedbackActor: string | null = null
 const canGenerate = computed(() => enabled.value && consent.value && !!goal.value.trim() && !!draft.value.trim() && !pending.value)
+
+function resetFeedback() {
+  feedbackOpen.value = false
+  feedbackGoal.value = ''
+  feedbackStatus.value = ''
+  feedbackSaved.value = false
+  feedbackGoals.value = []
+  feedbackResponse = ''
+}
 
 function clearResult() {
   consent.value = false
   result.value = null
   error.value = ''
   clipboardStatus.value = ''
+  resetFeedback()
 }
 
 watch(enabled, value => {
@@ -43,18 +61,20 @@ watch(draft, clearResult)
 async function generate() {
   if (!canGenerate.value) return
   const requestBody = { goal: goal.value, draft: draft.value, consent: true }
+  const actor = readIdentity()
   pending.value = true
   consent.value = false
   result.value = null
   error.value = ''
   clipboardStatus.value = ''
+  resetFeedback()
   try {
     const response = await authorizedFetch('/socialmirror/suggestions', {
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(requestBody),
-    }, readIdentity())
+    }, actor)
     if (!response.ok) {
       const failure = await response.json().catch(() => null)
       throw new Error(typeof failure?.detail === 'string' ? failure.detail : '暂时无法生成建议。你仍可编辑或复制原文。')
@@ -62,6 +82,10 @@ async function generate() {
     const answer: Suggestions = await response.json()
     if (enabled.value && goal.value === requestBody.goal && draft.value === requestBody.draft) {
       result.value = answer
+      if (answer.status === 'available' && answer.suggestions.length) {
+        feedbackResponse = crypto.randomUUID()
+        feedbackActor = actor?.user_id ?? null
+      }
     }
   } catch (cause) {
     if (enabled.value) {
@@ -69,6 +93,30 @@ async function generate() {
     }
   } finally {
     pending.value = false
+  }
+}
+
+function openFeedback() {
+  feedbackOpen.value = true
+  const actor = readIdentity()?.user_id ?? null
+  if (actor !== feedbackActor) {
+    feedbackStatus.value = '账号已切换，请在当前账号下重新完成本次表达辅助。'
+    return
+  }
+  feedbackGoals.value = readMicroRipple(localStorage, actor).goals.filter(item =>
+    !item.paused && item.sources.includes('social_feedback')).map(({ id, title }) => ({ id, title }))
+}
+
+function saveFeedback(value: Feedback) {
+  const actor = readIdentity()?.user_id ?? null
+  if (!feedbackGoal.value || !feedbackResponse || feedbackSaved.value || actor !== feedbackActor) return
+  try {
+    const model = readMicroRipple(localStorage, actor)
+    if (submitSocialFeedback(model, feedbackGoal.value, feedbackResponse, value)) saveMicroRipple(localStorage, actor, model)
+    feedbackSaved.value = true
+    feedbackStatus.value = '本次反馈已记到微涟。'
+  } catch (failure) {
+    feedbackStatus.value = failure instanceof Error && failure.message ? failure.message : '未能保存本机反馈。'
   }
 }
 
@@ -130,6 +178,28 @@ async function copy(text: string, label: string) {
             <p>{{ suggestion.text }}</p>
             <button class="button" type="button" @click="copy(suggestion.text, styles[suggestion.style] + '版')">复制{{ styles[suggestion.style] }}版</button>
           </div>
+          <div v-if="result.status === 'available' && result.suggestions.length" class="mirror-feedback">
+            <button v-if="!feedbackOpen" class="button" type="button" @click="openFeedback">记录本次效果到微涟</button>
+            <template v-else-if="!feedbackSaved">
+              <template v-if="feedbackGoals.length">
+                <label for="mirror-feedback-goal">选择微涟目标</label>
+                <select id="mirror-feedback-goal" v-model="feedbackGoal">
+                  <option value="">选择目标</option>
+                  <option v-for="item in feedbackGoals" :key="item.id" :value="item.id">{{ item.title }}</option>
+                </select>
+                <p class="mirror-hint">仅记录你选择的反馈和时间。</p>
+                <div class="mirror-actions">
+                  <button class="button" type="button" :disabled="!feedbackGoal" @click="saveFeedback('helpful')">这次有帮助</button>
+                  <button class="button" type="button" :disabled="!feedbackGoal" @click="saveFeedback('not_helpful')">这次没有帮助</button>
+                </div>
+              </template>
+              <template v-else-if="!feedbackStatus">
+                <p class="mirror-hint">没有启用言涟反馈的微涟目标。</p>
+                <button class="button" type="button" @click="emit('microripple')">打开微涟</button>
+              </template>
+            </template>
+            <p v-if="feedbackStatus" class="mirror-hint" role="status">{{ feedbackStatus }}</p>
+          </div>
         </section>
       </div>
     </main>
@@ -137,7 +207,7 @@ async function copy(text: string, label: string) {
 </template>
 
 <style scoped>
-.mirror-header { background: white; border-bottom: 1px solid var(--border); }
+.mirror-header { background: var(--surface); border-bottom: 1px solid var(--border); }
 .mirror-bar, .mirror-main { max-width: 1060px; margin-inline: auto; padding-inline: clamp(16px, 4vw, 40px); }
 .mirror-bar { min-height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 700; }
 .mirror-main { padding-block: 28px 55px; }
@@ -149,13 +219,15 @@ async function copy(text: string, label: string) {
 .mirror-editor, .mirror-options { padding: clamp(16px, 3vw, 25px); }
 .mirror-editor { display: grid; gap: 8px; }
 .mirror-editor label { font-weight: 650; }
-.mirror-editor input:not([type="checkbox"]), .mirror-editor textarea { width: 100%; padding: 8px 10px; border: 1px solid #b6c9c2; border-radius: 8px; background: white; color: #172c30; font: inherit; }
+.mirror-editor input:not([type="checkbox"]), .mirror-editor textarea { width: 100%; padding: 8px 10px; border: 1px solid #b6c9c2; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
 .mirror-editor textarea { resize: vertical; }
 .mirror-hint { font-size: .875rem; }
 .mirror-consent, .mirror-actions { margin-top: 5px; }
 .mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.mirror-option { background: #f1f6f2; padding: 11px 13px; border-radius: 9px; margin-top: 12px; }
+.mirror-option { background: var(--surface-soft); padding: 11px 13px; border-radius: 9px; margin-top: 12px; }
 .mirror-option p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 5px; }
-.mirror-error { color: #8b3026; }
+.mirror-error { color: var(--issue); }
+.mirror-feedback { display: grid; justify-items: start; gap: 6px; margin-top: 14px; }
+.mirror-feedback select { width: 100%; min-height: 39px; border: 1px solid #b6c9c2; border-radius: 8px; background: var(--surface); padding: 7px 9px; color: var(--ink); font: inherit; }
 @media (max-width: 760px) { .mirror-workspace { grid-template-columns: minmax(0, 1fr); } }
 </style>

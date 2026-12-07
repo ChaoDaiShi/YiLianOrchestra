@@ -1,7 +1,9 @@
 """One-shot language suggestions for a draft explicitly submitted by its author."""
 
 from json import dumps
+import re
 from typing import Literal
+from unicodedata import normalize
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StrictBool
@@ -43,11 +45,40 @@ class Suggestions(BaseModel):
     message: str | None = None
 
 
-def parse_suggestions(completion: dict | None) -> list[Suggestion]:
+NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+QUANTITY = re.compile(rf"({NUMBER})\s*(小时|分钟|元|块|年|月|日|号|点|天|%|人|件|份)?")
+RELATIVE_DAY = re.compile(r"今天|今日|本日|明天|明日|后天|昨天|昨日|今晚|明晚|月底|下周[一二三四五六日天]")
+DAY_ALIAS = {"今日": "今天", "本日": "今天", "明日": "明天", "昨日": "昨天", "下周天": "下周日"}
+UNIT_ALIAS = {"块": "元", "号": "日"}
+APOLOGY = re.compile(r"抱歉|对不起|不好意思|请见谅|致歉")
+COMMITMENT = re.compile(r"保证|承诺|我一定|按时完成|如期完成|我会(?:在|于)|我们会(?:在|于)")
+BOUNDARY = re.compile(r"无法|不能|不(?:会|愿|接受|同意|方便|考虑|承诺)|做不到|交不了|拒绝")
+AMBIGUOUS = re.compile(r"尽快|有空|合适的时候|看情况|差不多|大概")
+
+
+def noted_values(text: str) -> set[tuple[str, str]]:
+    canonical = normalize("NFKC", text)
+    canonical = re.sub(rf"¥\s*({NUMBER})(?![\d.])", r"\1元", canonical)
+    return {(number.replace(",", ""), UNIT_ALIAS.get(unit, unit or "")) for number, unit in QUANTITY.findall(canonical)}
+
+
+def noted_days(text: str) -> set[str]:
+    return {DAY_ALIAS.get(day, day) for day in RELATIVE_DAY.findall(text)}
+
+
+def preserves_explicit_constraints(original: str, rewrite: str) -> bool:
+    return (noted_values(original) == noted_values(rewrite)
+            and noted_days(original) == noted_days(rewrite)
+            and not (APOLOGY.search(rewrite) and not APOLOGY.search(original))
+            and not (COMMITMENT.search(rewrite) and not COMMITMENT.search(original))
+            and not (BOUNDARY.search(original) and not BOUNDARY.search(rewrite)))
+
+
+def parse_suggestions(completion: dict | None, original: str = "") -> list[Suggestion]:
     suggestions = []
     for style in ('clear_firm', 'collaborative'):
         value = (completion or {}).get(style)
-        if not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str) or not value.strip() or (original and not preserves_explicit_constraints(original, value)):
             return []
         suggestions.append(Suggestion(style=style, text=value.strip()))
     return suggestions if suggestions[0].text != suggestions[1].text else []
@@ -63,7 +94,7 @@ def suggestions(request: SuggestionRequest, db: Database, actor: FeatureActor) -
     meter_model(db, actor, "socialmirror.model")
     payload = dumps({'draft': request.draft, 'goal': request.goal}, ensure_ascii=False)
     completion = complete_json(SYSTEM_PROMPT, payload, max_tokens=2600)
-    parsed = parse_suggestions(completion)
+    parsed = parse_suggestions(completion, request.draft)
     if actor is not None:
         accounts.audit(db, "socialmirror.model", "available" if parsed else "no_model_result", actor.id)
         db.commit()
@@ -72,5 +103,6 @@ def suggestions(request: SuggestionRequest, db: Database, actor: FeatureActor) -
                            message='DeepSeek 当前不可用。你仍可编辑或复制原文。')
     if not parsed:
         return Suggestions(original=request.draft, status='unavailable',
-                           message='DeepSeek 当前未返回完整建议。你仍可编辑或复制原文。')
-    return Suggestions(original=request.draft, status='available', suggestions=parsed)
+                           message='暂未得到符合原稿明确条件的两种建议。你仍可编辑或复制原文。')
+    note = '原稿含有不明确的时间或条件，你可以在复制前自行补充。' if AMBIGUOUS.search(request.draft) else None
+    return Suggestions(original=request.draft, status='available', suggestions=parsed, message=note)

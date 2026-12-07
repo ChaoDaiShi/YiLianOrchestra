@@ -156,6 +156,19 @@ def cancel_task(task_id: UUID, body: bridge.Revision, db: Database, actor: Actor
     return bridge.task_view(task)
 
 
+@router.post("/tasks/{task_id}/retry-lookup", response_model=bridge.TaskView)
+def retry_lookup(task_id: UUID, body: bridge.Revision, db: Database, actor: Actor):
+    task = owner_task(db, actor, task_id)
+    if task.revision != body.expected_revision or not bridge.can_retry_lookup(task):
+        raise HTTPException(409, "任务已更新或当前不需要重新查找")
+    device = db.get(bridge.Device, task.device_id, with_for_update=True)
+    if device is None or device.revoked_at is not None:
+        raise HTTPException(409, "Windows 设备已撤销")
+    bridge.advance(db, task, "CREATED", bridge.clock(), error=None, lease=None, lease_until=None)
+    db.commit()
+    return bridge.task_view(task)
+
+
 @router.get("/tasks/{task_id}/artifact", response_class=Response,
             responses={200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}})
 def get_artifact(task_id: UUID, db: Database, actor: Actor):
@@ -250,7 +263,7 @@ def submit_candidates(task_id: UUID, body: bridge.LookupResult, db: Database, wo
         names.add(key)
         candidates.append({"id": str(uuid4()), **item.model_dump()})
     if body.error or not candidates:
-        bridge.advance(db, task, "FAILED", now, error=body.error or "授权目录内没有找到同名文件")
+        bridge.advance(db, task, "FAILED", now, error=body.error or bridge.LOOKUP_NOT_FOUND)
     else:
         bridge.advance(db, task, "APPROVAL_REQUIRED", now, candidates=candidates)
     db.commit()

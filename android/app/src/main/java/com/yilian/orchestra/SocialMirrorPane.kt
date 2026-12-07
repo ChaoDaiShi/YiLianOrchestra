@@ -28,13 +28,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private const val DRAFT_LIMIT = 1500
 private const val GOAL_LIMIT = 160
 private data class MirrorSuggestion(val label: String, val text: String)
-private data class MirrorResult(val suggestions: List<MirrorSuggestion>, val message: String?)
+private data class MirrorFeedbackSource(val responseId: String, val partition: String)
+private data class MirrorResult(val suggestions: List<MirrorSuggestion>, val message: String?, val feedback: MirrorFeedbackSource?)
 
 @Composable
 internal fun SocialMirrorPane(sharedDraft: String?, consumeDraft: () -> Unit) {
@@ -67,16 +69,20 @@ internal fun SocialMirrorPane(sharedDraft: String?, consumeDraft: () -> Unit) {
         busy = true
         result = null
         notice = ""
+        val actor = sync.sessions.load()
         scope.launch {
             try {
-                val response = api.socialMirrorSuggestions(draft, goal.trim(), sync.sessions.load())
+                val response = api.socialMirrorSuggestions(draft, goal.trim(), actor)
                 val suggestions = response.getJSONArray("suggestions")
                 val rows = List(suggestions.length()) { index ->
                     val suggestion = suggestions.getJSONObject(index)
                     val label = if (suggestion.getString("style") == "clear_firm") "清晰坚定" else "协作沟通"
                     MirrorSuggestion(label, suggestion.getString("text"))
                 }
-                result = MirrorResult(rows, if (response.isNull("message")) null else response.getString("message"))
+                val feedback = if (response.optString("status") == "available" && rows.isNotEmpty()) {
+                    MirrorFeedbackSource(UUID.randomUUID().toString(), microRipplePartition(BuildConfig.API_URL, actor?.userId))
+                } else null
+                result = MirrorResult(rows, if (response.isNull("message")) null else response.getString("message"), feedback)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: AccountAccessError) {
@@ -151,6 +157,9 @@ internal fun SocialMirrorPane(sharedDraft: String?, consumeDraft: () -> Unit) {
                     TextButton(onClick = { copy(suggestion.label, suggestion.text) }) { Text("复制${suggestion.label}") }
                 }
             }
+        }
+        if (enabled) result?.feedback?.let { feedback ->
+            item { MicroRippleSocialFeedback(feedback.responseId, feedback.partition) }
         }
     }
     if (confirm) AlertDialog(

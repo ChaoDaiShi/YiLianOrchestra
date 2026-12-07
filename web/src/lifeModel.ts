@@ -1,4 +1,5 @@
 import { amountInCents } from './cinema'
+import { readIdentity } from './identity'
 
 export const lifeTargets = ['lifeatlas', 'taskbridge', 'socialmirror'] as const
 export type LifeTarget = typeof lifeTargets[number]
@@ -26,13 +27,18 @@ export interface LifeModel {
 
 const storageKey = 'yilian-life-model-v1'
 
-function emptyModel(): LifeModel {
+export function emptyModel(): LifeModel {
   return { records: [], cinema: { enabled: false, budget: '', preference: null } }
 }
 
-export function readLifeModel(storage?: StoragePort): LifeModel {
+function activeModelKey(): string {
+  const identity = readIdentity()
+  return identity?.session_id ? storageKey + ':' + identity.user_id : storageKey
+}
+
+function loadModel(storage: StoragePort, key: string): LifeModel {
   try {
-    const data = JSON.parse((storage ?? localStorage).getItem(storageKey) ?? 'null') as LifeModel | null
+    const data = JSON.parse(storage.getItem(key) ?? 'null') as LifeModel | null
     if (data && Array.isArray(data.records) && data.cinema) return data
   } catch {
     return emptyModel()
@@ -40,8 +46,16 @@ export function readLifeModel(storage?: StoragePort): LifeModel {
   return emptyModel()
 }
 
-export function saveLifeModel(model: LifeModel, storage: StoragePort = localStorage) {
-  storage.setItem(storageKey, JSON.stringify(model))
+export function readLifeModel(storage?: StoragePort): LifeModel {
+  return loadModel(storage ?? localStorage, storage ? storageKey : activeModelKey())
+}
+
+export function readLegacyLifeModel(): LifeModel {
+  return loadModel(localStorage, storageKey)
+}
+
+export function saveLifeModel(model: LifeModel, storage?: StoragePort) {
+  (storage ?? localStorage).setItem(storage ? storageKey : activeModelKey(), JSON.stringify(model))
 }
 
 function normalized(text: string) {

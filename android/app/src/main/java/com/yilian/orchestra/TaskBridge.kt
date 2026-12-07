@@ -30,9 +30,14 @@ internal suspend fun readTaskBridgeShare(context: Context, intent: Intent): Task
         intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
     } else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
     val uri = stream ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
-    val clue = uri?.let {
+    val clue = uri?.let { readBlendClue(context, it) }
+    TaskBridgeShare(id, clue, if (clue == null) "请共享可读取文件名的单个 .blend 工程，或手动填写线索。" else null)
+}
+
+internal suspend fun readBlendClue(context: Context, uri: Uri): BlendClue? =
+    withContext(Dispatchers.IO) {
         try {
-            context.contentResolver.query(it, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
                 null, null, null)?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use null
                 val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
@@ -46,8 +51,9 @@ internal suspend fun readTaskBridgeShare(context: Context, intent: Intent): Task
             null
         }
     }
-    TaskBridgeShare(id, clue, if (clue == null) "请共享可读取文件名的单个 .blend 工程，或手动填写线索。" else null)
-}
+
+internal fun matchesBridgeSource(clue: BlendClue, filename: String, size: Long?): Boolean =
+    clue.filename.equals(filename, ignoreCase = true) && (clue.size == null || size == null || clue.size == size)
 
 internal fun taskBridgeFrame(input: String): Int? = input.toIntOrNull()?.takeIf { it in 0..1048574 }
 
@@ -101,6 +107,7 @@ internal data class BridgeTask(
     val selected: BridgeCandidate?,
     val frame: Int?,
     val error: String?,
+    val canRetryLookup: Boolean,
     val receipt: BridgeReceipt?,
     val createdAt: String,
     val updatedAt: String,
@@ -133,6 +140,9 @@ internal class TaskBridgeApi(private val api: GoalApi) {
     suspend fun cancel(session: Session, task: BridgeTask): BridgeTask =
         post(session, "/tasks/${task.id}/cancel", json("expected_revision" to task.revision)).toTask()
 
+    suspend fun retryLookup(session: Session, task: BridgeTask): BridgeTask =
+        post(session, "/tasks/${task.id}/retry-lookup", json("expected_revision" to task.revision)).toTask()
+
     suspend fun artifact(session: Session, id: String): ByteArray = api.taskBridgeArtifact(session, id)
 
     private suspend fun post(session: Session, path: String, body: JSONObject): JSONObject =
@@ -163,6 +173,7 @@ internal fun JSONObject.toTask(): BridgeTask {
         optJSONObject("selected")?.toCandidate(),
         if (isNull("frame")) null else getInt("frame"),
         optionalString("error"),
+        optBoolean("can_retry_lookup"),
         optJSONObject("receipt")?.let { receipt ->
             val output = receipt.getJSONObject("output")
             BridgeReceipt(receipt.getJSONObject("source").toCandidate(),

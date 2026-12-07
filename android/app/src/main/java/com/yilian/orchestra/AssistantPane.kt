@@ -81,7 +81,14 @@ private fun AssistantEntry.action(): JSONObject = json("kind" to "save", "label"
 })
 
 @Composable
-internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit, openCinemaLive: () -> Unit) {
+internal fun AssistantPane(
+    model: OrchestraViewModel,
+    openFabric: () -> Unit,
+    openCinemaLive: () -> Unit,
+    openScreenAssist: () -> Unit,
+    screenDraft: String?,
+    consumeScreenDraft: () -> Unit,
+) {
     val context = LocalContext.current
     val app = context.applicationContext
     val sync = remember(app) { OrchestraSync.get(app) }
@@ -99,6 +106,12 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit, op
     var editing by remember { mutableStateOf(prefs.getString("editing", null)) }
     var buffer by remember { mutableIntStateOf(prefs.getInt("buffer", 10)) }
     var text by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(screenDraft) {
+        if (screenDraft != null) {
+            text = appendScreenDraft(text, screenDraft)
+            consumeScreenDraft()
+        }
+    }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var knowledgeDay by remember { mutableStateOf(LocalDate.now(ZoneOffset.UTC)) }
@@ -416,6 +429,9 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit, op
             TextButton(enabled=!busy,onClick={send(previous.text,true)}) {Text("用 DeepSeek 理解这句话")}
         }
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=16.dp))
+        TextButton(onClick = openScreenAssist, enabled = !busy, modifier = Modifier.padding(horizontal = 11.dp)) {
+            Text("截图识字")
+        }
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(11.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(text,{text=it},Modifier.weight(1f),label={Text("说说你想做的事")},maxLines=3)

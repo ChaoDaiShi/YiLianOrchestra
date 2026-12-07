@@ -19,7 +19,9 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Display
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.ImageButton
 import androidx.compose.foundation.layout.Box
@@ -87,7 +89,8 @@ class AssistantOverlayService : Service() {
             createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
         } else this
         val manager = visualContext.getSystemService(WindowManager::class.java)
-        val density = visualContext.resources.displayMetrics.density
+        val metrics = visualContext.resources.displayMetrics
+        val density = metrics.density
         val view = ImageButton(visualContext).apply {
             contentDescription = "打开万象序助手"
             background = GradientDrawable().apply {
@@ -96,15 +99,18 @@ class AssistantOverlayService : Service() {
             }
             setImageResource(R.drawable.ic_tile_assistant)
             setOnClickListener { startActivity(assistantIntent()) }
+            setOnLongClickListener { stopSelf(); true }
         }
         val size = (52 * density).roundToInt()
         val position = WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            x = (12 * density).roundToInt()
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = (metrics.widthPixels - size - (12 * density).roundToInt()).coerceAtLeast(0)
+            y = ((metrics.heightPixels - size) / 2).coerceAtLeast(0)
         }
+        attachGestures(view, manager, position)
         try {
             manager.addView(view, position)
         } catch (_: WindowManager.BadTokenException) {
@@ -116,6 +122,34 @@ class AssistantOverlayService : Service() {
         appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, permissionChange)
         activeState.value = true
         return START_NOT_STICKY
+    }
+
+    private fun attachGestures(view: ImageButton, manager: WindowManager, position: WindowManager.LayoutParams) {
+        val gestures = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
+            private var fromX = 0
+            private var fromY = 0
+
+            override fun onDown(event: MotionEvent): Boolean {
+                fromX = position.x
+                fromY = position.y
+                return true
+            }
+
+            override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (first == null || !view.isAttachedToWindow) return false
+                val display = view.resources.displayMetrics
+                position.x = (fromX + (current.rawX - first.rawX).roundToInt())
+                    .coerceIn(0, (display.widthPixels - position.width).coerceAtLeast(0))
+                position.y = (fromY + (current.rawY - first.rawY).roundToInt())
+                    .coerceIn(0, (display.heightPixels - position.height).coerceAtLeast(0))
+                manager.updateViewLayout(view, position)
+                return true
+            }
+
+            override fun onSingleTapUp(event: MotionEvent): Boolean = view.performClick()
+            override fun onLongPress(event: MotionEvent) { view.performLongClick() }
+        })
+        view.setOnTouchListener { _, event -> gestures.onTouchEvent(event); true }
     }
 
     override fun onDestroy() {
@@ -142,7 +176,7 @@ class AssistantOverlayService : Service() {
         return Notification.Builder(this, OVERLAY_CHANNEL)
             .setSmallIcon(R.drawable.ic_tile_assistant)
             .setContentTitle("助手悬浮入口已开启")
-            .setContentText("点按悬浮按钮打开助手")
+            .setContentText("点按打开助手，长按隐藏")
             .setContentIntent(show)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -187,7 +221,7 @@ internal fun AssistantOverlaySettings() {
                 else context.stopService(intent)
             })
         }
-        Hint("点按悬浮按钮打开助手。可在本页或通知中停止。")
+        Hint("点按打开助手，拖动改变位置，长按隐藏。也可在本页或通知中停止。")
         if (!overlayAllowed) TextButton(onClick = {
             openSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
         }) { Text("授权显示在其他应用上层") }
