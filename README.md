@@ -92,3 +92,9 @@ try {
 ```
 
 当前协作身份用于本地小规模验证。模型和地图接入、外部系统执行、真实用户实验和正式发布对应 PID 后续阶段。
+
+## 开源许可
+
+本仓库的原创代码和配套文档采用 [MIT 许可证](LICENSE)。
+
+第三方依赖、模型与词表继续适用各自的上游许可。Android [SenseVoice](docs/android-sensevoice.md)、[本机记忆检索](docs/android-personal-memory.md)和[截图识别](docs/android-screen-assist.md)说明中列出了对应来源。
