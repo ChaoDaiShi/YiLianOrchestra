@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 AMAP = "https://restapi.amap.com"
 AMAP_DRIVING_SOURCE = "https://lbs.amap.com/api/webservice/guide/api/newroute"
+AMAP_CONNECTION_DETAIL = "高德驾车路线未连接。请由服务管理员配置 FABRIC_AMAP_KEY 或 FABRIC_AMAP_KEY_FILE。"
 HK_NEWS = "https://www.td.gov.hk/sc/special_news/trafficnews.xml"
 HK_SOURCE = "https://data.gov.hk/en-data/dataset/hk-td-tis_19-special-traffic-news-v2/resource/061016bc-3d38-4ca3-b0fb-9bbbc7273783"
 
@@ -19,7 +20,7 @@ class TrafficUnavailable(ValueError):
     pass
 
 
-def _amap_key():
+def amap_key():
     key = environ.get("FABRIC_AMAP_KEY")
     filename = environ.get("FABRIC_AMAP_KEY_FILE")
     if filename:
@@ -90,9 +91,9 @@ def parse_amap_route(payload, fetched_at):
 
 
 def driving(origin, destination, city=""):
-    key = _amap_key()
+    key = amap_key()
     if not key:
-        raise TrafficUnavailable("本机尚未配置驾车路况数据源。可以先打开地图查询当前路线。")
+        raise TrafficUnavailable(AMAP_CONNECTION_DETAIL + " 也可以直接在地图中查询路线。")
     start = coordinates(origin, city, key)
     end = coordinates(destination, city, key)
     data = request_amap("/v5/direction/driving", {

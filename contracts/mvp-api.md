@@ -31,6 +31,6 @@ GET /health 返回 {"status":"ok"}。首次调用 POST /v1/sessions 提交 {"dis
 | candidates | [{id, start_at, end_at, invalidated, accepted_count, rejected_count, my_evaluation, approval_count, my_approved}]，my_evaluation 为 true、false 或 null，my_approved 为 boolean |
 | active_candidate_id | UUID 或 null |
 | events | [{kind, created_at, description}] |
-| receipt | {candidate_id, note, recorded_at, actor_id} 或 null |
+| receipt | {kind: USER_REPORTED, candidate_id, note, recorded_at, actor_id} 或 null |
 
 客户端的私有目标原文、本地忙碌时间窗独立保存。共享请求只提交显式标题、候选时间、可行性布尔值和动作执行所需的数据。共享事件的原因只填愿意披露的内容。

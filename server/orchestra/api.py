@@ -134,6 +134,18 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def health():
         return {"status": "ok"}
 
+    build_sha = environ.get("ORCHESTRA_BUILD_SHA", "").lower()
+    if len(build_sha) != 40 or any(character not in "0123456789abcdef" for character in build_sha):
+        build_sha = None
+
+    @app.get("/v1/build-info", response_model=schemas.BuildInfo)
+    def build_info():
+        return schemas.BuildInfo(
+            commit_sha=build_sha,
+            environment=mode,
+            version=app.version,
+        )
+
     @app.post("/v1/sessions", status_code=201, response_model=schemas.SessionView)
     def create_session(body: schemas.CreateSession, db: Database, request: Request, command: Command):
         if request.app.state.production:

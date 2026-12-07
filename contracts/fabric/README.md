@@ -10,7 +10,7 @@
 | [action-state.schema.json](action-state.schema.json) | 私人和共享运行时共用的动作状态与回执语义 |
 | [api-draft.openapi.json](api-draft.openapi.json) | Fabric REST 接口设计合同 |
 | [persistence-design.sql](persistence-design.sql) | PostgreSQL 15 张表的设计草案 |
-| [examples](examples/) | 可运行的版本化工作流定义、路线子流程与设备消息验证数据 |
+| [examples](examples/) | 工作流和设备消息契约用例，供静态验证及已登记定义读取 |
 
 新建出发提醒使用 `mobility.departure@2`。创建者明确提供最晚到达时间、预计路程分钟和预留缓冲，设备在计算出的出发时点接收提醒。`mobility.departure@1` 保留历史记录和已确认派发的回执入口，停止启动及派发提醒。
 
@@ -19,7 +19,7 @@
 - `route.status=available` 时提供 `mode`、`provider`、`source`、`fetched_at`、`distance_meters`、`distance_km`、`duration_min`、`basis` 和 `navigation`。预计车程基于查询时返回的规划路线。
 - `route.status=unavailable` 时提供 `reason`。消费仍按已提交的价格比较，行程标为待补路线。
 
-应用内的共同确认使用 `INTERNAL_CONFIRMATION`，人工履约记录使用 `USER_REPORTED` 并引用对应信号。提醒完成要求当前派发的 `DEVICE_OBSERVED`，结果事件记录对应的证据类别和标识。
+应用内的共同确认使用 `INTERNAL_CONFIRMATION`。人工评估与履约记录使用 `USER_REPORTED`。Android 系统受理通知使用 `SYSTEM_ACCEPTED`，连接到当前派发的记录。第三方路线读取得到有效数据时才记 `PROVIDER_OBSERVED`。受限路线节点公开 `UNAVAILABLE`，并保留供比较或草案继续使用的结果。
 
 ## 定义与依赖
 
@@ -50,6 +50,10 @@
 输入和输出声明 `type` 和 `visibility`。绑定三选一：`{"input":"title"}`、`{"node_output":{"node":"plan","port":"candidate_ref"}}`、`{"literal":"可分享文字"}`。具名引用为顶层端口，复杂值由能力端口文档定义。`reference` 是授权域里的不透明标识。`timestamp` 必须含偏移。私有输入不能绑定共享端口。静态引用需要在所有可达控制路径上可用，跨互斥分支取值使用汇合结果。
 
 ## 能力、权限与失败
+
+`GET /v1/workflow-definitions` 返回当前登记的共享工作流及调用者的 `availability`。`available` 表示具备所需接入和权限，`limited` 表示可以执行部分步骤且有可读的受限原因，`unavailable` 表示需要按 `reason` 连接服务或完成授权。启动工作流时，服务端重新检查权限和依赖。正式环境读取显式登记且匹配版本的定义。已经启动的历史版本按持久化定义恢复。
+
+历史运行的 `provenance=LEGACY_TEMPLATE_FIELDS` 表示输入组合与旧 Web 示例表单一致，原始记录仍保留。`RETIRED_ROUTE_ESTIMATE` 表示旧路线来自已停用的直线估算，界面显示当前不可用。
 
 `call` 的 `capability` 包含固定版本。注册表给出允许的目标方、风险等级、最小授予项、效果策略、输入和输出。`required_devices` 按冻结成员集合派发，有汇总策略的能力才可使用。L2 动作在 DSL 给出 `approval`，并要求从入口抵达动作的每条路径都跨越对应 `approved` 边。派发与执行仍要按 SDD 再校验授权。`reconcile` 能力遇到未确认外部效果须核验。`retry` 只有次数和等待秒数两项，次数含首次执行。未定义自动重试时以一次派发为上限。
 

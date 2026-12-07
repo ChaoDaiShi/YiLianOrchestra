@@ -32,7 +32,7 @@ export interface Goal {
   candidates: Candidate[]
   active_candidate_id: string | null
   events: { kind: string; created_at: string; description: string }[]
-  receipt: { candidate_id: string; note: string; recorded_at: string; actor_id: string } | null
+  receipt: { kind: 'USER_REPORTED'; candidate_id: string; note: string; recorded_at: string; actor_id: string } | null
 }
 
 const pendingCommands = new Map<string, string>()

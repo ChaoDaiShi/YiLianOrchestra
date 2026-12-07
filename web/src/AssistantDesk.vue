@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, ApiError, request, type Goal, type Session } from './api'
-import { authorizedFetch, readIdentity, responseData, saveIdentity } from './identity'
+import { authorizedFetch, readIdentity, responseData } from './identity'
 import CinemaDecision from './CinemaDecision.vue'
 import type { CinemaCatalog } from './cinema'
+import { receiptKindLabel, workflowProvenanceLabel } from './presentation'
 
 type Values = Record<string, unknown>
 type Action = {kind:string; label?:string; data:Values}
@@ -14,10 +15,10 @@ type Entry = Values & {id:string; type:string; title:string; start_at?:string; e
 type Purchase = {id:string; title:string; merchant:string; quantity:number; unit_minor:number; shipping_minor:number;
     total_minor:number; checkout_url?:string|null; status:'awaiting_merchant'|'merchant_reported'}
 type Invitation = { goal:Goal; schedule:Values; started?:boolean }
-type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string }
-type Run = { run_id:string; title:string; state:string; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
+type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string; receipt_kind?:string }
+type Run = { run_id:string; title:string; state:string; receipt_kind?:string; provenance?:keyof typeof workflowProvenanceLabel; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
 type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase; cinema?:CinemaCatalog }
-const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; capabilities:[]; microripple:[]; account:[] }>()
+const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; capabilities:[]; microripple:[]; account:[]; about:[] }>()
 function load<T>(key:string, fallback:T):T {
   const item = localStorage.getItem('yilian-assistant-'+key)
   try { return item ? JSON.parse(item) as T : fallback } catch { return fallback }
@@ -32,6 +33,7 @@ const writing = ref('')
 const busy = ref(false)
 const utcDay = ref(new Date().toISOString().slice(0, 10))
 const error = ref('')
+const signInRequired = ref(false)
 const runs = ref<Run[]>([])
 const changeTarget = ref('')
 const changeType = ref('venue.availability.changed')
@@ -41,7 +43,7 @@ const composer = ref<HTMLTextAreaElement|null>(null)
 
 const canAskModel = computed(() => history.value.at(-1)?.text.startsWith("你想安排什么？"))
 const active = computed(() => [...history.value].reverse().find(row => row.action)?.id)
-const stateLabel:Record<string,string> = {READY:'准备中',WAITING:'等待参与',RUNNING:'进行中',PAUSED:'已暂停',BLOCKED:'待处理',SUCCEEDED:'已完成',CANCELLED:'已取消'}
+const stateLabel:Record<string,string> = {READY:'准备中',WAITING:'等待参与',RUNNING:'进行中',PAUSED:'已暂停',BLOCKED:'待处理',SUCCEEDED:'工作流已结束',CANCELLED:'已取消'}
 
 watch(history, value => {
   localStorage.setItem('yilian-assistant-transcript', JSON.stringify(value))
@@ -51,9 +53,7 @@ watch(history, value => {
     else scrollAnchor.value?.scrollIntoView({block:'end'})
   })
 }, {deep:true})
-watch(entries, value => localStorage.setItem('yilian-assistant-entries', JSON.stringify(value)), {deep:true})
 watch(draft, value => localStorage.setItem('yilian-assistant-draft', JSON.stringify(value)), {deep:true})
-watch(buffer, value => localStorage.setItem('yilian-assistant-buffer', JSON.stringify(value)))
 watch(editing, value => localStorage.setItem('yilian-assistant-editing', JSON.stringify(value)))
 
 const uid = () => globalThis.crypto.randomUUID()
@@ -61,11 +61,20 @@ function append(role:Message['role'], text:string, rest:Partial<Message> = {}) {
   history.value.push({id:uid(), role, text, ...rest})
 }
 const actor = readIdentity
-async function ensureActor() {
+function requireActor() {
   const current = actor()
-  if (current) return current
-  const added = await api.createSession('助手用户')
-  return saveIdentity(added)
+  if (!current) throw new ApiError(401, '请登录后再使用这项服务。')
+  return current
+}
+function saveEntries(next: Entry[]) {
+  localStorage.setItem('yilian-assistant-entries', JSON.stringify(next))
+  entries.value = next
+}
+function markEntry(item: Entry, change: { done?: boolean; canceled?: boolean; notified?: boolean }) {
+  saveEntries(entries.value.map(row => row.id === item.id ? {...row, ...change} : row))
+}
+function updateEntry(item: Entry, change: { done?: boolean; canceled?: boolean }) {
+  void work(async () => markEntry(item, change))
 }
 function dateLine(value?:string) {
   if (!value) return ''
@@ -86,8 +95,13 @@ async function work(action:()=>Promise<void>) {
   if(busy.value) return
   busy.value = true
   error.value = ''
+  signInRequired.value = false
   try { await action() }
-  catch(e) { error.value = e instanceof Error && e.message ? e.message : '服务暂不可用，请稍后重试。' }
+  catch(e) {
+    signInRequired.value = e instanceof ApiError && e.status === 401
+    error.value = signInRequired.value ? '请登录后再使用这项服务。'
+      : e instanceof Error && e.message ? e.message : '服务暂不可用，请稍后重试。'
+  }
   finally { busy.value = false }
 }
 async function refreshRuns() {
@@ -107,20 +121,23 @@ function review(day:string) {
 async function send(value = writing.value, useModel = false) {
   const text = value.trim()
   if (!text || busy.value) return
-  writing.value = ''
   await work(async () => {
-    append('user', text)
     const out = await responseData<Turn>(await authorizedFetch('/assistant/turn', {
       method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, draft: draft.value, now: now(), buffer: buffer.value, use_model: useModel }),
     }, actor()))
+    writing.value = ''
+    append('user', text)
     clearCards()
     draft.value=out.draft
     if (!out.draft) editing.value=null
     if (out.action?.kind === 'review') return review(String(out.action.data.day))
     if (out.action?.kind === 'done') {
       const item=entries.value.find(row=>row.type==='task' && !row.done && !row.canceled && row.title.includes(String(out.action?.data.title)))
-      if (item) {item.done=true; append('assistant','已完成「'+item.title+'」。')}
+      if (item) {
+        markEntry(item, {done: true})
+        append('assistant','已将「'+item.title+'」标记为完成。')
+      }
       else append('assistant','没有找到这项未完成的待办。你可以说「查看待办」。')
       return
     }
@@ -150,9 +167,8 @@ function save(data:Values) {
       return false
     }
   }
-  const index=entries.value.findIndex(row=>row.id===item.id)
-  if(index<0) entries.value.push(item)
-  else entries.value[index]=item
+  saveEntries(entries.value.some(row => row.id === item.id)
+    ? entries.value.map(row => row.id === item.id ? item : row) : [...entries.value, item])
   editing.value=null
   append('assistant','已保存「'+item.title+'」'+(item.start_at?'，'+dateLine(item.start_at):'')+'。'+
     (item.type==='reminder'?' 此网页打开时会显示到期提醒。':''),{entries:[item.id]})
@@ -183,14 +199,16 @@ async function confirm(row:Message) {
     if(action.kind==='save'||action.kind==='departure') {
       if(!save(action.data)){delete row.action;return}
     } else if(action.kind==='preference') {
-      buffer.value=Number(action.data.buffer)
+      const next = Number(action.data.buffer)
+      localStorage.setItem('yilian-assistant-buffer', JSON.stringify(next))
+      buffer.value = next
       append('assistant','已保存出发缓冲 '+buffer.value+' 分钟。')
     } else if(action.kind==='order') {
-      const identity=await ensureActor()
+      const identity=requireActor()
       const purchase=await request<Purchase>('/assistant/orders',identity,action.data)
       append('assistant','已记录你的确认。接下来可到商家页面核对金额、填写配送信息并下单。',{purchase})
     } else if(action.kind==='share'||action.kind==='join') {
-      const identity=await ensureActor()
+      const identity=requireActor()
       if(action.kind==='share') {
         const goal=await request<Goal>('/goals',identity,{title:String(action.data.title)})
         append('assistant','邀请已生成。发给参与者，等他们加入后再开始协调。',{invite:{goal,schedule:action.data}})
@@ -223,7 +241,7 @@ async function copyInvite(item:Invitation) {
 }
 async function begin(item:Invitation) {
   await work(async()=>{
-    const identity=await ensureActor()
+    const identity=requireActor()
     const goal=await api.read(identity,item.goal.id)
     if(goal.participants.length<2){append('assistant','目前只有你。至少有一位参与者加入后，再开始协调。');return}
     const start=new Date(String(item.schedule.start_at))
@@ -241,11 +259,13 @@ async function runAction(run:Run, path:string, data:object) {
   await work(async()=>{
     try {
       await request('/workflow-runs/'+run.run_id+path,identity,{expected_revision:run.run_revision,...data})
-      append('assistant','已提交，当前进度已刷新。')
+      await refreshRuns()
+      append('assistant', path === '/signals' ? '已保存参与者的报告。' : '已提交，当前进度已刷新。')
     } catch (failure) {
       if (!(failure instanceof ApiError) || failure.status !== 409) throw failure
-      append('assistant','其他成员刚刚更新了这个安排。我已刷新，你可以核对后再提交。')
-    } finally {await refreshRuns()}
+      await refreshRuns()
+      append('assistant','当前进度已刷新，请核对后再提交。')
+    }
   })
 }
 async function previewRepair(run:Run) {
@@ -284,8 +304,12 @@ function tick(){
   utcDay.value = new Date().toISOString().slice(0, 10)
   for(const item of entries.value) {
     if(item.type==='reminder' && !item.canceled && !item.notified && item.start_at && Date.parse(item.start_at)<=Date.now()){
-      item.notified=true
-      append('assistant','到提醒时间了：'+item.title+'。',{entries:[item.id]})
+      try {
+        markEntry(item, {notified: true})
+        append('assistant','到提醒时间了：'+item.title+'。',{entries:[item.id]})
+      } catch {
+        error.value = '无法保存浏览器提醒状态。'
+      }
     }
   }
 }
@@ -319,6 +343,7 @@ function keydown(event:KeyboardEvent) {
         <button class="assistant-detail" type="button" @click="emit('lifemodel')">生活孪生</button>
         <button class="assistant-detail" type="button" @click="emit('account')">账号</button>
         <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>
+        <button class="assistant-detail" type="button" @click="emit('about')">关于</button>
       </nav>
     </header>
     <main class="assistant-chat">
@@ -336,7 +361,7 @@ function keydown(event:KeyboardEvent) {
           </div>
           <div v-if="row.action && active===row.id" class="assistant-card">
             <strong>{{ row.action.label }}</strong>
-            <p v-if="row.action.kind==='share'||row.action.kind==='join'">确认后使用协作身份。首次会在此创建临时身份。</p>
+            <p v-if="row.action.kind==='share'||row.action.kind==='join'">活动协作使用已登录的账号。</p>
             <div class="assistant-actions">
               <button class="assistant-primary" type="button" :disabled="busy" @click="confirm(row)">{{ row.action.kind==="traffic_refresh" ? row.action.label : "确认"+row.action.label }}</button>
               <button type="button" :disabled="busy" @click="composer?.focus()">继续修改</button>
@@ -345,7 +370,7 @@ function keydown(event:KeyboardEvent) {
           <div v-if="row.purchase" class="assistant-card">
             <strong>{{ row.purchase.title }} · {{ row.purchase.merchant }}</strong>
             <p>{{ row.purchase.quantity }} 件 × {{ money(row.purchase.unit_minor) }}，加运费 {{ money(row.purchase.shipping_minor) }}</p>
-            <p>复核合计 {{ money(row.purchase.total_minor) }} · {{ row.purchase.status === 'merchant_reported' ? '用户已登记下单' : '等待商家结果' }}</p>
+            <p>复核合计 {{ money(row.purchase.total_minor) }} · {{ row.purchase.status === 'merchant_reported' ? '你报告已向商家下单' : '系统内已确认，等待你报告商家结果' }}</p>
             <div v-if="row.purchase.status==='awaiting_merchant'" class="assistant-actions">
               <a v-if="row.purchase.checkout_url" :href="row.purchase.checkout_url" target="_blank" rel="noopener noreferrer" class="assistant-primary">在商家页面核对并下单</a>
               <button type="button" :disabled="busy" @click="reportMerchant(row.purchase)">标记我已在商家下单</button>
@@ -364,9 +389,9 @@ function keydown(event:KeyboardEvent) {
               <strong>{{ resolveEntry(id)?.title }}</strong>
               <p>{{ dateLine(resolveEntry(id)?.start_at) }}{{ resolveEntry(id)?.end_at ? ' 至 '+dateLine(resolveEntry(id)?.end_at) : '' }}</p>
               <div v-if="!resolveEntry(id)?.done&&!resolveEntry(id)?.canceled" class="assistant-actions">
-                <button v-if="resolveEntry(id)?.type==='task'" type="button" @click="resolveEntry(id)!.done=true">完成待办</button>
+                <button v-if="resolveEntry(id)?.type==='task'" type="button" :disabled="busy" @click="updateEntry(resolveEntry(id)!, { done: true })">完成待办</button>
                 <button v-else type="button" @click="modify(resolveEntry(id)!)">修改</button>
-                <button type="button" @click="resolveEntry(id)!.canceled=true">取消安排</button>
+                <button type="button" :disabled="busy" @click="updateEntry(resolveEntry(id)!, { canceled: true })">取消安排</button>
               </div>
               <p v-else>{{ resolveEntry(id)?.done?'已完成':'已取消' }}</p>
             </div>
@@ -375,7 +400,13 @@ function keydown(event:KeyboardEvent) {
       </section>
       <section v-if="runs.length" class="assistant-run-list" aria-label="协作进度">
         <article v-for="run in runs" :key="run.run_id" class="assistant-card">
-          <strong>{{ run.title }}</strong><p>{{ stateLabel[run.state] ?? run.state }}</p>
+          <strong>{{ run.title }}</strong><p>{{ stateLabel[run.state] ?? run.state }}<span v-if="run.receipt_kind && receiptKindLabel[run.receipt_kind]"> · {{ receiptKindLabel[run.receipt_kind] }}</span></p>
+          <p v-if="run.provenance">{{ workflowProvenanceLabel[run.provenance] }}</p>
+          <ul v-if="run.nodes.some(node => node.receipt_kind && receiptKindLabel[node.receipt_kind])">
+            <li v-for="step in run.nodes.filter(node => node.receipt_kind && receiptKindLabel[node.receipt_kind])" :key="step.node_id">
+              {{ receiptKindLabel[step.receipt_kind!] }}
+            </li>
+          </ul>
           <div class="assistant-actions" v-if="run.owner && run.state !== 'CANCELLED'">
             <button v-if="run.state === 'WAITING' || run.state === 'BLOCKED'" type="button" :disabled="busy" @click="runAction(run,'/commands',{command:'pause'})">暂停协调</button>
             <button v-if="run.state === 'PAUSED'" type="button" :disabled="busy" @click="runAction(run,'/commands',{command:'resume'})">继续协调</button>
@@ -410,7 +441,7 @@ function keydown(event:KeyboardEvent) {
             </div>
           </div>
           <button v-for="signal in run.signals" :key="signal.kind" type="button" class="assistant-primary" :disabled="busy"
-            @click="runAction(run,'/signals',{kind:signal.kind,correlation:signal.correlation,signal_id:uid(),impact_keys:[]})">{{ signal.kind==='activity.completed'?'登记活动完成':'提交更新' }}</button>
+            @click="runAction(run,'/signals',{kind:signal.kind,correlation:signal.correlation,signal_id:uid(),impact_keys:[]})">{{ signal.kind==='activity.completed'?'报告活动已完成':'提交更新' }}</button>
         </article>
       </section>
       <div ref="scrollAnchor"></div>
@@ -426,6 +457,7 @@ function keydown(event:KeyboardEvent) {
         <button class="assistant-primary" type="submit" :disabled="busy||!writing.trim()">{{ busy?'处理中':'发送' }}</button>
       </form>
       <p v-if="error" class="assistant-error" role="alert">{{ error }}</p>
+      <button v-if="signInRequired" type="button" class="assistant-detail" @click="emit('account')">登录或注册账号</button>
     </div>
   </div>
 </template>

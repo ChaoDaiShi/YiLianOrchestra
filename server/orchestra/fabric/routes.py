@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -72,6 +72,7 @@ class Repair(Revision):
 class Bind(Body):
     device_id: UUID
     capabilities: list[str]
+    notification_permission: bool = False
 
 
 class Revoke(Body):
@@ -104,12 +105,14 @@ def goal_for(db, goal_id, actor, lock=False):
     return goal
 
 
-def update(db, run_id, actor, command, expected, operation):
+def update(db, run_id, actor, command, expected, operation, *, allow_retired=False):
     def perform():
         row, state = storage.current(db, str(run_id), actor.id, lock=True)
         storage.revision(state, expected)
+        if state.get("legacy_route_retired") and not allow_retired:
+            raise engine.FabricError("RETIRED_DEFINITION", "该运行使用已停用的路线估算，请新建工作流。", 422)
         result = operation(state)
-        engine.advance(state, storage.registry(), storage.catalog(db))
+        storage.advance(db, state)
         storage.save(row, state)
         if result is None:
             return storage.snapshot(state, actor.id)
@@ -121,26 +124,32 @@ def update(db, run_id, actor, command, expected, operation):
 
 
 @router.get("/workflow-capabilities")
-def capabilities(actor: Actor):
-    return storage.registry()
+def capabilities(db: Database, actor: Actor):
+    grants = storage.device_grants(db, [actor.id])[actor.id]
+    return {name: {**spec, "availability": storage.capability_availability(name, spec, grants)}
+            for name, spec in storage.registry().items() if not spec.get("personal_only")}
 
 
 class Suggestion(Body):
     intent: str = Field(min_length=2, max_length=500)
+    use_model: bool = False
 
 
 @router.post("/workflow-drafts")
-def suggest(body: Suggestion, db: Database, actor: Actor):
-    return planner.suggest(body.intent, storage.catalog(db), lambda: meter_model(db, actor, "fabric.draft"))
+def suggest(body: Suggestion, db: Database, actor: Actor, request: Request):
+    catalog = storage.discover(db, actor.id, production=request.app.state.production)
+    return planner.suggest(body.intent, catalog, lambda: meter_model(db, actor, "fabric.draft"), use_model=body.use_model)
 
 
 @router.get("/workflow-definitions")
-def definitions(db: Database, actor: Actor):
-    return list(storage.catalog(db).values())
+def definitions(db: Database, actor: Actor, request: Request):
+    return list(storage.discover(db, actor.id, production=request.app.state.production).values())
 
 
 @router.post("/workflow-definitions", status_code=201)
-def publish(graph: dict, db: Database, actor: Actor, command: Command):
+def publish(graph: dict, db: Database, actor: Actor, command: Command, request: Request):
+    if request.app.state.production:
+        raise engine.FabricError("DENIED", "正式环境仅启用通过发布流程的工作流版本。", 403)
     return once(db, actor, command, lambda: storage.publish(db, graph))
 
 
@@ -152,22 +161,31 @@ def list_runs(db: Database, actor: Actor):
 
 
 @router.post("/workflow-runs", status_code=201)
-def start(body: Start, db: Database, actor: Actor, command: Command):
+def start(body: Start, db: Database, actor: Actor, command: Command, request: Request):
     def create():
         goal = goal_for(db, body.goal_id, actor, lock=True)
         if role_for(goal, actor) != "owner":
             raise engine.FabricError("DENIED", "只有目标发起人能启动工作流", 403)
         if db.scalar(select(storage.Run).where(storage.Run.goal_id == goal.id)):
             raise engine.FabricError("RUN_EXISTS", "此目标已有工作流")
-        definitions = storage.catalog(db)
-        graph = definitions.get((body.definition.id, body.definition.version))
+        definitions = storage.catalog(db, production=request.app.state.production)
+        key = (body.definition.id, body.definition.version)
+        graph = definitions.get(key)
         if graph is None or graph["authority"] != "shared":
             raise engine.FabricError("INVALID_DEFINITION", "请选用已发布的共享模板", 422)
         if engine.legacy_departure(graph):
             raise engine.FabricError("RETIRED_DEFINITION", engine.LEGACY_DEPARTURE_DETAIL, 422)
+        if key in storage.HISTORICAL or key in storage.SUBFLOWS:
+            raise engine.FabricError("INVALID_DEFINITION", "当前版本未开放此工作流。", 422)
+        members = [p.user_id for p in goal.participants]
+        grants = storage.device_grants(db, members)
+        specs = storage.registry()
+        status = storage.availability(graph, definitions, specs, grants[actor.id])
+        if status["status"] == "unavailable":
+            raise engine.FabricError("WORKFLOW_UNAVAILABLE", status["reason"], 422)
         storage.validate_ports(graph["inputs"], body.inputs)
-        state = engine.make_run(graph, body.inputs, actor.id, [p.user_id for p in goal.participants], goal.id)
-        engine.advance(state, storage.registry(), definitions)
+        state = engine.make_run(graph, body.inputs, actor.id, members, goal.id)
+        engine.advance(state, specs, definitions, grants=grants)
         row = storage.Run(id=state["run_id"], goal_id=goal.id)
         storage.save(row, state)
         db.add(row)
@@ -219,7 +237,7 @@ def control(run_id: UUID, body: Control, db: Database, actor: Actor, command: Co
             raise engine.FabricError("STATE_CONFLICT", "当前状态不允许该命令")
         engine.record(state, "RUN_COMMAND", command=body.command)
 
-    return update(db, run_id, actor, command, body.expected_revision, change)
+    return update(db, run_id, actor, command, body.expected_revision, change, allow_retired=body.command == "cancel")
 
 
 @router.post("/workflow-runs/{run_id}/approvals/{approval_id}/votes")
@@ -245,7 +263,7 @@ def evaluate(run_id: UUID, node_id: str, body: Evaluation, db: Database, actor: 
         if engine.instant(item["expires_at"]) <= datetime.now(UTC):
             raise engine.FabricError("STALE_NODE", "可行性节点已到期")
         engine.record(state, "NODE_EVALUATED", node_id=node_id, source="user")
-        engine.device_answer(state, node, actor.id, {"acceptable": body.acceptable})
+        engine.device_answer(state, node, actor.id, {"acceptable": body.acceptable}, "USER_REPORTED")
 
     return update(db, run_id, actor, command, body.expected_revision, change)
 
@@ -304,16 +322,20 @@ def apply(run_id: UUID, body: Repair, db: Database, actor: Actor, command: Comma
 @router.post("/devices", status_code=201)
 def bind(body: Bind, db: Database, actor: Actor, command: Command):
     def change():
-        if set(body.capabilities) - {"local.schedule.evaluate@1", "local.notice.remind@1"}:
+        if set(body.capabilities) - engine.DEVICE_CAPABILITIES:
             raise engine.FabricError("UNSUPPORTED_DEVICE", "当前设备适配器未注册该能力", 422)
+        if "local.notice.remind@1" in body.capabilities and not body.notification_permission:
+            raise engine.FabricError("DEVICE_PERMISSION_REQUIRED", engine.NOTICE_CONNECTION_DETAIL, 422)
         key = str(body.device_id)
         device = db.get(storage.Device, key)
         if device and device.actor != actor.id:
             raise engine.FabricError("DENIED", "设备已绑定其他身份", 403)
         if device:
             device.capabilities = body.capabilities
+            device.notification_permission = body.notification_permission
         else:
-            db.add(storage.Device(id=key, actor=actor.id, capabilities=body.capabilities))
+            db.add(storage.Device(id=key, actor=actor.id, capabilities=body.capabilities,
+                                  notification_permission=body.notification_permission))
         return {"device_id": key, "state": "bound"}
 
     return once(db, actor, command, change)
@@ -330,6 +352,11 @@ def collect_dispatches(state, device, actor):
     now = datetime.now(UTC)
     for node in state["graph"]["nodes"]:
         if node.get("capability") not in device.capabilities:
+            continue
+        # A previously acknowledged dispatch can finish after an upgrade.
+        item = state["nodes"][node["id"]]
+        if (node["capability"] not in storage.authorized_device_capabilities(device)
+                and actor.id not in item.get("dispatches", {})):
             continue
         message = engine.pending(state, node, actor.id, device.id, now)
         if message:
@@ -362,7 +389,7 @@ def wire_change(db, actor, command, device_id, dispatch_id, run_id, callback):
         for node, dispatch in collect_dispatches(state, device, actor):
             if dispatch["dispatch_id"] == str(dispatch_id):
                 result = callback(state, node, dispatch)
-                engine.advance(state, storage.registry(), storage.catalog(db))
+                storage.advance(db, state)
                 storage.save(row, state)
                 return result
         raise engine.FabricError("STALE_NODE", "派发已过期或已处理")
@@ -395,7 +422,7 @@ class Evidence(Body):
     run_id: UUID
     id: UUID
     execution_key: str
-    kind: Literal["DEVICE_OBSERVED", "USER_REPORTED"]
+    kind: Literal["DEVICE_OBSERVED", "SYSTEM_ACCEPTED", "USER_REPORTED"]
     provider_ref: str | None = None
     summary: dict
     observed_at: datetime
@@ -408,6 +435,8 @@ def evidence(device_id: UUID, dispatch_id: UUID, body: Evidence, db: Database, a
             raise engine.FabricError("INVALID_EVIDENCE", "回执字段或执行键不匹配", 422)
         if node["capability"] != body.summary.get("operation"):
             raise engine.FabricError("INVALID_EVIDENCE", "回执能力不匹配", 422)
+        if body.kind == "SYSTEM_ACCEPTED" and node["capability"] != "local.notice.remind@1":
+            raise engine.FabricError("INVALID_EVIDENCE", "系统受理回执只适用于通知动作", 422)
         db.add(storage.Evidence(id=str(body.id), run_id=str(body.run_id), dispatch_id=str(dispatch_id),
                                 payload=body.model_dump(mode="json")))
         return {"evidence_id": str(body.id)}
@@ -432,14 +461,19 @@ def result(device_id: UUID, dispatch_id: UUID, message: dict, db: Database, acto
                     raise engine.FabricError("INVALID_EVIDENCE", "需要当前派发的执行回执", 422)
                 evidence_kinds[ref] = row.payload["kind"]
             if node["capability"] == "local.notice.remind@1":
-                observations = {ref for ref, kind in evidence_kinds.items() if kind == "DEVICE_OBSERVED"}
+                observations = {ref for ref, kind in evidence_kinds.items() if kind in {"SYSTEM_ACCEPTED", "DEVICE_OBSERVED"}}
                 ref = message["outputs"]["receipt_ref"]
-                if not observations or ref not in observations | {dispatch["execution_key"]}:
-                    raise engine.FabricError("INVALID_EVIDENCE", "提醒成功回执需要当前派发的设备执行记录", 422)
+                if not observations or ref not in observations | {dispatch["execution_key"], dispatch["dispatch_id"]}:
+                    raise engine.FabricError("INVALID_EVIDENCE", "提醒回执需要当前派发的系统通知受理记录", 422)
+                receipt_kind = "SYSTEM_ACCEPTED"
+            else:
+                if "DEVICE_OBSERVED" not in evidence_kinds.values():
+                    raise engine.FabricError("INVALID_EVIDENCE", "本机评估需要当前派发的设备记录", 422)
+                receipt_kind = "DEVICE_OBSERVED"
             engine.record(state, "NODE_RESULT_RECORDED", node_id=node["id"],
                           execution_key=dispatch["execution_key"], evidence_refs=message["evidence_refs"],
-                          evidence_kinds=evidence_kinds, status="succeeded")
-            engine.device_answer(state, node, actor.id, message["outputs"])
+                          evidence_kinds=evidence_kinds, receipt_kind=receipt_kind, status="succeeded")
+            engine.device_answer(state, node, actor.id, message["outputs"], receipt_kind)
         else:
             item.update(status="UNKNOWN" if message["status"] == "unknown" else "FAILED", detail=message["error_code"])
             engine.record(state, "NODE_RESULT_RECORDED", node_id=node["id"], status=item["status"])
@@ -453,6 +487,7 @@ def revoke(body: Revoke, db: Database, actor: Actor, command: Command):
     def change():
         device = device_for(db, body.grant_id, actor)
         device.capabilities = []
+        device.notification_permission = False
         return {"grant_id": device.id, "scope_revision": 1, "state": "revoked"}
 
     return once(db, actor, command, change)

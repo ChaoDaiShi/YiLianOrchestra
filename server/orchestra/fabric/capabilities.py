@@ -50,52 +50,83 @@ def receipt(run, prefix, value):
     return str(uuid5(NAMESPACE_URL, run["run_id"] + prefix + str(value)))
 
 
+def normalize_offers(args, _run, _now):
+    candidates = []
+    for item in args["context"]["offers"]:
+        name, amount = item["name"], item["price_minor"]
+        if not isinstance(name, str) or not name.strip() or type(amount) is not int or amount < 0:
+            raise ValueError("请提供真实候选名称及以分填写的非负到手价。")
+        candidates.append({"name": name.strip(), "price_minor": amount})
+    if not candidates:
+        raise ValueError("请提供至少一项真实候选及到手价。")
+    return {"offers": candidates}
+
+
+def departure_time(args, _run, now):
+    journey, buffer = args["journey_min"], args["buffer_min"]
+    if journey <= 0 or buffer < 0:
+        raise ValueError("路程用时需大于零，缓冲时间不能为负")
+    arrival = datetime.fromisoformat(args["arrival_at"])
+    departure = arrival - timedelta(minutes=journey + buffer)
+    if departure <= now:
+        raise ValueError("按当前条件计算的出发时间已过，请更新到达时间或用时")
+    return {"depart_at": departure.isoformat()}
+
+
+def compare_offers(args, _run, _now):
+    if args["budget_minor"] < 0:
+        raise ValueError("预算不能为负数")
+    offers = args["inputs"].get("offers", {}).get("offers", [])
+    ranked = sorted(offers, key=lambda offer: (offer["price_minor"], offer["name"]))
+    return {"ranking": [dict(item, currency=args["currency"], within_budget=item["price_minor"] <= args["budget_minor"]) for item in ranked]}
+
+
+def collaboration_candidate(args, run, _now):
+    start = datetime.fromisoformat(args["window_start"])
+    if not 0 < args["duration_min"] <= 1440:
+        raise ValueError("活动时长须在 1 到 1440 分钟内")
+    return {"candidate_ref": receipt(run, "candidate", start.isoformat()),
+            "proposed_start": start.isoformat(), "proposed_end": (start + timedelta(minutes=args["duration_min"])).isoformat()}
+
+
+def record_report(args, run, _now):
+    report = next((signal for signal in run["signals"] if signal["kind"] == "activity.completed"
+                   and signal["signal_id"] == args["report_ref"]), None)
+    if report is None:
+        raise ValueError("缺少已登记的人工履约报告。")
+    return {"evidence_ref": report["signal_id"], "kind": "USER_REPORTED"}
+
+
+def itinerary(args, _run, _now):
+    if args["budget_minor"] < 0:
+        raise ValueError("预算不能为负数")
+    route = args["route"]
+    state = "待补路线" if route.get("status") == "unavailable" else "行程草案"
+    return {"itinerary": {"route": route, "budget_minor": args["budget_minor"], "state": state}}
+
+
+ADAPTERS = {
+    "cloud.goal.prepare@1": lambda args, run, now: {"context": offer_context(args["intent"])},
+    "cloud.offer.normalize@1": normalize_offers,
+    "cloud.travel.driving_route@1": lambda args, run, now: {"route": driving_route(args)},
+    "cloud.mobility.departure_time@1": departure_time,
+    "cloud.offer.compare@1": compare_offers,
+    "cloud.collaboration.candidates@1": collaboration_candidate,
+    "cloud.shared.confirm@1": lambda args, run, now: {
+        "receipt_ref": receipt(run, "confirmed", args["candidate_ref"]), "kind": "INTERNAL_CONFIRMATION",
+    },
+    "cloud.receipt.record@1": record_report,
+    "cloud.summary.record@1": lambda args, run, now: {"summary": args["note"]},
+    "cloud.travel.itinerary@1": itinerary,
+}
+
+
+def supports(capability):
+    return capability in ADAPTERS
+
+
 def invoke(capability, args, run, now):
-    if capability == "cloud.goal.prepare@1":
-        return {"context": offer_context(args["intent"])}
-    if capability == "cloud.offer.normalize@1":
-        candidates = [
-            {"name": str(item["name"]), "price_minor": int(item["price_minor"])}
-            for item in args["context"]["offers"]
-        ]
-        if any(item["price_minor"] < 0 for item in candidates):
-            raise ValueError("候选金额不能为负数")
-        return {"offers": candidates}
-    if capability == "cloud.travel.estimate@1":
-        raise ValueError("旧版路线估算已停用，请使用新版工作流查询道路路线。")
-    if capability == "cloud.travel.driving_route@1":
-        return {"route": driving_route(args)}
-    if capability == "cloud.mobility.departure_time@1":
-        journey, buffer = args["journey_min"], args["buffer_min"]
-        if journey <= 0 or buffer < 0:
-            raise ValueError("路程用时需大于零，缓冲时间不能为负")
-        arrival = datetime.fromisoformat(args["arrival_at"])
-        departure = arrival - timedelta(minutes=journey + buffer)
-        if departure <= now:
-            raise ValueError("按当前条件计算的出发时间已过，请更新到达时间或用时")
-        return {"depart_at": departure.isoformat()}
-    if capability == "cloud.offer.compare@1":
-        offers = args["inputs"].get("offers", {}).get("offers", [])
-        ranked = sorted(offers, key=lambda offer: (offer["price_minor"], offer["name"]))
-        return {"ranking": [dict(item, currency=args["currency"], within_budget=item["price_minor"] <= args["budget_minor"]) for item in ranked]}
-    if capability == "cloud.collaboration.candidates@1":
-        start = datetime.fromisoformat(args["window_start"])
-        if not 0 < args["duration_min"] <= 1440:
-            raise ValueError("活动时长须在 1 到 1440 分钟内")
-        return {"candidate_ref": receipt(run, "candidate", start.isoformat()),
-                "proposed_start": start.isoformat(), "proposed_end": (start + timedelta(minutes=args["duration_min"])).isoformat()}
-    if capability == "cloud.shared.confirm@1":
-        return {"receipt_ref": receipt(run, "confirmed", args["candidate_ref"]), "kind": "INTERNAL_CONFIRMATION"}
-    if capability == "cloud.receipt.record@1":
-        report = next((signal for signal in run["signals"] if signal["kind"] == "activity.completed"
-                       and signal["signal_id"] == args["report_ref"]), None)
-        if report is None:
-            raise ValueError("缺少已登记的人工履约报告。")
-        return {"evidence_ref": report["signal_id"], "kind": "USER_REPORTED"}
-    if capability == "cloud.summary.record@1":
-        return {"summary": args["note"]}
-    if capability == "cloud.travel.itinerary@1":
-        route = args["route"]
-        state = "待补路线" if route.get("status") == "unavailable" else "行程草案"
-        return {"itinerary": {"route": route, "budget_minor": args["budget_minor"], "state": state}}
-    raise ValueError("该能力没有云端适配器")
+    adapter = ADAPTERS.get(capability)
+    if adapter is None:
+        raise ValueError("该能力没有当前版本的云端适配器")
+    return adapter(args, run, now)

@@ -10,11 +10,12 @@ import AccountDesk from './AccountDesk.vue'
 import CapabilityDesk from './CapabilityDesk.vue'
 import MicroRippleDesk from './MicroRippleDesk.vue'
 import CinemaDesk from './CinemaDesk.vue'
+import BuildInfo from './BuildInfo.vue'
 
 const initialView = new URLSearchParams(location.search).get('view')
 const view = ref(initialView === 'workspace' || initialView === 'taskbridge' || initialView === 'lifeatlas'
   || initialView === 'socialmirror' || initialView === 'lifemodel' || initialView === 'account' || initialView === 'capability-hub'
-  || initialView === 'microripple' || initialView === 'cinema'
+  || initialView === 'microripple' || initialView === 'cinema' || initialView === 'about'
   ? initialView : 'assistant')
 const accountBack = ref<typeof view.value>('assistant')
 function openAccount() { accountBack.value = view.value; view.value = 'account' }
@@ -32,7 +33,7 @@ function backFromCapability() {
 <template>
   <AssistantDesk v-if="view === 'assistant'" @workspace="view = 'workspace'" @taskbridge="view = 'taskbridge'"
     @lifeatlas="view = 'lifeatlas'" @socialmirror="view = 'socialmirror'" @lifemodel="view = 'lifemodel'"
-    @capabilities="view = 'capability-hub'" @microripple="view = 'microripple'" @account="openAccount" />
+    @capabilities="view = 'capability-hub'" @microripple="view = 'microripple'" @account="openAccount" @about="view = 'about'" />
   <TaskBridgeDesk v-else-if="view === 'taskbridge'" :twin-back="twinBack" @back="backFromCapability" @account="openAccount" />
   <LifeAtlasDesk v-else-if="view === 'lifeatlas'" :twin-back="twinBack" @back="backFromCapability" />
   <SocialMirrorDesk v-else-if="view === 'socialmirror'" :twin-back="twinBack" @back="backFromCapability" @microripple="view = 'microripple'" />
@@ -41,6 +42,7 @@ function backFromCapability() {
   <LifeModelDesk v-else-if="view === 'lifemodel'" @back="view = 'assistant'" @open="openFromTwin" />
   <CapabilityDesk v-else-if="view === 'capability-hub'" @back="view = 'assistant'" @account="openAccount" />
   <AccountDesk v-else-if="view === 'account'" @back="view = accountBack" />
+  <BuildInfo v-else-if="view === 'about'" @back="view = 'assistant'" />
   <template v-else>
     <div class="assistant-back"><button type="button" class="button" @click="view = 'assistant'">返回助手</button></div>
     <WorkspaceDesk @account="openAccount" />

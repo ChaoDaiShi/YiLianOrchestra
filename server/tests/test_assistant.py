@@ -23,6 +23,14 @@ def test_schedule_collects_time_before_proposing_write():
     assert result["action"]["data"]["end_at"].startswith("2026-12-06T15:30")
 
 
+def test_schedule_collects_missing_end_instead_of_inventing_one():
+    response = turn("帮我安排明天下午3点项目会", None, NOW)
+    assert response["action"] is None
+    assert "结束时间" in response["text"]
+    completed = turn("半小时", response["draft"], NOW)
+    assert completed["action"]["data"]["end_at"].startswith("2026-12-06T15:30")
+
+
 def test_comparison_and_departure_without_workspace():
     result = turn("比较汤面18元、套餐24元，预算20元", None, NOW)
     assert "汤面" in result["text"] and "超预算" in result["text"]

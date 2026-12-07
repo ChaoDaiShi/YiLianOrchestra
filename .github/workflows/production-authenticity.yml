@@ -1,0 +1,148 @@
+name: Production authenticity
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  server-web:
+    name: P0 · production API and clean browser
+    runs-on: ubuntu-24.04
+    env:
+      ORCHESTRA_MODE: production
+      ORCHESTRA_BUILD_SHA: ${{ inputs.candidate_sha }}
+      VITE_BUILD_SHA: ${{ inputs.candidate_sha }}
+      VITE_APP_ENV: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.7'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Block sample data, unavailable workflows and unverified success
+        working-directory: server
+        run: uv run --locked python -m pytest -q tests/test_production_authenticity.py tests/test_build_info.py --junitxml="$RUNNER_TEMP/orchestra-server.xml"
+      - name: Verify Fabric receipt sources and reject forged results
+        working-directory: server
+        env:
+          ORCHESTRA_MODE: development
+        run: uv run --locked python -m pytest -q tests/test_fabric.py tests/test_api.py --junitxml="$RUNNER_TEMP/orchestra-receipts.xml"
+      - name: Build Web and install Chromium
+        working-directory: web
+        run: |
+          npm ci --no-audit
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Run clean-browser acceptance against a fresh production-mode API
+        shell: bash
+        run: |
+          export ORCHESTRA_WEB_EVIDENCE_DIR="$RUNNER_TEMP/orchestra-web-evidence"
+          export DATABASE_URL="sqlite:///$RUNNER_TEMP/orchestra-production.sqlite3"
+          export LIFEATLAS_LIBRARY_DB="$RUNNER_TEMP/lifeatlas-production.sqlite3"
+          (cd server && uv run --locked python -m orchestra.migrations upgrade)
+          (cd server && exec .venv/bin/python -m uvicorn orchestra.api:create_app --factory --host 127.0.0.1 --port 8174) > "$RUNNER_TEMP/orchestra-api.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused http://127.0.0.1:8174/v1/build-info
+          npm --prefix web run test:production | tee "$RUNNER_TEMP/orchestra-web.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: p0-web-${{ inputs.candidate_sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/orchestra-api.log
+            ${{ runner.temp }}/orchestra-server.xml
+            ${{ runner.temp }}/orchestra-receipts.xml
+            ${{ runner.temp }}/orchestra-web.log
+            ${{ runner.temp }}/orchestra-web-evidence/
+          if-no-files-found: ignore
+
+  android:
+    name: P0 · clean Android install and persisted execution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ORCHESTRA_BUILD_SHA: ${{ inputs.candidate_sha }}
+      ORCHESTRA_MODE: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.7'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 emulator system-images;android-36;google_apis;x86_64'
+      - name: Fetch and verify the official Sherpa runtime
+        run: |
+          aar='sherpa-onnx-static-link-onnxruntime-2.0.3.aar'
+          mkdir -p .local/sensevoice
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/$aar" \
+            --output ".local/sensevoice/$aar"
+          printf '7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4  %s\n' \
+            ".local/sensevoice/$aar" | sha256sum --check
+      - name: Start a fresh AVD and run installation tests
+        shell: bash
+        run: |
+          export DATABASE_URL="sqlite:///$RUNNER_TEMP/orchestra-android.sqlite3"
+          export LIFEATLAS_LIBRARY_DB="$RUNNER_TEMP/lifeatlas-android.sqlite3"
+          (cd server && uv run --locked python -m orchestra.migrations upgrade)
+          (cd server && exec .venv/bin/python -m uvicorn orchestra.api:create_app --factory --host 127.0.0.1 --port 8174) > "$RUNNER_TEMP/orchestra-android-api.log" 2>&1 &
+          api_pid=$!
+          (cd server && exec .venv/bin/python -m orchestra.fabric.worker) > "$RUNNER_TEMP/orchestra-android-worker.log" 2>&1 &
+          worker_pid=$!
+          trap 'kill "$api_pid" "$worker_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused http://127.0.0.1:8174/v1/build-info
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-orchestra-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo no | avdmanager create avd --name OrchestraP0 --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd OrchestraP0 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/orchestra-emulator.log" 2>&1 &
+          timeout 240 adb wait-for-device
+          timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          cd android
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.orchestra_cloud=true
+          find app/build/outputs/androidTest-results/connected -name 'TEST-*.xml' -print -quit | grep .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: p0-android-${{ inputs.candidate_sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/orchestra-emulator.log
+            ${{ runner.temp }}/orchestra-android-api.log
+            ${{ runner.temp }}/orchestra-android-worker.log
+            android/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: ignore

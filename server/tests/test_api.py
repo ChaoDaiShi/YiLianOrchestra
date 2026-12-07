@@ -138,6 +138,7 @@ def test_three_people_can_replan_and_record_a_receipt(database_url):
         assert goal["receipt"]["actor_id"] == owner["user_id"]
         assert goal["receipt"]["candidate_id"] == retained
         assert goal["receipt"]["note"] == "本次活动已完成"
+        assert goal["receipt"]["kind"] == "USER_REPORTED"
         assert goal["events"][-1]["description"] == goal["receipt"]["note"]
         member_view = success(read(client, path, member))
         assert member_view["receipt"] == goal["receipt"] and member_view["invite_code"] is None

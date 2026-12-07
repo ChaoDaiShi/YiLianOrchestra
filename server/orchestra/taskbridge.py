@@ -263,6 +263,23 @@ def device_view(device: Device, now: int) -> dict:
     }
 
 
+def can_execute(device, action, *, allow_legacy=False):
+    if not device or device.revoked_at is not None:
+        return False
+    report = device.capabilities
+    if report is None:
+        return allow_legacy
+    return action in report["actions"] and (action != "blend.render.preview" or bool(report.get("blender_version")))
+
+
+def require_executor(device, action, *, allow_legacy=False):
+    if can_execute(device, action, allow_legacy=allow_legacy):
+        return
+    message = ("请连接能够访问授权目录的最新版 Windows 代理。"
+               if action == "blend.lookup" else "请在 Windows 代理配置实际 Blender 路径并重新连接。")
+    raise HTTPException(409, message)
+
+
 def can_retry_lookup(task: Task) -> bool:
     return task.status == "FAILED" and task.selected is None and task.error == LOOKUP_NOT_FOUND
 
@@ -299,12 +316,13 @@ def expire(db: Session, tasks, now: int):
             advance(db, task, status, now, required=False, lease=None, lease_until=None)
 
 
-def create_task(db: Session, owner: str, values: CreateTask, now: int) -> Task:
+def create_task(db: Session, owner: str, values: CreateTask, now: int, *, allow_legacy=False) -> Task:
     device = db.scalar(select(Device).where(
         Device.id == str(values.device_id), Device.user_id == owner, Device.revoked_at.is_(None),
     ).with_for_update())
     if device is None:
-        raise HTTPException(404, "找不到可用的 Windows 设备")
+        raise HTTPException(404, "请在涟桥生成一次性配对码并连接 Windows 代理。")
+    require_executor(device, "blend.lookup", allow_legacy=allow_legacy)
     task = Task(
         id=str(uuid4()), user_id=owner, device_id=device.id, filename=values.filename, size_bytes=values.size_bytes,
         status="CREATED", revision=1, candidates=[], selected=None, frame=None, error=None, receipt=None,

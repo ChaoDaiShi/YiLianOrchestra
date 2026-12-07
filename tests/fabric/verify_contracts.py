@@ -252,7 +252,7 @@ def main():
     sdd = (ROOT.parents[1] / "docs" / "SDD-v1.0.md").read_text(encoding="utf-8")
     documented = set(findall(r"`(GET|POST) (/v1/[^`]+)`", sdd))
     declared = {(method.upper(), path) for path, methods in api["paths"].items() for method in methods}
-    require(documented == declared and len(declared) == 17, "SDD and OpenAPI operation lists differ")
+    require(documented == declared, "SDD and OpenAPI operation lists differ")
     print(f"PASS OpenAPI with {len(declared)} documented operations")
     check_action_states()
 

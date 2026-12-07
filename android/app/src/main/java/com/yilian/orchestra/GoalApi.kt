@@ -46,7 +46,7 @@ enum class GoalStatus(val label: String) {
     PROPOSED("协商中"),
     APPROVED("已确认"),
     REPLANNING("待重规划"),
-    COMPLETED("已完成"),
+    COMPLETED("已登记履约报告"),
 }
 
 data class Participant(val id: String, val name: String, val role: String)
@@ -192,7 +192,7 @@ class GoalApi(
     ): T {
         val signed = session?.let { credential(it) }
         return withContext(Dispatchers.IO) {
-            if (endpoint.isBlank()) throw IOException("当前安装包未配置协作服务地址。")
+            if (endpoint.isBlank()) throw IOException("云端服务未连接。请使用已配置服务地址的安装包。")
             val connection = URI.create("${endpoint.trimEnd('/')}/v1$path").toURL().openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 10_000

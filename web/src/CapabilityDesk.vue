@@ -82,7 +82,7 @@ function loadSources() {
     catalogMessage.value = ''
     const result = await request<{ status: Availability; sources: Source[] }>(catalog, actor)
     sources.value = result.sources
-    if (result.status === 'unconfigured') catalogMessage.value = '服务端尚未配置 MCP 来源。'
+    if (result.status === 'unconfigured') catalogMessage.value = 'MCP 来源不可用。请由服务管理员配置 ORCHESTRA_MCP_SOURCES_FILE 并授权当前账号。'
     else if (result.status === 'unavailable') catalogMessage.value = 'MCP 来源目录暂不可用。'
     else if (!sources.value.length) catalogMessage.value = '当前账号没有可用的 MCP 来源。'
   })

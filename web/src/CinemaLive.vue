@@ -99,6 +99,10 @@ function apply() {
       <button type="submit" :disabled="busy">查影院</button>
     </form>
     <p v-if="cinemas?.message" role="status">{{ cinemas.message }}</p>
+    <p v-if="cinemas?.status === 'unconfigured'" class="live-context">
+      实时影院和场次不可用。请由服务管理员配置 YINGLEXING_APP_ID 和 YINGLEXING_APP_SECRET。
+    </p>
+    <p v-if="cinemas?.status === 'no_matches'" role="status">票务平台未返回该城市的影院。</p>
     <form v-if="cinemas?.items.length" class="live-fields" @submit.prevent="findShowtimes">
       <label>影院
         <select v-model="cinemaId" required @change="schedules = null; selected = null">
@@ -113,6 +117,7 @@ function apply() {
       <a :href="cinemaMap" target="_blank" rel="noopener noreferrer">在地图查看</a>
     </p>
     <p v-if="schedules?.message" role="status">{{ schedules.message }}</p>
+    <p v-if="schedules?.status === 'no_matches'" role="status">票务平台未返回符合条件的场次。</p>
     <p v-if="schedules?.items.length" class="live-context">
       <a :href="schedules.source_url" target="_blank" rel="noopener noreferrer">{{ schedules.provider_name }}场次来源</a>
       <span v-if="schedules.updated_at"> · 更新于 {{ dates.format(new Date(schedules.updated_at)) }}</span>

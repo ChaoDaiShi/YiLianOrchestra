@@ -1,5 +1,8 @@
 package com.yilian.orchestra
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -24,6 +27,28 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal const val FABRIC_REMINDER_CAPABILITY = "local.notice.remind@1"
+internal const val FABRIC_EVALUATION_CAPABILITY = "local.schedule.evaluate@1"
+internal const val FABRIC_REMINDER_CHANNEL = "fabric.departure"
+
+internal fun fabricDeviceCapabilities(enableReminders: Boolean, systemNotificationsAllowed: Boolean): List<String> =
+    if (enableReminders && systemNotificationsAllowed) listOf(FABRIC_EVALUATION_CAPABILITY, FABRIC_REMINDER_CAPABILITY)
+    else listOf(FABRIC_EVALUATION_CAPABILITY)
+
+internal fun fabricReceiptLabel(kind: String): String? = when (kind) {
+    "SYSTEM_ACCEPTED" -> "系统已接收通知"
+    "USER_REPORTED" -> "用户报告"
+    "INTERNAL_CONFIRMATION" -> "内部确认"
+    "DEVICE_OBSERVED" -> "设备观测"
+    else -> null
+}
+
+internal fun fabricProvenanceLabel(provenance: String): String? = when (provenance) {
+    "LEGACY_TEMPLATE_FIELDS" -> "历史运行包含旧模板预设内容，相关结果待核验。"
+    "RETIRED_ROUTE_ESTIMATE" -> "历史运行使用已停用的路线估算，相关结果待核验。"
+    else -> null
+}
 
 @Entity(tableName = "fabric_device_journal")
 data class DeviceResult(
@@ -73,21 +98,30 @@ internal class FabricDevice(private val context: Context) {
 
     fun deviceId(session: Session): String? = prefs.getString(sync.profile(session), null)
 
-    suspend fun bind(session: Session) {
+    fun remindersGranted(session: Session): Boolean = prefs.getBoolean("notice.${sync.profile(session)}", false)
+
+    fun remindersAllowedBySystem(): Boolean = app.getSystemService(NotificationManager::class.java).let {
+        it.areNotificationsEnabled() && it.getNotificationChannel(FABRIC_REMINDER_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    suspend fun bind(session: Session, enableReminders: Boolean = false) {
         val installation = prefs.getString("installation", null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("installation", it).apply()
         }
         val id = deviceId(session) ?: stable(installation, sync.profile(session))
+        val capabilities = fabricDeviceCapabilities(enableReminders, remindersAllowedBySystem())
+        val reminderGrant = FABRIC_REMINDER_CAPABILITY in capabilities
+        check(!enableReminders || reminderGrant) { "在系统设置中开启万象序的通知和出发提醒，然后重新授权。" }
         api.fabricPost(session, "/devices", json("device_id" to id,
-            "capabilities" to JSONArray(listOf("local.schedule.evaluate@1", "local.notice.remind@1"))), UUID.randomUUID().toString())
-        prefs.edit().putString(sync.profile(session), id).apply()
+            "capabilities" to JSONArray(capabilities), "notification_permission" to reminderGrant), UUID.randomUUID().toString())
+        prefs.edit().putString(sync.profile(session), id).putBoolean("notice.${sync.profile(session)}", reminderGrant).apply()
     }
 
     suspend fun revoke(session: Session) {
         val id = deviceId(session) ?: return
         api.fabricPost(session, "/permissions/revoke",
             json("grant_id" to id, "scope_revision" to 1), UUID.randomUUID().toString())
-        prefs.edit().remove(sync.profile(session)).apply()
+        prefs.edit().remove(sync.profile(session)).remove("notice.${sync.profile(session)}").apply()
     }
 
     suspend fun inbox(session: Session): List<JSONObject> {
@@ -102,6 +136,11 @@ internal class FabricDevice(private val context: Context) {
         return List(data.length()) { data.getJSONObject(it) }
     }
 
+    suspend fun definitions(session: Session): List<JSONObject> {
+        val data = JSONArray(api.fabricGet(session, "/workflow-definitions"))
+        return List(data.length()) { data.getJSONObject(it) }
+    }
+
     suspend fun vote(session: Session, run: JSONObject, node: JSONObject, decision: String) {
         val approval = node.getString("approval_id")
         val path = "/workflow-runs/${run.getString("run_id")}/approvals/$approval/votes"
@@ -109,8 +148,29 @@ internal class FabricDevice(private val context: Context) {
             "effect_digest" to node.getString("effect_digest"), "decision" to decision), UUID.randomUUID().toString())
     }
 
-    suspend fun submit(session: Session, dispatch: JSONObject, output: JSONObject) {
-        val work = DeviceResult(dispatch.getString("dispatch_id"), sync.profile(session), dispatch.toString(), output.toString(),
+    suspend fun evaluateManually(session: Session, run: JSONObject, node: JSONObject, available: Boolean) {
+        val path = "/workflow-runs/${run.getString("run_id")}/evaluations/${node.getString("node_id")}"
+        api.fabricPost(session, path, json("expected_revision" to run.getInt("run_revision"),
+            "acceptable" to available), UUID.randomUUID().toString())
+    }
+
+    suspend fun postReminder(session: Session, key: String) {
+        check(remindersGranted(session) && remindersAllowedBySystem()) { "请先开启系统通知并授权此设备。" }
+        val dispatch = inbox(session).firstOrNull {
+            it.getString("dispatch_id") == key && it.getString("capability") == FABRIC_REMINDER_CAPABILITY
+        } ?: error("此派发已失效或没有执行权限。")
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        notifications.createNotificationChannel(NotificationChannel(FABRIC_REMINDER_CHANNEL, "出发提醒", NotificationManager.IMPORTANCE_DEFAULT))
+        check(remindersAllowedBySystem()) { "请先在系统设置中开启应用通知和出发提醒。" }
+        val notice = Notification.Builder(app, FABRIC_REMINDER_CHANNEL).setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("忆涟·万象序").setContentText(dispatch.getJSONObject("args").getString("message")).setAutoCancel(true).build()
+        notifications.notify(key.hashCode(), notice)
+        submit(session, dispatch, json("receipt_ref" to key), "SYSTEM_ACCEPTED")
+    }
+
+    suspend fun submit(session: Session, dispatch: JSONObject, output: JSONObject, evidenceKind: String) {
+        val localDispatch = JSONObject(dispatch.toString()).put("local_evidence_kind", evidenceKind)
+        val work = DeviceResult(dispatch.getString("dispatch_id"), sync.profile(session), localDispatch.toString(), output.toString(),
             apiTime(OffsetDateTime.now()))
         dao.save(work)
         schedule(sync.profile(session))
@@ -144,6 +204,7 @@ internal class FabricDevice(private val context: Context) {
 
     private suspend fun send(session: Session, row: DeviceResult) {
         val source = JSONObject(row.dispatch)
+        val evidenceKind = source.optString("local_evidence_kind", "DEVICE_OBSERVED")
         val path = "/devices/${source.getString("device_id")}/dispatches/${row.id}"
         val fields = listOf("protocol_version", "run_id", "dispatch_id", "device_id", "graph_revision",
             "node_id", "node_epoch", "attempt", "execution_key")
@@ -157,7 +218,7 @@ internal class FabricDevice(private val context: Context) {
         val evidence = stable(row.id, "evidence")
         api.fabricPost(session, "$path/evidence", json(
             "run_id" to source.getString("run_id"), "id" to evidence,
-            "execution_key" to source.getString("execution_key"), "kind" to "DEVICE_OBSERVED",
+            "execution_key" to source.getString("execution_key"), "kind" to evidenceKind,
             "summary" to json("operation" to source.getString("capability")), "observed_at" to row.observedAt,
         ), evidence)
         val result = message("result", "result").put("finished_at", row.observedAt).put("status", "succeeded")

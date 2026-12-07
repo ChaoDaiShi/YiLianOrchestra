@@ -13,6 +13,12 @@ Status = Literal["CREATED", "PROPOSED", "APPROVED", "REPLANNING", "COMPLETED"]
 Role = Literal["owner", "member"]
 
 
+class BuildInfo(BaseModel):
+    commit_sha: str | None
+    environment: Literal["development", "production"]
+    version: str
+
+
 class RequestBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -110,6 +116,7 @@ class EventView(BaseModel):
 
 
 class ReceiptView(BaseModel):
+    kind: Literal["USER_REPORTED"] = "USER_REPORTED"
     candidate_id: UUID
     note: str
     recorded_at: datetime

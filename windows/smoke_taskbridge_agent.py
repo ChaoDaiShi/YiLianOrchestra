@@ -101,6 +101,10 @@ def smoke(options, temporary):
     with process(server_command, server_log, cwd=SERVER, env=server_env) as service:
         server_observer = (service, server_log)
         wait_for(lambda: request("/health"), "service did not start", [server_observer])
+        if expected_sha := os.environ.get("ORCHESTRA_BUILD_SHA"):
+            build = request("/v1/build-info")
+            assert build["commit_sha"] == expected_sha, build
+            assert build["environment"] == server_env["ORCHESTRA_MODE"], build
         if options.production:
             account = {"handle": "smoke_" + uuid4().hex, "password": "TaskBridge-smoke-2026"}
             registered = request("/v1/accounts/register", {**account, "display_name": "TaskBridge smoke"})
@@ -109,6 +113,8 @@ def smoke(options, temporary):
             owner = signed_in["token"]
         else:
             owner = request("/v1/sessions", {"display_name": "TaskBridge smoke"})["token"]
+        assert request(API + "/devices", token=owner) == []
+        assert request(API + "/tasks", token=owner) == []
         pairing = request(API + "/pairings", {}, owner)
         installed = temporary / "TaskBridge install"
         subprocess.run(
@@ -180,10 +186,18 @@ def smoke(options, temporary):
         assert image.startswith(b"\x89PNG\r\n\x1a\n")
         phases = {event["status"] for event in verified["events"]}
         assert {"APPROVAL_REQUIRED", "AUTHORIZED", "ACKNOWLEDGED", "VERIFIED"}.issubset(phases), phases
-        mode = "production account" if options.production else "development session"
-        lookup = "explicit local handoff and retry" if options.retry_lookup else "two candidates"
-        print(f"PASS {mode}, installed Windows agent, DPAPI pairing, Blender {version} capabilities, "
-              f"{lookup}, approval, restart, frame 7 and 32x24 PNG SHA-256 {digest}")
+
+    restart_log = temporary / "server-restart.log"
+    with process(server_command, restart_log, cwd=SERVER, env=server_env) as service:
+        wait_for(lambda: request("/health"), "service did not restart", [(service, restart_log)])
+        restored = request(route, token=owner)
+        assert restored["status"] == "VERIFIED" and restored["receipt"] == receipt
+        assert request(route + "/artifact", token=owner, binary=True) == image
+
+    mode = "production account" if options.production else "development session"
+    lookup = "explicit local handoff and retry" if options.retry_lookup else "two candidates"
+    print(f"PASS {mode}, empty tasks and devices, installed Windows agent, DPAPI pairing, Blender {version}, "
+          f"{lookup}, approval, agent and API restart, persisted frame 7 and 32x24 PNG SHA-256 {digest}")
 
 
 def main():

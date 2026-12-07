@@ -28,7 +28,11 @@ def rule_choice(intent, templates):
         raise FabricError("NO_SCENARIO", "还不能为这个目标选定工作流。可补充希望完成的操作，或从可用工作流中手动选择。", 422)
     if len(matches) > 1:
         raise FabricError("AMBIGUOUS_SCENARIO", "这段描述对应多个工作流。请先选要处理的目标，再启动相应流程。", 422)
-    picked = matches[0]
+    return matches[0], explicit_inputs(matches[0], intent)
+
+
+def explicit_inputs(picked, intent):
+    amount = search(r"(?:预算|上限)(?:不超|不超过|约|为|是)?\s*(\d+(?:\.\d{1,2})?)\s*元", intent)
     inputs = {}
     duration = search(r"(\d{1,4})\s*分钟", intent)
     if amount:
@@ -42,20 +46,20 @@ def rule_choice(intent, templates):
             inputs["journey_min"] = int(journey[1])
         if buffer:
             inputs["buffer_min"] = int(buffer[1])
-    if picked == "spending.compare" and offers:
+    if picked == "spending.compare" and submitted_offers(intent):
         inputs["intent"] = intent
-    return picked, inputs
+    return inputs
 
 
 def model_choice(url, model, intent, templates):
     schema = {"type": "object", "properties": {
-        "template_id": {"enum": [*templates, None]}, "inputs": {"type": "object"},
-    }, "required": ["template_id", "inputs"], "additionalProperties": False}
+        "template_id": {"enum": [*templates, None]},
+    }, "required": ["template_id"], "additionalProperties": False}
     fields = {ident: {"title": doc["title"], "inputs": doc["inputs"]} for ident, doc in templates.items()}
     body = {
         "model": model, "stream": False, "format": schema, "options": {"temperature": 0},
         "messages": [
-            {"role": "system", "content": "按用户真实目标选择一个可用工作流。描述无法匹配或含多个独立目标时用 null。只填写明确给出的字段，缺少的字段直接省略。预算用最小货币单位。日期时间必须带时区偏移。可用工作流：" + dumps(fields, ensure_ascii=False)},
+            {"role": "system", "content": "按用户描述匹配一个工作流。无法匹配或含多个独立目标时用 null。仅返回 template_id。工作流：" + dumps(fields, ensure_ascii=False)},
             {"role": "user", "content": intent},
         ],
     }
@@ -64,15 +68,15 @@ def model_choice(url, model, intent, templates):
     with urlopen(request, timeout=15) as response:
         envelope = loads(response.read())
     draft = loads(envelope["message"]["content"])
-    ident, inputs = draft["template_id"], draft["inputs"]
+    ident = draft["template_id"]
     if ident is None:
         raise FabricError("NEEDS_WORKFLOW_SELECTION", "请先说明要处理的目标，或从可用工作流中选择。", 422)
-    if ident not in templates or not isinstance(inputs, dict):
+    if ident not in templates:
         raise ValueError("模型未给出有效模板")
-    return ident, inputs
+    return ident
 
 
-def suggest(intent, catalog, meter_model):
+def suggest(intent, catalog, meter_model, *, use_model=False):
     templates = {}
     for (ident, version), document in sorted(catalog.items()):
         if document["authority"] == "shared" and ident != "travel.routes":
@@ -81,19 +85,26 @@ def suggest(intent, catalog, meter_model):
         raise FabricError("NO_SCENARIO", "当前没有可启动的共享工作流。", 422)
     url, model = environ.get("FABRIC_OLLAMA_URL"), environ.get("FABRIC_OLLAMA_MODEL")
     source = "rules"
-    if url and model:
+    if use_model:
+        if not url or not model:
+            raise FabricError("MODEL_UNAVAILABLE", "模型未连接。请由服务管理员配置 FABRIC_OLLAMA_URL 与 FABRIC_OLLAMA_MODEL。", 422)
         meter_model()
         try:
-            ident, proposed = model_choice(url, model, intent, templates)
+            ident = model_choice(url, model, intent, templates)
+            proposed = explicit_inputs(ident, intent)
             source = "model"
+        except FabricError:
+            raise
         except (URLError, TimeoutError, ValueError, TypeError, KeyError):
-            ident, proposed = rule_choice(intent, templates)
-            source = "rules_fallback"
+            raise FabricError("MODEL_UNAVAILABLE", "已配置的模型没有返回可用的工作流。可关闭模型并使用规则匹配。", 422)
     else:
         ident, proposed = rule_choice(intent, templates)
     template = templates[ident]
+    availability = template["availability"]
+    if availability["status"] == "unavailable":
+        raise FabricError("WORKFLOW_UNAVAILABLE", availability["reason"], 422)
     fitted = {name: value for name, value in proposed.items()
               if name in template["inputs"] and is_literal(value, template["inputs"][name]["type"])}
     return {"definition": {"id": ident, "version": template["definition_version"]},
             "title": template["title"], "inputs": fitted, "missing": sorted(set(template["inputs"]) - set(fitted)),
-            "source": source}
+            "source": source, "availability": availability}

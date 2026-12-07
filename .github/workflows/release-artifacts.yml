@@ -29,13 +29,23 @@ jobs:
           ORCHESTRA_PUBLIC_HOST: ${{ vars.ORCHESTRA_PUBLIC_HOST }}
         run: python3 .github/scripts/release_artifacts.py preflight
 
+  production-authenticity:
+    needs: preflight
+    uses: ./.github/workflows/production-authenticity.yml
+    with:
+      candidate_sha: ${{ needs.preflight.outputs.candidate_sha }}
+
   build:
     name: Build Android, Web and deployment candidates
-    needs: preflight
+    needs: [preflight, production-authenticity]
     runs-on: ubuntu-24.04
     env:
       CANDIDATE_SHA: ${{ needs.preflight.outputs.candidate_sha }}
       ORCHESTRA_API_URL: ${{ needs.preflight.outputs.api_url }}
+      ORCHESTRA_BUILD_SHA: ${{ needs.preflight.outputs.candidate_sha }}
+      ORCHESTRA_MODE: production
+      VITE_BUILD_SHA: ${{ needs.preflight.outputs.candidate_sha }}
+      VITE_APP_ENV: production
     outputs:
       unsigned_apk: ${{ steps.upload_unsigned.outputs.artifact-id }}
       deployment_bundle: ${{ steps.upload_deployment.outputs.artifact-id }}
@@ -82,7 +92,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/release-unsigned"
           unsigned_apk=candidate/android/app/build/outputs/apk/release/app-release-unsigned.apk
-          python3 workflow-source/.github/scripts/release_artifacts.py check-apk "$unsigned_apk" "$ORCHESTRA_API_URL"
+          python3 workflow-source/.github/scripts/release_artifacts.py check-apk "$unsigned_apk" "$ORCHESTRA_API_URL" "$CANDIDATE_SHA"
           cp "$unsigned_apk" "$RUNNER_TEMP/release-unsigned/app-release-unsigned.apk"
       - name: Test and build the Web application
         working-directory: candidate/web
@@ -297,7 +307,7 @@ jobs:
       - name: Assemble README and SHA-256 manifest
         run: |
           stage="$RUNNER_TEMP/production-artifacts"
-          python3 .github/scripts/release_artifacts.py check-apk "$stage/YiLian-Orchestra-Android.apk" "$ORCHESTRA_API_URL"
+          python3 .github/scripts/release_artifacts.py check-apk "$stage/YiLian-Orchestra-Android.apk" "$ORCHESTRA_API_URL" "$CANDIDATE_SHA"
           python3 .github/scripts/release_artifacts.py finalize "$stage" "$CANDIDATE_SHA" "$ORCHESTRA_API_URL"
           cd "$stage"
           sha256sum --check SHA256SUMS.txt

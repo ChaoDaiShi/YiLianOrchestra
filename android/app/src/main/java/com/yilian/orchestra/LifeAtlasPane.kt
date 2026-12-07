@@ -133,7 +133,8 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var cache by remember { mutableStateOf(store.cards()) }
     var attempts by remember { mutableStateOf(store.attempts()) }
-    var matches by remember { mutableStateOf(cache.filter { KnowledgeFilter(query.trim(), topic, region.trim()).matches(it, today) }) }
+    var matches by remember { mutableStateOf<List<KnowledgeCard>>(emptyList()) }
+    var searched by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
@@ -148,6 +149,7 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
 
     fun search() {
         if (busy) return
+        searched = true
         val filter = KnowledgeFilter(query.trim(), topic, region.trim())
         busy = true
         message = ""
@@ -199,7 +201,7 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
     LaunchedEffect(Unit) {
         val target = requestedTopicId ?: selectedId
         if (requestedTopicId != null) consumeRequest()
-        target?.let(::open) ?: search()
+        target?.let(::open)
     }
     BackHandler(selectedId != null) { selectedId = null; message = "" }
 
@@ -236,11 +238,14 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
                 }
                 OutlinedTextField(region, { region = it.take(30) }, Modifier.fillMaxWidth(),
                     label = { Text("地域（选填）") }, placeholder = { Text("CN 或 global") }, singleLine = true)
-                Button(enabled = !busy, onClick = ::search) { Text(if (busy) "正在查询" else "搜索知识") }
+                Button(enabled = !busy, onClick = ::search) {
+                    Text(if (busy) "正在查询" else if (query.isBlank() && topic.isBlank() && region.isBlank()) "浏览公共知识" else "搜索知识")
+                }
+                if (!searched) Hint("输入关键词、选择主题，或浏览公共知识。")
                 if (message.isNotEmpty()) Hint(message)
             }
         }
-        if (!busy && matches.isEmpty()) item { Hint("没有找到符合条件的条目。") }
+        if (searched && !busy && matches.isEmpty()) item { Hint("没有找到符合条件的条目。") }
         items(matches, key = KnowledgeCard::id) { card ->
             Panel {
                 SectionTitle(card.title)
@@ -311,6 +316,8 @@ private fun LifeKnowledgeFeedback(card: KnowledgeCard, attempt: Int?, store: Lif
 
 @Composable
 private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?, submit: (Int) -> Unit) {
+    var examplesOpen by rememberSaveable(card.progressKey) { mutableStateOf(false) }
+    var exerciseOpen by rememberSaveable(card.progressKey) { mutableStateOf(false) }
     Panel {
         SectionTitle(card.title)
         Hint("${card.topicLabel} · ${card.region} · ${card.riskLabel}")
@@ -328,13 +335,20 @@ private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?,
                 }
             }
             if (card.examples.isNotEmpty()) {
-                Text("例子", style = MaterialTheme.typography.titleSmall)
-                for (example in card.examples) {
+                TextButton(onClick = { examplesOpen = !examplesOpen }) {
+                    Text(if (examplesOpen) "收起公共知识示例" else "查看公共知识示例")
+                }
+                if (examplesOpen) for (example in card.examples) {
                     Text(example.getString("question"))
                     Hint(example.getString("answer"))
                 }
             }
-            card.exercise?.let { KnowledgeExercise(card.progressKey, it, answer, submit) }
+            card.exercise?.let {
+                TextButton(onClick = { exerciseOpen = !exerciseOpen }) {
+                    Text(if (exerciseOpen) "收起练习" else "开始练习")
+                }
+                if (exerciseOpen) KnowledgeExercise(card.progressKey, it, answer, submit)
+            }
         } else {
             Text("该条目待复核。可查看出处和版本。")
         }

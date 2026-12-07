@@ -99,6 +99,24 @@
       }
     },
     "/v1/workflow-definitions": {
+      "get": {
+        "operationId": "discoverDefinitions",
+        "description": "Released shared workflows with availability for the requesting actor. Values on each item include the workflow definition fields.",
+        "responses": {
+          "200": {
+            "description": "Shared workflow discovery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {"$ref": "#/components/schemas/DiscoveredDefinition"}
+                }
+              }
+            }
+          },
+          "401": {"description": "Authentication required"}
+        }
+      },
       "post": {
         "operationId": "publishDefinition",
         "parameters": [
@@ -1846,6 +1864,23 @@
       }
     },
     "schemas": {
+      "DiscoveredDefinition": {
+        "type": "object",
+        "required": ["id", "definition_version", "authority", "availability"],
+        "properties": {
+          "id": {"type": "string"},
+          "definition_version": {"type": "integer", "minimum": 1},
+          "authority": {"const": "shared"},
+          "availability": {
+            "type": "object",
+            "required": ["status"],
+            "properties": {
+              "status": {"enum": ["available", "limited", "unavailable"]},
+              "reason": {"type": "string"}
+            }
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "additionalProperties": false,
@@ -1958,6 +1993,12 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "definition": {"type": "string"},
+          "title": {"type": "string"},
+          "owner": {"type": "boolean"},
+          "outputs": {"type": "object"},
+          "signals": {"type": "array", "items": {"type": "object"}},
+          "provenance": {"enum": ["LEGACY_TEMPLATE_FIELDS", "RETIRED_ROUTE_ESTIMATE"]},
           "run_id": {
             "type": "string",
             "format": "uuid"
@@ -1997,6 +2038,18 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "kind": {"type": "string"},
+                "detail": {"type": "string"},
+                "outputs": {"type": "object"},
+                "approval_id": {"type": "string"},
+                "effect_digest": {"type": "string"},
+                "expires_at": {"type": "string"},
+                "summary": {"type": "string"},
+                "can_vote": {"type": "boolean"},
+                "votes": {"type": "integer"},
+                "required": {"type": "integer"},
+                "can_evaluate": {"type": "boolean"},
+                "window": {"type": "object"},
                 "node_id": {
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9_-]{0,47}$"
@@ -2013,12 +2066,17 @@
                     "DISPATCHED",
                     "ACKNOWLEDGED",
                     "SUCCEEDED",
+                    "UNAVAILABLE",
                     "FAILED",
                     "UNKNOWN",
                     "SKIPPED",
                     "CANCELLED"
                   ]
-                }
+                },
+                "receipt_kind": {
+                  "enum": ["INTERNAL_CONFIRMATION", "USER_REPORTED", "SYSTEM_ACCEPTED", "DEVICE_OBSERVED", "PROVIDER_OBSERVED"]
+                },
+                "operation_status": {"const": "unavailable"}
               },
               "required": [
                 "node_id",
@@ -2387,6 +2445,11 @@
             "type": "string",
             "format": "uuid"
           },
+          "notification_permission": {
+            "type": "boolean",
+            "default": false,
+            "description": "Required when binding local.notice.remind@1. The Android app verifies the operating-system notification grant."
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -2503,8 +2566,8 @@
           },
           "kind": {
             "enum": [
-              "PROVIDER_CONFIRMED",
               "DEVICE_OBSERVED",
+              "SYSTEM_ACCEPTED",
               "USER_REPORTED"
             ]
           },

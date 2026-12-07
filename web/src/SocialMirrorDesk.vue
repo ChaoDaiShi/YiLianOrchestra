@@ -113,7 +113,11 @@ function saveFeedback(value: Feedback) {
   if (!feedbackGoal.value || !feedbackResponse || feedbackSaved.value || actor !== feedbackActor) return
   try {
     const model = readMicroRipple(localStorage, actor)
-    if (submitSocialFeedback(model, feedbackGoal.value, feedbackResponse, value)) saveMicroRipple(localStorage, actor, model)
+    if (!submitSocialFeedback(model, feedbackGoal.value, feedbackResponse, value)) {
+      feedbackStatus.value = '本次反馈没有新增记录。请检查微涟目标是否仍可登记。'
+      return
+    }
+    saveMicroRipple(localStorage, actor, model)
     feedbackSaved.value = true
     feedbackStatus.value = '本次反馈已记到微涟。'
   } catch (failure) {
