@@ -42,6 +42,7 @@ def raise_walk_error(error):
 
 
 def find_candidates(root, name):
+    root = root.resolve()
     if Path(name).name != name or Path(name).suffix.lower() != ".blend":
         raise CommandError("INVALID_NAME", "请输入 .blend 文件名，目录由 --directory 指定。")
     candidates = []
@@ -113,6 +114,7 @@ def run_blender(launch, cancelled, timeout=None):
 
 
 def render_preview(root, relative, frame, blender, *, expected=None, cancelled=None, timeout=None):
+    root = root.resolve()
     scene = selected_file(root, relative)
     if frame < 0:
         raise CommandError("INVALID_FRAME", "请输入非负整数帧号。")

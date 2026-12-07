@@ -11,7 +11,7 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from taskbridge import CommandError, render_preview
+from taskbridge import CommandError, find_candidates, render_preview
 from taskbridge_agent import Agent, ApiError, discover_capabilities, load_agent_config, save_json
 
 
@@ -28,6 +28,17 @@ class AgentTests(unittest.TestCase):
         approved = {"size_bytes": 13, "sha256": hashlib.sha256(b"original data").hexdigest()}
         with self.assertRaises(CommandError) as error:
             render_preview(self.root, Path(scene.name), 1, "nonexistent-blender", expected=approved)
+        self.assertEqual(error.exception.code, "SOURCE_CHANGED")
+
+    def test_lookup_and_render_share_canonical_authorized_directory(self):
+        alias = self.root / ".." / self.root.name
+        scene = self.root / "CampusScene.blend"
+        scene.write_bytes(b"project")
+        lookup = find_candidates(alias, scene.name)
+        self.assertEqual(lookup["candidates"][0]["path"], scene.name)
+        with self.assertRaises(CommandError) as error:
+            render_preview(alias, Path(scene.name), 1, "nonexistent-blender",
+                           expected={"size_bytes": 0, "sha256": "wrong"})
         self.assertEqual(error.exception.code, "SOURCE_CHANGED")
 
     def test_completed_lookup_survives_temporary_submission_failure(self):
