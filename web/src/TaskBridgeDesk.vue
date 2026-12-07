@@ -18,6 +18,7 @@ type Task = {
 type Pairing = { code: string; expires_at: string }
 
 const emit = defineEmits<{ back: []; account: [] }>()
+defineProps<{ twinBack?: boolean }>()
 const route = '/taskbridge'
 const statuses: Record<Status, string> = {
   CREATED: '等待电脑接收', LOCATING: '正在查找', APPROVAL_REQUIRED: '待确认工程与帧号',
@@ -229,7 +230,7 @@ onUnmounted(() => {
       <div><h1>涟桥 · 原位渲染</h1><p class="muted">在已授权的 Windows 电脑上预览 Blender 工程。</p></div>
       <div class="bridge-actions">
         <button type="button" class="button" @click="emit('account')">账号与会话</button>
-        <button type="button" class="button" @click="emit('back')">返回助手</button>
+        <button type="button" class="button" @click="emit('back')">{{ twinBack ? '返回生活孪生' : '返回助手' }}</button>
       </div>
     </header>
     <p v-if="error" class="bridge-error" role="alert">{{ error }}</p>

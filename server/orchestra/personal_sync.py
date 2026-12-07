@@ -19,15 +19,22 @@ from .storage import Base, insert_if_missing
 CIPHERTEXT_LIMIT = 1024 * 1024
 COMPONENT_LENGTHS = {"salt": (16, 16), "nonce": (12, 12), "ciphertext": (16, CIPHERTEXT_LIMIT)}
 router = APIRouter(prefix="/v1/personal-model", tags=["个人模型"])
+summary_router = APIRouter(prefix="/v1/life-twin", tags=["生活孪生"])
 
 
-class PersonalSync(Base):
-    __tablename__ = "personal_model_sync"
-
+class EncryptedSnapshotRow:
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     revision: Mapped[int] = mapped_column(BigInteger)
     envelope: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class PersonalSync(EncryptedSnapshotRow, Base):
+    __tablename__ = "personal_model_sync"
+
+
+class LifeTwinSummarySync(EncryptedSnapshotRow, Base):
+    __tablename__ = "life_twin_summary_sync"
 
 
 class Envelope(BaseModel):
@@ -74,22 +81,23 @@ def require_profile(db: Database, actor: Actor, *, lock: bool = False) -> None:
         raise HTTPException(403, "个人模型同步需要正式账号")
 
 
-def snapshot(row: PersonalSync | None) -> dict:
+def snapshot(row: EncryptedSnapshotRow | None) -> dict:
     if row is None:
         return {"revision": 0, "envelope": None, "updated_at": None}
     return {"revision": row.revision, "envelope": row.envelope,
             "updated_at": datetime.fromtimestamp(row.updated_at, UTC)}
 
 
-def save(db: Database, user_id: str, expected_revision: int, envelope: dict | None) -> dict:
+def save(db: Database, model: type[EncryptedSnapshotRow], user_id: str, expected_revision: int,
+         envelope: dict | None) -> dict:
     now = int(time())
     if expected_revision == 0:
-        change = insert_if_missing(db, PersonalSync, user_id=user_id, revision=1, envelope=envelope, updated_at=now)
+        change = insert_if_missing(db, model, user_id=user_id, revision=1, envelope=envelope, updated_at=now)
     else:
-        change = update(PersonalSync).where(
-            PersonalSync.user_id == user_id, PersonalSync.revision == expected_revision,
-        ).values(revision=PersonalSync.revision + 1, envelope=envelope, updated_at=now)
-    row = db.execute(change.returning(PersonalSync)).scalar_one_or_none()
+        change = update(model).where(
+            model.user_id == user_id, model.revision == expected_revision,
+        ).values(revision=model.revision + 1, envelope=envelope, updated_at=now)
+    row = db.execute(change.returning(model)).scalar_one_or_none()
     if row is None:
         raise HTTPException(409, "个人模型版本已更新，请先读取最新快照")
     result = snapshot(row)
@@ -106,10 +114,28 @@ def get_sync(db: Database, actor: Actor):
 @router.put("/sync", response_model=Snapshot)
 def put_sync(body: SaveSnapshot, db: Database, actor: Actor):
     require_profile(db, actor, lock=True)
-    return save(db, actor.id, body.expected_revision, body.envelope.model_dump())
+    return save(db, PersonalSync, actor.id, body.expected_revision, body.envelope.model_dump())
 
 
 @router.delete("/sync", response_model=Snapshot)
 def delete_sync(body: ExpectedRevision, db: Database, actor: Actor):
     require_profile(db, actor, lock=True)
-    return save(db, actor.id, body.expected_revision, None)
+    return save(db, PersonalSync, actor.id, body.expected_revision, None)
+
+
+@summary_router.get("/summary-sync", response_model=Snapshot)
+def get_summary(db: Database, actor: Actor):
+    require_profile(db, actor)
+    return snapshot(db.get(LifeTwinSummarySync, actor.id))
+
+
+@summary_router.put("/summary-sync", response_model=Snapshot)
+def put_summary(body: SaveSnapshot, db: Database, actor: Actor):
+    require_profile(db, actor, lock=True)
+    return save(db, LifeTwinSummarySync, actor.id, body.expected_revision, body.envelope.model_dump())
+
+
+@summary_router.delete("/summary-sync", response_model=Snapshot)
+def delete_summary(body: ExpectedRevision, db: Database, actor: Actor):
+    require_profile(db, actor, lock=True)
+    return save(db, LifeTwinSummarySync, actor.id, body.expected_revision, None)

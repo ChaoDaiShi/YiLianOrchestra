@@ -1,0 +1,96 @@
+{
+  "dsl_version": "1.0",
+  "id": "life.reminder",
+  "definition_version": 1,
+  "authority": "personal",
+  "title": "生活孪生本机提醒",
+  "entry": "approve",
+  "inputs": {
+    "title": {
+      "type": "text",
+      "visibility": "private"
+    },
+    "target_at": {
+      "type": "timestamp",
+      "visibility": "shared"
+    },
+    "approval_deadline": {
+      "type": "timestamp",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "completion": {
+      "type": "object",
+      "visibility": "private",
+      "source": {
+        "node_output": {
+          "node": "complete",
+          "port": "results"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "approve",
+      "kind": "approval",
+      "subject": "owner",
+      "summary": "生活孪生本机提醒",
+      "targets": [
+        "execute"
+      ],
+      "expires_at": {
+        "input": "approval_deadline"
+      }
+    },
+    {
+      "id": "wait",
+      "kind": "wait",
+      "mode": "until",
+      "until": {
+        "input": "target_at"
+      }
+    },
+    {
+      "id": "execute",
+      "kind": "call",
+      "capability": "local.life.reminder@1",
+      "target": "owner_device",
+      "approval": "approve",
+      "args": {
+        "title": {
+          "input": "title"
+        },
+        "target_at": {
+          "input": "target_at"
+        }
+      }
+    },
+    {
+      "id": "complete",
+      "kind": "join",
+      "policy": "all_active"
+    }
+  ],
+  "edges": [
+    {
+      "from": "approve",
+      "to": "wait",
+      "case": "approved"
+    },
+    {
+      "from": "approve",
+      "to": "complete",
+      "case": "rejected"
+    },
+    {
+      "from": "execute",
+      "to": "complete"
+    },
+    {
+      "from": "wait",
+      "to": "execute"
+    }
+  ]
+}

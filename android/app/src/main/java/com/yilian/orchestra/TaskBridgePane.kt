@@ -70,7 +70,7 @@ internal fun TaskBridgePane(
     consumeShare: () -> Unit,
     openAccount: () -> Unit,
     adoptSession: (Session) -> Unit,
-    submitLookup: (Session, String, BlendClue) -> Unit,
+    submitLookup: (Session, String, BlendClue, String?) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
@@ -80,6 +80,8 @@ internal fun TaskBridgePane(
     val list = rememberLazyListState()
     var filename by rememberSaveable { mutableStateOf("") }
     var sizeText by rememberSaveable { mutableStateOf("") }
+    var lifeEventId by rememberSaveable(session?.userId) { mutableStateOf<String?>(null) }
+    var lifeFilename by rememberSaveable(session?.userId) { mutableStateOf<String?>(null) }
     var clueError by rememberSaveable { mutableStateOf<String?>(null) }
     var accountCode by rememberSaveable { mutableStateOf("") }
     var confirmSwitch by rememberSaveable { mutableStateOf(false) }
@@ -173,6 +175,8 @@ internal fun TaskBridgePane(
     LaunchedEffect(share?.id) {
         if (share != null) {
             clueError = share.error
+            lifeEventId = share.lifeEventId
+            lifeFilename = share.clue?.filename
             share.clue?.let {
                 filename = it.filename
                 sizeText = it.size?.toString().orEmpty()
@@ -277,7 +281,9 @@ internal fun TaskBridgePane(
                     Button(enabled = !working && device != null && clue != null &&
                         (sizeText.isBlank() || parsedSize != null), onClick = {
                         if (device == null || clue == null) return@Button
-                        submitLookup(session, device.id, clue)
+                        submitLookup(session, device.id, clue, lifeEventId.takeIf { clue.filename == lifeFilename })
+                        lifeEventId = null
+                        lifeFilename = null
                         filename = ""
                         sizeText = ""
                         scope.launch { list.animateScrollToItem(3) }

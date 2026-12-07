@@ -1,6 +1,88 @@
 {
   "registry_version": 1,
   "capabilities": {
+    "local.life.reminder@1": {
+      "placement": "local",
+      "targets": [
+        "owner_device"
+      ],
+      "risk": "L2",
+      "effect": "idempotent",
+      "grant": "notice.post",
+      "personal_only": true,
+      "inputs": {
+        "title": {
+          "type": "text",
+          "visibility": "private"
+        },
+        "target_at": {
+          "type": "timestamp",
+          "visibility": "shared"
+        }
+      },
+      "outputs": {
+        "receipt_ref": {
+          "type": "reference",
+          "visibility": "private"
+        }
+      }
+    },
+    "local.life.reschedule@1": {
+      "placement": "local",
+      "targets": [
+        "owner_device"
+      ],
+      "risk": "L2",
+      "effect": "reconcile",
+      "grant": "assistant.schedule.write",
+      "personal_only": true,
+      "inputs": {
+        "entry_id": {
+          "type": "reference",
+          "visibility": "private"
+        },
+        "start_at": {
+          "type": "timestamp",
+          "visibility": "private"
+        },
+        "end_at": {
+          "type": "timestamp",
+          "visibility": "private"
+        }
+      },
+      "outputs": {
+        "receipt_ref": {
+          "type": "reference",
+          "visibility": "private"
+        }
+      }
+    },
+    "local.life.bridge.lookup@1": {
+      "placement": "local",
+      "targets": [
+        "owner_device"
+      ],
+      "risk": "L2",
+      "effect": "idempotent",
+      "grant": "taskbridge.lookup",
+      "personal_only": true,
+      "inputs": {
+        "filename": {
+          "type": "text",
+          "visibility": "private"
+        },
+        "device_ref": {
+          "type": "reference",
+          "visibility": "private"
+        }
+      },
+      "outputs": {
+        "receipt_ref": {
+          "type": "reference",
+          "visibility": "private"
+        }
+      }
+    },
     "local.schedule.evaluate@1": {
       "placement": "local",
       "targets": [

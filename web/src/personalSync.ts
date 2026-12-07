@@ -3,7 +3,7 @@ import { lifeTargets, type LifeModel, type LifeRecord } from './lifeModel'
 
 const alg = 'A256GCM-PBKDF2-SHA256'
 const encoder = new TextEncoder()
-const aad = encoder.encode('YiLian ORCHESTRA personal model v1')
+const modelAad = 'YiLian ORCHESTRA personal model v1'
 const allowedKinds = new Set(['goal', 'rule', 'preference', 'observation', 'memory'])
 const allowedTargets = new Set([null, 'all', ...lifeTargets])
 const allowedCinema = new Set([null, 'cost', 'frame', 'sound'])
@@ -39,12 +39,16 @@ async function modelKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Prom
 }
 
 export async function sealModel(model: LifeModel, passphrase: string): Promise<PersonalEnvelope> {
-  const bytes = encoder.encode(JSON.stringify(model))
-  if (bytes.length + 16 > 1024 * 1024) throw new Error('当前个人模型超过同步大小上限。')
+  return sealSnapshot(model, passphrase, modelAad)
+}
+
+export async function sealSnapshot(value: object, passphrase: string, context: string): Promise<PersonalEnvelope> {
+  const bytes = encoder.encode(JSON.stringify(value))
+  if (bytes.length + 16 > 1024 * 1024) throw new Error('当前数据超过同步大小上限。')
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const nonce = crypto.getRandomValues(new Uint8Array(12))
   const key = await modelKey(passphrase, salt)
-  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, key, bytes)
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: encoder.encode(context) }, key, bytes)
   return { alg, salt: toBase64(salt), nonce: toBase64(nonce), ciphertext: toBase64(new Uint8Array(data)) }
 }
 
@@ -65,20 +69,23 @@ function isModel(value: unknown): value is LifeModel {
 }
 
 export async function openModel(envelope: PersonalEnvelope, passphrase: string): Promise<LifeModel> {
+  const parsed = await openSnapshot(envelope, passphrase, modelAad)
+  if (!isModel(parsed)) throw new Error('已解密的个人模型不符合当前格式。')
+  return parsed
+}
+
+export async function openSnapshot(envelope: PersonalEnvelope, passphrase: string, context: string): Promise<unknown> {
   if (envelope.alg !== alg) throw new Error('无法读取此版本的加密快照。')
   const salt = fromBase64(envelope.salt)
   const nonce = fromBase64(envelope.nonce)
   const key = await modelKey(passphrase, salt)
-  let parsed: unknown
   try {
-    const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, key,
+    const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: encoder.encode(context) }, key,
       fromBase64(envelope.ciphertext))
-    parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data))
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data))
   } catch {
     throw new Error('同步口令不匹配，或加密快照已损坏。')
   }
-  if (!isModel(parsed)) throw new Error('已解密的个人模型不符合当前格式。')
-  return parsed
 }
 
 function equivalentRecord(a: LifeRecord, b: LifeRecord): boolean {

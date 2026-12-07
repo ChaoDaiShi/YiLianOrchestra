@@ -28,4 +28,15 @@ class PersonalModelCryptoTest {
             openPersonalModel(webEnvelope, "different passphrase")
         }
     }
+
+    @Test
+    fun lifeTwinSummaryUsesItsOwnWebCryptoContext() {
+        val summary = """{"schema_version":1,"generated_at":"2026-12-07T12:00:00Z","domains":[{"domain":"D06","maturity":"initial_baseline","sample_count":8}]}"""
+        val vector = webEnvelope.copy(ciphertext =
+            "D04McjxjG6APk2L1HglJMcCGc0RPR2RqzdXyB7UKCJ8GQhYSKKj7MJpGHd1jJPeBuRSbQVY21j8ZF2//EwOW32Pevavxwr8kuUofkysw1pNQhurm3UPTVgpiwM76wh3TX3neIkzHmIl/ZWCfHR0n6/E+8SK1cd1TRpDpwN+cbG5Ll/j+SkQ2AA9/Q8zeG37nrf9Lj3TV")
+        assertEquals(summary, openPersonalModel(vector, passphrase, LIFE_TWIN_SUMMARY_AAD))
+        assertEquals(vector, sealPersonalModel(summary, passphrase,
+            ByteArray(16) { it.toByte() }, ByteArray(12) { (16 + it).toByte() }, LIFE_TWIN_SUMMARY_AAD))
+        assertThrows(AEADBadTagException::class.java) { openPersonalModel(vector, passphrase) }
+    }
 }

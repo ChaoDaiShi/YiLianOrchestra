@@ -14,7 +14,7 @@ uv run --locked python -m orchestra.migrations upgrade
 uv run --locked python -m orchestra.migrations current
 ```
 
-当前版本记录为 `0004_personal_model_sync`。每次结构调整增加独立修订，并在升级验证时比对旧数据与服务模型。
+当前版本记录为 `0005_life_twin_summary`，新增独立的生活孪生摘要密文表。每次结构调整增加独立修订，并在升级验证时比对旧数据与服务模型。发布前先备份数据库。恢复旧版时优先使用迁移前备份。只回退本项迁移会删除摘要副本与摘要版本记录，Android 和 Web 本机事件库各自保留。
 
 ## 公网发布
 

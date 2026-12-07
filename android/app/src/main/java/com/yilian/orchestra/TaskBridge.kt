@@ -21,7 +21,7 @@ internal fun blendClue(name: String?, size: Long?): BlendClue? {
     return BlendClue(filename, size)
 }
 
-internal data class TaskBridgeShare(val id: String, val clue: BlendClue?, val error: String?)
+internal data class TaskBridgeShare(val id: String, val clue: BlendClue?, val error: String?, val lifeEventId: String? = null)
 
 @Suppress("DEPRECATION")
 internal suspend fun readTaskBridgeShare(context: Context, intent: Intent): TaskBridgeShare = withContext(Dispatchers.IO) {

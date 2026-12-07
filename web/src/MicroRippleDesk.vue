@@ -9,6 +9,7 @@ import {
 } from './microRipple'
 
 const emit = defineEmits<{ back: []; socialmirror: [] }>()
+defineProps<{ twinBack?: boolean }>()
 const account = () => readIdentity()?.user_id ?? null
 const actorId = ref(account())
 const model = ref(readMicroRipple(localStorage, actorId.value))
@@ -187,7 +188,7 @@ onUnmounted(() => {
   <main class="ripple">
     <header class="ripple-head">
       <div><h1>微涟行为辅助</h1><p class="muted">{{ actorId ? '当前账号 · 仅保存在此浏览器' : '未登录 · 仅保存在此浏览器' }}</p></div>
-      <button type="button" class="button" @click="emit('back')">返回助手</button>
+      <button type="button" class="button" @click="emit('back')">{{ twinBack ? '返回生活孪生' : '返回助手' }}</button>
     </header>
     <div class="ripple-grid">
       <aside class="panel ripple-panel" aria-label="我的行为目标">

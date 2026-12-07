@@ -17,7 +17,8 @@ LEGACY_TABLES = {
     "shared_goals", "taskbridge_artifacts", "taskbridge_devices", "taskbridge_pairings",
     "taskbridge_tasks", "users",
 }
-PRODUCT_TABLES = {"account_audit", "account_profiles", "account_sessions", "account_usage", "personal_model_sync"}
+PRODUCT_TABLES = {"account_audit", "account_profiles", "account_sessions", "account_usage", "personal_model_sync",
+                  "life_twin_summary_sync"}
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])

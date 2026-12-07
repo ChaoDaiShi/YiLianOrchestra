@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.map
@@ -24,6 +25,7 @@ import org.json.JSONObject
 internal class OrchestraSync private constructor(private val context: Context) {
     private val endpoint = BuildConfig.API_URL.trimEnd('/')
     private val db = PrivateDatabase.open(context)
+    internal val privateDatabase get() = db
     private val dao = db.syncDao()
     private val lock = Mutex()
     private val bridgeLock = Mutex()
@@ -34,6 +36,7 @@ internal class OrchestraSync private constructor(private val context: Context) {
     val privateDao = db.privateDao()
     val fabricDao = db.fabricDao()
     val assistantDao = db.assistantDao()
+    private val personalRuns = db.personalFabricDao()
 
     suspend fun allowTrial(): Boolean = try {
         remote.allowTrial()
@@ -72,6 +75,9 @@ internal class OrchestraSync private constructor(private val context: Context) {
 
     fun profile(session: Session) = "$endpoint/${session.userId}"
 
+    fun lifeTwin(profile: String, session: Session? = null): LifeTwinStore =
+        LifeTwinStore(db, profile, session?.let { active -> { PersonalModelStore(context, this.profile(active)).load() } })
+
     fun goals(session: Session) =
         dao.snapshots(profile(session)).map { rows -> rows.map { parseGoal(JSONObject(it.payload)) } }
 
@@ -101,11 +107,19 @@ internal class OrchestraSync private constructor(private val context: Context) {
             val taskProfile = bridgeProfile(session)
             dao.clearSnapshots(taskProfile)
             dao.saveSnapshots(tasks.map { SharedSnapshot(taskProfile, it.id, it.document.toString()) })
+            val byId = tasks.associateBy(BridgeTask::id)
+            personalRuns.bridgeRuns(lifeTwinProfile(session)).forEach { run ->
+                byId[run.entryId]?.let { updatePersonalBridge(run, it) }
+            }
         }
     }
 
     suspend fun cacheBridgeTask(session: Session, task: BridgeTask) = bridgeLock.withLock {
-        saveBridgeTask(bridgeProfile(session), task)
+        db.withTransaction {
+            saveBridgeTask(bridgeProfile(session), task)
+            personalRuns.bridgeRuns(lifeTwinProfile(session)).filter { it.entryId == task.id }
+                .forEach { updatePersonalBridge(it, task) }
+        }
     }
 
     private suspend fun saveBridgeTask(owner: String, task: BridgeTask) {
@@ -115,7 +129,7 @@ internal class OrchestraSync private constructor(private val context: Context) {
         }
     }
 
-    suspend fun queueBridgeLookup(session: Session, deviceId: String, clue: BlendClue) {
+    suspend fun queueBridgeLookup(session: Session, deviceId: String, clue: BlendClue, lifeEventId: String? = null) {
         val requestId = UUID.randomUUID().toString()
         val command = PendingCommand(
             id = requestId,
@@ -127,12 +141,32 @@ internal class OrchestraSync private constructor(private val context: Context) {
                 "size_bytes" to (clue.size ?: JSONObject.NULL), "request_id" to requestId).toString(),
             createdAt = System.currentTimeMillis(),
         )
-        dao.enqueue(command)
+        db.withTransaction {
+            if (lifeEventId != null) {
+                val owner = lifeTwinProfile(session)
+                val event = db.lifeTwinDao().event(owner, lifeEventId)?.payload?.let(::JSONObject)
+                if (event != null) {
+                    require(event.optString("label") == clue.filename) { "工程线索已更新，请在生活记录中重新核对" }
+                    val run = personalBridgeRun(owner, lifeEventId, requestId, clue.filename, Instant.now())
+                    check(personalCapability(context, run) == "local.life.bridge.lookup@1")
+                    personalRuns.add(run)
+                }
+            }
+            dao.enqueue(command)
+        }
         schedule(session)
     }
 
     suspend fun removeBridgeLookup(session: Session, id: String) = bridgeLock.withLock {
-        dao.removeCommand(id, bridgeProfile(session))
+        db.withTransaction {
+            dao.removeCommand(id, bridgeProfile(session))
+            personalRuns.find(id)?.takeIf { it.entryId == null && it.profile == lifeTwinProfile(session) }
+                ?.let { personalRuns.save(it.copy(status = "BRIDGE_CANCELLED")) }
+        }
+    }
+
+    private suspend fun updatePersonalBridge(run: PersonalFabricRun, task: BridgeTask) {
+        personalRuns.save(run.bridgeProgress(task.id, task.status, OffsetDateTime.parse(task.updatedAt).toInstant()))
     }
 
     suspend fun startSession(name: String): Session {
@@ -207,12 +241,16 @@ internal class OrchestraSync private constructor(private val context: Context) {
                 val task = result.value
                 db.withTransaction {
                     saveBridgeTask(command.profile, task)
+                    personalRuns.find(command.id)?.let { updatePersonalBridge(it, task) }
                     dao.complete(command.id)
                 }
                 result
             }
             is Delivery.Rejected -> {
-                dao.reject(command.id, result.detail.ifBlank { "查找请求未获受理（${result.status}）。" })
+                db.withTransaction {
+                    dao.reject(command.id, result.detail.ifBlank { "查找请求未获受理（${result.status}）。" })
+                    personalRuns.find(command.id)?.let { personalRuns.save(it.copy(status = "BRIDGE_FAILED")) }
+                }
                 result
             }
             Delivery.Deferred -> result

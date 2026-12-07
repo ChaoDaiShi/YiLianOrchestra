@@ -2,8 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { request } from './api'
 import { readIdentity } from './identity'
+import { readTwin, recordKnowledge, removeEvent, saveTwin, twinActor } from './lifeTwin'
 
 const emit = defineEmits<{ back: [] }>()
+defineProps<{ twinBack?: boolean }>()
 const topics = {
   cinema: '影院与观影', traffic: '交通与出行', digital: '数字生活', public_service: '公共服务',
   home_life: '居家生活与安全', learning_work: '学习与工作', social: '社交沟通', health: '健康生活常识',
@@ -61,6 +63,7 @@ const error = ref('')
 const choice = ref<number | null>(null)
 const checked = ref(false)
 const study = ref(savedStudy())
+const twinNotice = ref('')
 const today = ref(new Date().toISOString().slice(0, 10))
 const speaking = ref(false)
 const correctionDescription = ref('')
@@ -79,9 +82,26 @@ const studyItem = computed(() => selected.value ? `${selected.value.id}@${select
 const studyStatus = computed(() => study.value[studyItem.value] ?? 'unknown')
 
 function setStudy(status: StudyStatus) {
-  if (!studyItem.value) return
+  if (!studyItem.value || !selected.value) return
   study.value[studyItem.value] = status
   localStorage.setItem(studyKey, JSON.stringify(study.value))
+  twinNotice.value = ''
+  const actor = twinActor()
+  let current = readTwin(localStorage, actor)
+  if (!current.consent.learning_feedback) return
+  try {
+    if (status === 'unknown') {
+      for (const event of current.events.filter(event =>
+        event.sourceType === 'learning_feedback' && event.sourceReference === studyItem.value)) {
+        current = removeEvent(current, event.id)
+      }
+      saveTwin(localStorage, actor, current)
+    } else {
+      saveTwin(localStorage, actor, recordKnowledge(current, studyItem.value, selected.value.title, status, new Date().toISOString()))
+    }
+  } catch {
+    twinNotice.value = '当前浏览器未能更新生活孪生中的学习反馈。'
+  }
 }
 
 function updateDate() {
@@ -97,6 +117,7 @@ function display(item: Knowledge | null) {
   stopSpeech()
   const unchanged = item && selected.value?.id === item.id && selected.value.version.revision === item.version.revision
   selected.value = item
+  twinNotice.value = ''
   choice.value = null
   checked.value = false
   if (unchanged) return
@@ -239,7 +260,7 @@ onUnmounted(() => {
     <header class="atlas-header">
       <div class="atlas-bar">
         <p>忆涟·万象序</p>
-        <button type="button" class="button" @click="emit('back')">返回助手</button>
+        <button type="button" class="button" @click="emit('back')">{{ twinBack ? '返回生活孪生' : '返回助手' }}</button>
       </div>
     </header>
     <main class="atlas-main">
@@ -325,6 +346,7 @@ onUnmounted(() => {
                   <option v-for="(label, id) in statuses" :key="id" :value="id" :disabled="id === 'verified' && studyStatus !== 'verified'">{{ label }}</option>
                 </select>
               </label>
+              <p v-if="twinNotice" class="atlas-error" role="status">{{ twinNotice }}</p>
             </div>
           </template>
           <p v-else class="atlas-conditions">该条目需要重新核验。可查看原始出处和版本记录。</p>

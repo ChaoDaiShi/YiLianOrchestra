@@ -25,8 +25,11 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.time.YearMonth
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,7 +47,7 @@ private fun JSONObject.timestamp(key: String): OffsetDateTime? =
     if (isNull(key)) null else OffsetDateTime.parse(getString(key))
 
 @Composable
-internal fun CinemaLivePane() {
+internal fun CinemaLivePane(session: Session?, fromLifeTwin: Boolean, openKnowledge: () -> Unit) {
     val context = LocalContext.current
     val sync = remember(context) { OrchestraSync.get(context) }
     val scope = rememberCoroutineScope()
@@ -57,7 +60,28 @@ internal fun CinemaLivePane() {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var now by remember { mutableStateOf(OffsetDateTime.now()) }
+    var remaining by remember(session?.userId, fromLifeTwin) { mutableStateOf<BigDecimal?>(null) }
+    var personalLimit by remember(session?.userId, fromLifeTwin) { mutableStateOf<BigDecimal?>(null) }
     val budget = cinemaAmount(budgetText)
+
+    LaunchedEffect(session?.userId, fromLifeTwin) {
+        if (!fromLifeTwin) return@LaunchedEffect
+        val zone = ZoneId.systemDefault()
+        val events = sync.lifeTwin(lifeTwinProfile(session), session).snapshot().events
+        val month = YearMonth.now(zone)
+        val cinemaCategories = setOf("影院", "电影", "观影")
+        val budgeted = events.filter {
+            it.eventType == LifeEventTypes.MONTHLY_BUDGET && it.unit == "CNY" && it.category in cinemaCategories
+        }.maxByOrNull { it.occurredAt }
+        val spent = events.filter {
+            it.eventType == LifeEventTypes.EXPENSE && it.unit == "CNY" && it.category == budgeted?.category &&
+                YearMonth.from(it.occurredAt.atZone(zone)) == month
+        }.sumOf { it.value ?: 0.0 }
+        remaining = budgeted?.value?.let { BigDecimal.valueOf((it - spent).coerceAtLeast(0.0)).setScale(2, RoundingMode.DOWN) }
+        personalLimit = session?.let { actor ->
+            PersonalModelStore(context, sync.profile(actor)).load().cinema.takeIf(PersonalCinema::enabled)?.budget?.let(::cinemaAmount)
+        }
+    }
 
     fun load(path: String, apply: (CinemaSnapshot) -> Unit) {
         busy = true
@@ -93,6 +117,13 @@ internal fun CinemaLivePane() {
         item {
             Panel {
                 SectionTitle("查找影院")
+                if (fromLifeTwin) {
+                    remaining?.let { Hint("生活孪生中当前观影类别月度余额 " + it.toPlainString() + " 元。") }
+                    if (personalLimit != null) TextButton(onClick = {
+                        budgetText = personalLimit?.let { if (remaining == null) it else it.min(remaining) }?.toPlainString().orEmpty()
+                    }) { Text("采用本人票价偏好与当前预算") }
+                    TextButton(onClick = openKnowledge) { Text("在知涟查看影厅与场次说明") }
+                }
                 OutlinedTextField(city, {
                     city = it.take(40)
                     directory = null

@@ -1,0 +1,84 @@
+{
+  "dsl_version": "1.0",
+  "id": "life.bridge.preview",
+  "definition_version": 1,
+  "authority": "personal",
+  "title": "委托涟桥核对 Windows 工程预览",
+  "entry": "approve",
+  "inputs": {
+    "filename": {
+      "type": "text",
+      "visibility": "private"
+    },
+    "device_ref": {
+      "type": "reference",
+      "visibility": "private"
+    },
+    "approval_deadline": {
+      "type": "timestamp",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "completion": {
+      "type": "object",
+      "visibility": "private",
+      "source": {
+        "node_output": {
+          "node": "complete",
+          "port": "results"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "approve",
+      "kind": "approval",
+      "subject": "owner",
+      "summary": "将工程线索交给用户所选设备查找",
+      "targets": [
+        "queue"
+      ],
+      "expires_at": {
+        "input": "approval_deadline"
+      }
+    },
+    {
+      "id": "queue",
+      "kind": "call",
+      "capability": "local.life.bridge.lookup@1",
+      "target": "owner_device",
+      "approval": "approve",
+      "args": {
+        "filename": {
+          "input": "filename"
+        },
+        "device_ref": {
+          "input": "device_ref"
+        }
+      }
+    },
+    {
+      "id": "complete",
+      "kind": "join",
+      "policy": "all_active"
+    }
+  ],
+  "edges": [
+    {
+      "from": "approve",
+      "to": "queue",
+      "case": "approved"
+    },
+    {
+      "from": "approve",
+      "to": "complete",
+      "case": "rejected"
+    },
+    {
+      "from": "queue",
+      "to": "complete"
+    }
+  ]
+}

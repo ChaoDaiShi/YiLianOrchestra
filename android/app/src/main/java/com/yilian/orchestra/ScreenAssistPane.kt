@@ -35,7 +35,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ScreenAssistPane(shared: ScreenImageSelection?, consumeShared: () -> Unit, fillDraft: (String) -> Unit) {
+internal fun ScreenAssistPane(
+    shared: ScreenImageSelection?, consumeShared: () -> Unit, fillDraft: (String) -> Unit, lifeDraft: (String) -> Unit,
+) {
     var selected by remember { mutableStateOf<ScreenImageSelection?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) selected = ScreenImageSelection(uri)
@@ -58,13 +60,13 @@ internal fun ScreenAssistPane(shared: ScreenImageSelection?, consumeShared: () -
             }
         }
         selected?.let { source ->
-            item(key = source.id) { ScreenImageReview(source, fillDraft) }
+            item(key = source.id) { ScreenImageReview(source, fillDraft, lifeDraft) }
         }
     }
 }
 
 @Composable
-private fun ScreenImageReview(selection: ScreenImageSelection, fillDraft: (String) -> Unit) {
+private fun ScreenImageReview(selection: ScreenImageSelection, fillDraft: (String) -> Unit, lifeDraft: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var preview by remember { mutableStateOf<Bitmap?>(null) }
@@ -127,6 +129,7 @@ private fun ScreenImageReview(selection: ScreenImageSelection, fillDraft: (Strin
                 }) { Text("复制文字") }
                 Button(enabled = text.isNotBlank(), onClick = { fillDraft(text) }) { Text("填入助手草稿") }
             }
+            TextButton(enabled = text.isNotBlank(), onClick = { lifeDraft(text) }) { Text("核对并加入生活孪生") }
         }
         if (notice.isNotBlank()) Hint(notice)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)

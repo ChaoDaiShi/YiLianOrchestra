@@ -23,7 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.room.withTransaction
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -155,6 +157,24 @@ internal fun AssistantPane(
     }
     suspend fun identity(): Session = sync.sessions.load() ?: sync.startSession("助手用户")
     fun isActive(item: AssistantEntry) = item.status == "active" || item.status == "permission"
+    suspend fun completeTask(item: AssistantEntry) {
+        val session = sync.sessions.load()
+        val life = sync.lifeTwin(lifeTwinProfile(session))
+        sync.privateDatabase.withTransaction {
+            val current = sync.assistantDao.find(item.id) ?: return@withTransaction
+            if (!isActive(current) || current.type != "task") return@withTransaction
+            val now = Instant.now()
+            sync.assistantDao.save(current.copy(status = "done"))
+            val imported = life.snapshot(now).events.firstOrNull { it.sourceReference == "assistant:" + current.id }
+            if (imported != null) {
+                val reference = "assistant-outcome:" + current.id
+                life.record(LifeEvent(
+                    lifeStableId(reference), LifeDomain.WORK, "task_completion", now, now, ZoneId.systemDefault(),
+                    LifeSource.LOCAL_AGENDA, reference, LifeEvidence.OUTCOME, label = current.title,
+                ))
+            }
+        }
+    }
     fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
     suspend fun review(day: String) {
         val matching = sync.assistantDao.entries().first().filter { item -> isActive(item) &&
@@ -197,7 +217,7 @@ internal fun AssistantPane(
                     "done" -> {
                         val item = sync.assistantDao.entries().first().find { it.type == "task" && isActive(it) && !local.value.isNullOrBlank() && it.title.contains(local.value) }
                         if (item == null) append("没有找到这项未完成的待办。你可以说「查看待办」。")
-                        else { sync.assistantDao.save(item.copy(status="done")); append("已完成「${item.title}」。") }
+                        else { completeTask(item); append("已完成「${item.title}」。") }
                     }
                     "preference" -> if (local.value == null) append("请告诉我出发前想预留多少分钟。") else {
                         val minutes = local.value.toIntOrNull()?.coerceIn(0,180) ?: 10
@@ -400,7 +420,7 @@ internal fun AssistantPane(
                                 item.startAt?.let { Text(formatTime(OffsetDateTime.parse(it)),style=MaterialTheme.typography.labelMedium) }
                                 if(isActive(item)) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                                     if(item.type=="task") TextButton(onClick={work {
-                                        sync.assistantDao.save(item.copy(status="done"))
+                                        completeTask(item)
                                         append("已完成「${item.title}」。")
                                     }}) {Text("完成待办")}
                                     if(item.type in setOf("agenda","reminder")) TextButton(onClick={

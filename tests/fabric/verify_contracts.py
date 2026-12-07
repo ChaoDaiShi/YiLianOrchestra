@@ -163,6 +163,8 @@ def validate_flow(flow, definitions, registry):
             require(spec is not None, f"{ident} capability is not registered")
             require(node["target"] in spec["targets"], f"{ident} incorrect executor")
             require(is_shared or spec["placement"] == "local", f"{ident} crosses a local authority boundary")
+            require(not spec.get("personal_only") or flow["authority"] == "personal",
+                    f"{ident} capability requires personal authority")
             require(node["target"] != "required_devices" or spec.get("aggregation"), f"{ident} needs an aggregation")
             validate_args(node, spec["inputs"])
             gate = node.get("approval")
@@ -233,9 +235,19 @@ def main():
     workflow_check = validator(ROOT / "workflow.schema.json")
     wire_check = validator(ROOT / "node-message.schema.json")
     registry = load(ROOT / "capabilities.v1.json")["capabilities"]
-    flows = [load(path) for path in sorted(EXAMPLES.glob("0*-*.json"))]
+    shared_examples = sorted(EXAMPLES.glob("0*-*.json"))
+    personal_examples = sorted((ROOT / "personal").glob("*.json"))
+    flows = [load(path) for path in [*shared_examples, *personal_examples]]
     definitions = {(flow["id"], flow["definition_version"]): flow for flow in flows}
-    require(len(flows) == 10 and len(definitions) == len(flows), "expected ten distinct definitions")
+    require(len(shared_examples) == 10 and len(personal_examples) == 3 and len(definitions) == len(flows),
+            "expected ten existing and three distinct personal definitions")
+    for path in personal_examples:
+        flow = load(path)
+        require(flow["authority"] == "personal" and flow["entry"] == "approve", "personal effect must start on approval")
+        for node in flow["nodes"]:
+            if node["kind"] == "call":
+                require(registry[node["capability"]].get("personal_only") and node.get("approval") == "approve",
+                        "expected a private device effect behind approval")
     route_ports = registry["cloud.travel.driving_route@1"]["outputs"]
     require(set(route_ports) == {"route"}, "road lookup may not provide action timing")
     for key in (("spending.compare", 2), ("travel.routes", 2)):

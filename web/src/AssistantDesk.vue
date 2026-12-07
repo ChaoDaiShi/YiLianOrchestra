@@ -316,7 +316,7 @@ function keydown(event:KeyboardEvent) {
         <button class="assistant-detail" type="button" @click="emit('capabilities')">能力枢纽</button>
         <button class="assistant-detail" type="button" @click="emit('socialmirror')">言涟</button>
         <button class="assistant-detail" type="button" @click="emit('microripple')">微涟</button>
-        <button class="assistant-detail" type="button" @click="emit('lifemodel')">个人模型</button>
+        <button class="assistant-detail" type="button" @click="emit('lifemodel')">生活孪生</button>
         <button class="assistant-detail" type="button" @click="emit('account')">账号</button>
         <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>
       </nav>

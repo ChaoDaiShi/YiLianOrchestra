@@ -47,6 +47,10 @@ android {
         compose = true
     }
 
+    sourceSets {
+        main.assets.srcDir(rootProject.file('../contracts/fabric/personal'))
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

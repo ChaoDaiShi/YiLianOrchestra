@@ -141,6 +141,18 @@ class GoalApi(
     internal suspend fun personalModelSnapshot(session: Session): PersonalModelSnapshot =
         JSONObject(request("/personal-model/sync", session)).toPersonalModelSnapshot()
 
+    internal suspend fun lifeTwinSummary(session: Session): PersonalModelSnapshot =
+        JSONObject(request("/life-twin/summary-sync", session)).toPersonalModelSnapshot()
+
+    internal suspend fun updateLifeTwinSummary(
+        session: Session, revision: Long, envelope: PersonalModelEnvelope?,
+    ): PersonalModelSnapshot {
+        val body = json("expected_revision" to revision)
+        if (envelope != null) body.put("envelope", envelope.encode())
+        return JSONObject(request("/life-twin/summary-sync", session, body.toString(),
+            method = if (envelope == null) "DELETE" else "PUT")).toPersonalModelSnapshot()
+    }
+
     internal suspend fun syncPersonalModel(session: Session, revision: Long, envelope: PersonalModelEnvelope) {
         request("/personal-model/sync", session, json("expected_revision" to revision, "envelope" to envelope.encode()).toString(),
             UUID.randomUUID().toString(), method = "PUT")

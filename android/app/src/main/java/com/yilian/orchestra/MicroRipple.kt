@@ -102,6 +102,16 @@ internal data class MicroGoal(
         return this
     }
 
+    fun offerBaseline(now: Long, source: MicroSource, evidenceIds: List<String>): MicroGoal {
+        if (settings.paused || !settings.prompts || source !in settings.sources || evidenceIds.isEmpty() ||
+            visiblePrompt(now) != null
+        ) return this
+        val latest = prompts.lastOrNull()
+        if (latest != null && now - latest.shownAt < settings.cooldownHours * HOUR) return this
+        if (prompts.any { it.eventIds == evidenceIds }) return this
+        return copy(prompts = prompts + MicroPrompt(UUID.randomUUID().toString(), source, evidenceIds, now))
+    }
+
     fun respond(id: String, status: MicroPromptStatus): MicroGoal {
         require(status in listOf(MicroPromptStatus.Ignored, MicroPromptStatus.Helpful, MicroPromptStatus.NotHelpful))
         return copy(prompts = prompts.map { prompt ->

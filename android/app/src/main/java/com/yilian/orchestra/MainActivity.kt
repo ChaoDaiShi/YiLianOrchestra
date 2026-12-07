@@ -150,9 +150,13 @@ private fun OrchestraApp(
     var page by rememberSaveable { mutableStateOf("助手") }
     var beforeFeature by rememberSaveable { mutableStateOf("助手") }
     var beforeScreenAssist by rememberSaveable { mutableStateOf("助手") }
+    var beforeModel by rememberSaveable { mutableStateOf("账号") }
     var mirrorDraft by remember { mutableStateOf<String?>(null) }
     var screenDraft by remember { mutableStateOf<String?>(null) }
-    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助")
+    var lifeDraft by remember { mutableStateOf<LifeDraft?>(null) }
+    var lifeBridgeShare by remember { mutableStateOf<TaskBridgeShare?>(null) }
+    var lifeKnowledgeId by rememberSaveable { mutableStateOf<String?>(null) }
+    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟")
     fun openAccount() {
         beforeFeature = page
         page = "账号"
@@ -165,7 +169,7 @@ private fun OrchestraApp(
     }
     fun closeFeature() {
         page = when (page) {
-            "个人模型" -> "账号"
+            "个人模型" -> beforeModel
             "屏幕辅助" -> beforeScreenAssist
             else -> beforeFeature
         }
@@ -202,6 +206,7 @@ private fun OrchestraApp(
                 title = {
                     val title = when {
                         detail != null -> "目标详情"
+                        page == "生活" -> "生活孪生"
                         featureOpen -> page
                         else -> "忆涟·万象序"
                     }
@@ -226,11 +231,11 @@ private fun OrchestraApp(
         snackbarHost = { SnackbarHost(messages) },
         bottomBar = {
             if (detail == null && !featureOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                for (tab in listOf("助手", "目标", "本机", "流程", "涟桥")) {
+                for (tab in listOf("助手", "生活", "目标", "本机", "流程", "涟桥")) {
                     NavigationBarItem(
                         selected = page == tab,
                         onClick = { page = tab },
-                        icon = { TabMark(centered = tab == "助手" || tab == "目标") },
+                        icon = { TabMark(centered = tab in setOf("助手", "生活", "目标")) },
                         label = { Text(tab) },
                     )
                 }
@@ -250,19 +255,52 @@ private fun OrchestraApp(
                 }
                 page == "流程" -> FabricPane(state.session, state.busyWindow)
                 page == "本机" -> LocalSchedule(state, model)
+                page == "生活" -> pages.SaveableStateProvider("life-twin") {
+                    LifeTwinPane(state.session, lifeDraft, { lifeDraft = null }, open = { feature ->
+                        beforeFeature = page
+                        page = when (feature) {
+                            LifeDestination.KNOWLEDGE -> "知涟"
+                            LifeDestination.CHOICES -> "影院场次"
+                            LifeDestination.MICRO -> "微涟"
+                            LifeDestination.SOCIAL -> "言涟"
+                            LifeDestination.FABRIC -> "流程"
+                            LifeDestination.BRIDGE -> "涟桥"
+                            LifeDestination.MODEL -> { beforeModel = "生活"; "个人模型" }
+                            LifeDestination.SCREEN -> "屏幕辅助"
+                        }
+                        if (feature == LifeDestination.SCREEN) beforeScreenAssist = "生活"
+                    }, openBridge = { clue, eventId ->
+                        lifeBridgeShare = TaskBridgeShare(java.util.UUID.randomUUID().toString(), clue, null, lifeEventId = eventId)
+                        page = "涟桥"
+                    }, openKnowledge = { topic ->
+                        beforeFeature = "生活"
+                        lifeKnowledgeId = topic
+                        page = "知涟"
+                    })
+                }
                 page == "涟桥" -> pages.SaveableStateProvider("task-bridge") {
-                    TaskBridgePane(state.session, state.busy, taskBridgeShare,
-                        consumeTaskBridgeShare, ::openAccount, model::adoptSession, model::queueTaskBridgeLookup)
+                    TaskBridgePane(state.session, state.busy, taskBridgeShare ?: lifeBridgeShare,
+                        { if (taskBridgeShare != null) consumeTaskBridgeShare() else lifeBridgeShare = null },
+                        ::openAccount, model::adoptSession, model::queueTaskBridgeLookup)
                 }
-                page == "账号" -> AccountPane(state.session, model) { page = "个人模型" }
+                page == "账号" -> AccountPane(state.session, model) { beforeModel = "账号"; page = "个人模型" }
                 page == "个人模型" -> PersonalModelPane(state.session)
-                page == "屏幕辅助" -> ScreenAssistPane(incomingScreenImage, consumeScreenImage) { approved ->
-                    screenDraft = approved
-                    page = "助手"
+                page == "微涟" -> MicroRipplePane(state.session, ::closeFeature)
+                page == "屏幕辅助" -> ScreenAssistPane(
+                    incomingScreenImage, consumeScreenImage,
+                    fillDraft = { approved -> screenDraft = approved; page = "助手" },
+                    lifeDraft = { approved -> lifeDraft = LifeDraft(LifeSource.SCREEN_OCR, approved); page = "生活" },
+                )
+                page == "知涟" -> pages.SaveableStateProvider("knowledge") {
+                    LifeAtlasPane(state.session, lifeKnowledgeId) { lifeKnowledgeId = null }
                 }
-                page == "知涟" -> pages.SaveableStateProvider("knowledge") { LifeAtlasPane() }
                 page == "言涟" -> SocialMirrorPane(mirrorDraft) { mirrorDraft = null }
-                page == "影院场次" -> pages.SaveableStateProvider("cinema-live") { CinemaLivePane() }
+                page == "影院场次" -> pages.SaveableStateProvider("cinema-live") {
+                    CinemaLivePane(state.session, fromLifeTwin = beforeFeature == "生活", openKnowledge = {
+                        lifeKnowledgeId = null
+                        page = "知涟"
+                    })
+                }
                 else -> GoalsHome(state, model, ::openAccount)
             }
         }

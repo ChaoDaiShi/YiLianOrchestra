@@ -50,7 +50,9 @@ class Evidence(Base):
 
 
 def catalog(db):
-    built = [read(path) for path in sorted((CONTRACTS / "examples").glob("0*-*.json"))]
+    paths = sorted((CONTRACTS / "examples").glob("0*-*.json"))
+    paths.extend(sorted((CONTRACTS / "personal").glob("*.json")))
+    built = [read(path) for path in paths]
     return {(doc["id"], doc["definition_version"]): doc for doc in [
         *built, *(item.payload for item in db.scalars(select(Definition))),
     ]}

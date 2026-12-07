@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -117,11 +119,13 @@ private class KnowledgeStore(context: Context) {
 private fun JSONArray.objects(): List<JSONObject> = List(length(), this::getJSONObject)
 
 @Composable
-internal fun LifeAtlasPane() {
+internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consumeRequest: () -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { KnowledgeStore(context) }
     val api = remember { GoalApi(BuildConfig.API_URL) }
     val scope = rememberCoroutineScope()
+    val profile = lifeTwinProfile(session)
+    val lifeStore = remember(context, profile) { OrchestraSync.get(context).lifeTwin(profile, session) }
     val today = LocalDate.now(ZoneOffset.UTC)
     var query by rememberSaveable { mutableStateOf("") }
     var topic by rememberSaveable { mutableStateOf("") }
@@ -192,7 +196,11 @@ internal fun LifeAtlasPane() {
         }
     }
 
-    LaunchedEffect(Unit) { selectedId?.let(::open) ?: search() }
+    LaunchedEffect(Unit) {
+        val target = requestedTopicId ?: selectedId
+        if (requestedTopicId != null) consumeRequest()
+        target?.let(::open) ?: search()
+    }
     BackHandler(selectedId != null) { selectedId = null; message = "" }
 
     val detail = cache.firstOrNull { it.id == selectedId }
@@ -206,6 +214,9 @@ internal fun LifeAtlasPane() {
                     store.answer(detail, choice)
                     attempts = attempts + (detail.progressKey to choice)
                 }
+            }
+            if (detail?.available(today) == true) item {
+                LifeKnowledgeFeedback(detail, attempts[detail.progressKey], lifeStore)
             }
             if (detail != null) item { KnowledgeCorrections(detail) }
         }
@@ -242,6 +253,59 @@ internal fun LifeAtlasPane() {
                 TextButton(onClick = { open(card.id) }) { Text("查看条目") }
             }
         }
+    }
+}
+
+@Composable
+private fun LifeKnowledgeFeedback(card: KnowledgeCard, attempt: Int?, store: LifeTwinStore) {
+    val scope = rememberCoroutineScope()
+    var enabled by remember(store) { mutableStateOf(false) }
+    var known by remember(store, card.id) { mutableStateOf<LifeKnowledgeStatus?>(null) }
+    var notice by remember(store, card.id) { mutableStateOf("") }
+    var busy by remember(store, card.id) { mutableStateOf(false) }
+    val topic = "lifeatlas:" + card.id
+    LaunchedEffect(store, card.id) {
+        enabled = store.consent(LifeSource.LEARNING_FEEDBACK)?.enabled == true
+        if (enabled) known = store.snapshot().knowledge.firstOrNull { it.topicId == topic }?.status
+    }
+    if (!enabled) return
+
+    fun record(status: LifeKnowledgeStatus) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val now = Instant.now()
+                val reference = topic + ":" + card.revision + ":" + status.name
+                val eventId = lifeStableId(reference)
+                store.record(LifeEvent(
+                    eventId, LifeDomain.KNOWLEDGE, LifeEventTypes.KNOWLEDGE, now, now, ZoneId.systemDefault(),
+                    LifeSource.LEARNING_FEEDBACK, reference, LifeEvidence.OUTCOME,
+                    label = card.title, category = card.topic,
+                ))
+                val saved = store.saveKnowledge(LifeKnowledge(lifeStableId(topic), topic, card.title, status, now, listOf(eventId)))
+                if (saved) known = status
+                notice = if (saved) "已更新本机学习状态。" else "记录未保存，请核对学习反馈授权。"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notice = "无法保存这次反馈，可重试。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Panel {
+        SectionTitle("生活孪生中的学习状态")
+        known?.let { Hint(it.label) }
+        TextButton(onClick = { record(LifeKnowledgeStatus.UNFAMILIAR) }, enabled = !busy) { Text("我还不熟悉") }
+        TextButton(onClick = { record(LifeKnowledgeStatus.LEARNED) }, enabled = !busy) { Text("我已学习") }
+        if (attempt != null) {
+            val understood = attempt == card.exercise?.optInt("answer")
+            TextButton(onClick = { record(if (understood) LifeKnowledgeStatus.PRACTICED else LifeKnowledgeStatus.NEEDS_REVIEW) },
+                enabled = !busy) { Text("记录这次练习结果") }
+        }
+        if (notice.isNotBlank()) Hint(notice)
     }
 }
 
