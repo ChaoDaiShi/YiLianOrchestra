@@ -8,5 +8,8 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY server/orchestra ./orchestra
 COPY contracts/fabric ./contracts/fabric
 ENV FABRIC_CONTRACTS=/app/contracts/fabric
+ARG ORCHESTRA_BUILD_SHA
+ENV ORCHESTRA_BUILD_SHA=$ORCHESTRA_BUILD_SHA
+LABEL org.opencontainers.image.revision=$ORCHESTRA_BUILD_SHA
 EXPOSE 8174
 CMD ["/app/.venv/bin/uvicorn", "orchestra.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8174"]

@@ -2,8 +2,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { request } from './api'
 import { readIdentity } from './identity'
+import { recordKnowledge, removeEvent, twinActor } from './lifeTwin'
+import { updateStoredTwin } from './lifeTwinStore'
 
 const emit = defineEmits<{ back: [] }>()
+defineProps<{ twinBack?: boolean }>()
 const topics = {
   cinema: '影院与观影', traffic: '交通与出行', digital: '数字生活', public_service: '公共服务',
   home_life: '居家生活与安全', learning_work: '学习与工作', social: '社交沟通', health: '健康生活常识',
@@ -55,12 +58,15 @@ const topic = ref<Topic | ''>('')
 const region = ref('')
 const items = ref<Knowledge[]>([])
 const selected = ref<Knowledge | null>(null)
+const searched = ref(false)
+const showExamples = ref(false)
 const panel = ref<HTMLElement | null>(null)
 const busy = ref(false)
 const error = ref('')
 const choice = ref<number | null>(null)
 const checked = ref(false)
 const study = ref(savedStudy())
+const twinNotice = ref('')
 const today = ref(new Date().toISOString().slice(0, 10))
 const speaking = ref(false)
 const correctionDescription = ref('')
@@ -78,10 +84,33 @@ const exercise = computed(() => selected.value?.interactive_spec)
 const studyItem = computed(() => selected.value ? `${selected.value.id}@${selected.value.version.revision}` : '')
 const studyStatus = computed(() => study.value[studyItem.value] ?? 'unknown')
 
-function setStudy(status: StudyStatus) {
-  if (!studyItem.value) return
-  study.value[studyItem.value] = status
-  localStorage.setItem(studyKey, JSON.stringify(study.value))
+async function setStudy(status: StudyStatus) {
+  if (!studyItem.value || !selected.value) return
+  twinNotice.value = ''
+  const next = { ...study.value, [studyItem.value]: status }
+  try {
+    localStorage.setItem(studyKey, JSON.stringify(next))
+    study.value = next
+  } catch {
+    twinNotice.value = '当前浏览器未能保存学习状态。'
+    return
+  }
+  const item = selected.value
+  const reference = studyItem.value
+  const at = new Date().toISOString()
+  try {
+    await updateStoredTwin(twinActor(), current => {
+      if (!current.consent.learning_feedback) return current
+      if (status !== 'unknown') return recordKnowledge(current, reference, item.title, status, at)
+      for (const event of current.events.filter(event =>
+        event.sourceType === 'learning_feedback' && event.sourceReference === reference)) {
+        current = removeEvent(current, event.id)
+      }
+      return current
+    })
+  } catch {
+    twinNotice.value = '当前浏览器未能更新生活孪生中的学习反馈。'
+  }
 }
 
 function updateDate() {
@@ -97,6 +126,8 @@ function display(item: Knowledge | null) {
   stopSpeech()
   const unchanged = item && selected.value?.id === item.id && selected.value.version.revision === item.version.revision
   selected.value = item
+  showExamples.value = false
+  twinNotice.value = ''
   choice.value = null
   checked.value = false
   if (unchanged) return
@@ -134,6 +165,7 @@ async function search() {
   error.value = ''
   try {
     const result = await request<{ items: Knowledge[] }>(`/lifeatlas/knowledge?${params}`)
+    searched.value = true
     items.value = result.items
     const previous = items.value.find(item => item.id === selected.value?.id)
     display(previous ?? null)
@@ -225,7 +257,6 @@ let clock: number
 onMounted(() => {
   clock = window.setInterval(updateDate, 30_000)
   document.addEventListener('visibilitychange', updateDate)
-  void search()
 })
 onUnmounted(() => {
   window.clearInterval(clock)
@@ -239,13 +270,13 @@ onUnmounted(() => {
     <header class="atlas-header">
       <div class="atlas-bar">
         <p>忆涟·万象序</p>
-        <button type="button" class="button" @click="emit('back')">返回助手</button>
+        <button type="button" class="button" @click="emit('back')">{{ twinBack ? '返回生活孪生' : '返回助手' }}</button>
       </div>
     </header>
     <main class="atlas-main">
       <h1>知涟知识库</h1>
       <form class="atlas-search" aria-label="知识检索" @submit.prevent="search">
-        <label>关键词 <input v-model="query" type="search" maxlength="120" placeholder="例如 地铁换乘、IMAX、验证码"></label>
+        <label>关键词 <input v-model="query" type="search" maxlength="120"></label>
         <label><span id="atlas-topic-label">主题</span> <select v-model="topic" aria-labelledby="atlas-topic-label">
           <option value="">全部主题</option>
           <option v-for="(label, id) in topics" :key="id" :value="id">{{ label }}</option>
@@ -262,7 +293,7 @@ onUnmounted(() => {
       <p v-if="error" class="atlas-error" role="alert">{{ error }}</p>
       <div :aria-busy="busy" class="atlas-grid">
         <aside class="atlas-results" aria-label="知识条目">
-          <p class="atlas-count" role="status">{{ busy ? '正在读取知识…' : `${items.length} 条知识` }}</p>
+          <p v-if="busy || searched" class="atlas-count" role="status">{{ busy ? '正在读取知识…' : `${items.length} 条知识` }}</p>
           <ul v-if="items.length">
             <li v-for="item in items" :key="item.id">
               <button type="button" :aria-current="item.id === selected?.id ? 'true' : undefined" :disabled="busy" @click="open(item)">
@@ -271,7 +302,7 @@ onUnmounted(() => {
               </button>
             </li>
           </ul>
-          <p v-else-if="!busy && !error" class="atlas-empty">没有匹配的资料，可换关键词或调整筛选。</p>
+          <p v-else-if="!busy && !error" class="atlas-empty">{{ searched ? '没有匹配的资料，可换关键词或调整筛选。' : '输入关键词或选择筛选条件后搜索知识。' }}</p>
         </aside>
 
         <article v-if="selected" ref="panel" class="atlas-card panel" tabindex="-1">
@@ -313,11 +344,14 @@ onUnmounted(() => {
               </form>
             </details>
             <section v-if="selected.examples.length" class="atlas-section" aria-label="示例问答">
-              <details><summary>示例问答</summary>
+              <button type="button" class="button" :aria-expanded="showExamples" @click="showExamples = !showExamples">
+                {{ showExamples ? '收起示例问答' : '查看示例问答' }}
+              </button>
+              <template v-if="showExamples">
                 <dl v-for="example in selected.examples" :key="example.question" class="atlas-example">
                   <dt>{{ example.question }}</dt><dd>{{ example.answer }}</dd>
                 </dl>
-              </details>
+              </template>
             </section>
             <div class="atlas-section atlas-study">
               <label><span id="atlas-study-label">学习状态（仅此浏览器）</span>
@@ -325,6 +359,7 @@ onUnmounted(() => {
                   <option v-for="(label, id) in statuses" :key="id" :value="id" :disabled="id === 'verified' && studyStatus !== 'verified'">{{ label }}</option>
                 </select>
               </label>
+              <p v-if="twinNotice" class="atlas-error" role="status">{{ twinNotice }}</p>
             </div>
           </template>
           <p v-else class="atlas-conditions">该条目需要重新核验。可查看原始出处和版本记录。</p>

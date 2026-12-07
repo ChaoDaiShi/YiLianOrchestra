@@ -19,6 +19,20 @@ plugins {
 }
 
 def orchestraApiUrl = providers.gradleProperty('orchestraApiUrl')
+def checkOrchestraSource = providers.exec {
+    workingDir rootProject.projectDir
+    commandLine 'git', 'status', '--porcelain'
+    ignoreExitValue = true
+}
+def orchestraBuildSha = providers.environmentVariable('ORCHESTRA_BUILD_SHA').orElse(checkOrchestraSource.result.zip(checkOrchestraSource.standardOutput.asText) { result, status ->
+    if (result.exitValue != 0 || !status.trim().isEmpty()) return 'unmarked'
+    return providers.exec {
+        workingDir rootProject.projectDir
+        commandLine 'git', 'rev-parse', 'HEAD'
+        ignoreExitValue = true
+    }.standardOutput.asText.get().trim() ?: 'unmarked'
+}).get()
+def orchestraEnvironment = providers.environmentVariable('ORCHESTRA_MODE')
 def localSherpaAar = rootProject.file('../.local/sensevoice/sherpa-onnx-static-link-onnxruntime-2.0.3.aar')
 
 android {
@@ -31,20 +45,28 @@ android {
         targetSdk = 36
         versionCode = 8
         versionName = '0.7.1'
+        testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
         def serviceUrl = orchestraApiUrl.getOrElse('')
         buildConfigField 'String', 'API_URL', "\"${serviceUrl}\""
+        buildConfigField 'String', 'BUILD_SHA', "\"${orchestraBuildSha}\""
+        buildConfigField 'String', 'BUILD_ENVIRONMENT', "\"${orchestraEnvironment.getOrElse('production')}\""
     }
 
     buildTypes {
         debug {
             def debugServiceUrl = orchestraApiUrl.getOrElse('http://10.0.2.2:8174')
             buildConfigField 'String', 'API_URL', "\"${debugServiceUrl}\""
+            buildConfigField 'String', 'BUILD_ENVIRONMENT', "\"${orchestraEnvironment.getOrElse('development')}\""
         }
     }
 
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+
+    sourceSets {
+        main.assets.srcDir(rootProject.file('../contracts/fabric/personal'))
     }
 
     compileOptions {
@@ -74,4 +96,6 @@ dependencies {
         : 'com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:2.0.3@aar')
     ksp 'androidx.room:room-compiler:2.8.4'
     testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'junit:junit:4.13.2'
 }

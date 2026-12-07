@@ -22,6 +22,7 @@
     "authority": {
       "enum": [
         "local",
+        "personal",
         "shared"
       ]
     },

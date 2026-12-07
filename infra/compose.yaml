@@ -28,6 +28,8 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
+      args:
+        ORCHESTRA_BUILD_SHA: ${ORCHESTRA_BUILD_SHA:-}
     image: yilian-orchestra-api
     environment:
       DATABASE_URL: *database-url
@@ -62,6 +64,8 @@ services:
     build:
       context: ..
       dockerfile: infra/Web.Dockerfile
+      args:
+        ORCHESTRA_BUILD_SHA: ${ORCHESTRA_BUILD_SHA:-}
     ports:
       - "127.0.0.1:${ORCHESTRA_WEB_PORT:-8184}:8080"
     depends_on:

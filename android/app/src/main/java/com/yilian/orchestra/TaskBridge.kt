@@ -21,7 +21,7 @@ internal fun blendClue(name: String?, size: Long?): BlendClue? {
     return BlendClue(filename, size)
 }
 
-internal data class TaskBridgeShare(val id: String, val clue: BlendClue?, val error: String?)
+internal data class TaskBridgeShare(val id: String, val clue: BlendClue?, val error: String?, val lifeEventId: String? = null)
 
 @Suppress("DEPRECATION")
 internal suspend fun readTaskBridgeShare(context: Context, intent: Intent): TaskBridgeShare = withContext(Dispatchers.IO) {
@@ -81,7 +81,16 @@ internal data class BridgeDevice(
     val lastSeenAt: String?,
     val revoked: Boolean,
     val document: JSONObject,
-)
+) {
+    private val capabilities get() = document.optJSONObject("capabilities")
+    private fun hasAction(action: String): Boolean = capabilities?.optJSONArray("actions")?.let { actions ->
+        (0 until actions.length()).any { actions.optString(it) == action }
+    } == true
+
+    val canLookup: Boolean get() = !revoked && hasAction("blend.lookup")
+    val canRenderPreview: Boolean get() = !revoked && hasAction("blend.render.preview") &&
+        capabilities?.optionalString("blender_version")?.isNotBlank() == true
+}
 
 internal data class BridgeCandidate(val id: String, val path: String, val size: Long, val sha256: String)
 

@@ -199,7 +199,8 @@ Android 先持久保存设备派发和本机意图日志，再读取私有信息
 | 方法与路径 | 请求和版本条件 | 返回 |
 | --- | --- | --- |
 | `GET /v1/workflow-capabilities` | 按当前主体和设备能力筛选 | 允许的能力、版本、执行侧、端口、授权及效果策略 |
-| `POST /v1/workflow-definitions` | 组织者或开发发布主体提交 DSL，服务器执行编译 | 201 定义版本和摘要，422 精确 JSON Pointer 及诊断 |
+| `GET /v1/workflow-definitions` | 已认证用户查看当前登记的共享工作流 | 定义、版本与调用者的可用状态。受限或不可用时给出接入说明 |
+| `POST /v1/workflow-definitions` | 开发环境提交共享 DSL，服务器验证实际执行器和编译结果。正式环境使用版本登记表 | 201 定义版本和摘要。正式环境返回 403，无效定义返回 422 |
 | `POST /v1/workflow-runs` | `goal_id`、定义引用、共享输入。目标所有者授权 | 201 `RunSnapshot`。首个事件序号为 1 |
 | `GET /v1/workflow-runs/{run_id}` | 成员范围读取 | 快照、当前图版本、节点状态、最近事件序号 |
 | `GET /v1/workflow-runs/{run_id}/events` | `after` 和 `limit`，默认 50，最大 100 | 事件序列、续读游标和最新序号 |

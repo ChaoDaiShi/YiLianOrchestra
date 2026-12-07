@@ -188,7 +188,8 @@ def live_response(endpoint, inputs, validity, selector):
     app_id = getenv("YINGLEXING_APP_ID", "").strip()
     app_secret = getenv("YINGLEXING_APP_SECRET", "").strip()
     if not app_id or not app_secret:
-        return dict(status="unconfigured", source_url=source_url, items=[], message="尚未配置影乐星合作账号。")
+        return dict(status="unconfigured", source_url=source_url, items=[],
+                    message="影乐星实时场次未连接。请由服务管理员配置 YINGLEXING_APP_ID 和 YINGLEXING_APP_SECRET。")
 
     metadata = {}
     try:

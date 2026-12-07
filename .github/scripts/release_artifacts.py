@@ -105,12 +105,15 @@ python "$agentHome/taskbridge_agent.py" run
             raise ValueError("The Windows install ZIP failed its content audit.")
 
 
-def check_apk_origin(apk, url):
-    expected = url.encode("ascii") + b"\0"
+def check_apk_origin(apk, url, sha):
+    expected = {value.encode("ascii") + b"\0": value for value in (url, canonical_sha(sha))}
     with ZipFile(apk) as archive:
-        dex_files = (name for name in archive.namelist() if re.fullmatch(r"classes[0-9]*\.dex", name))
-        if not any(expected in archive.read(name) for name in dex_files):
-            raise ValueError("The configured HTTPS API URL was not found in the APK bytecode.")
+        for name in archive.namelist():
+            if re.fullmatch(r"classes[0-9]*\.dex", name):
+                dex = archive.read(name)
+                expected = {encoded: value for encoded, value in expected.items() if encoded not in dex}
+        if expected:
+            raise ValueError(f"Missing build identity in APK bytecode: {', '.join(expected.values())}.")
 
 
 def write_manifest(directory, sha, api):
@@ -123,6 +126,8 @@ def write_manifest(directory, sha, api):
 候选源码提交 `{sha}`
 
 Android 和 Windows 使用的 API 地址为 `{api}`。
+
+部署时在生产环境文件中设置 `ORCHESTRA_BUILD_SHA={sha}`。使用部署后的 `/v1/build-info` 和 Web 构建信息核对版本。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -160,6 +165,7 @@ def main():
     apk = commands.add_parser("check-apk")
     apk.add_argument("apk", type=Path)
     apk.add_argument("api")
+    apk.add_argument("sha")
     final = commands.add_parser("finalize")
     final.add_argument("directory", type=Path)
     final.add_argument("sha")
@@ -183,7 +189,7 @@ def main():
         elif args.command == "windows":
             windows_archive(args.repo, args.sha, args.api, args.output)
         elif args.command == "check-apk":
-            check_apk_origin(args.apk, args.api)
+            check_apk_origin(args.apk, args.api, args.sha)
         else:
             write_manifest(args.directory, args.sha, args.api)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

@@ -15,6 +15,30 @@
     }
   ],
   "paths": {
+    "/v1/build-info": {
+      "get": {
+        "operationId": "readBuildInfo",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Identity of the running API build",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["commit_sha", "environment", "version"],
+                  "properties": {
+                    "commit_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$"},
+                    "environment": {"enum": ["development", "production"]},
+                    "version": {"type": "string"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "readHealth",
@@ -1120,6 +1144,7 @@
       "Receipt": {
         "type": "object",
         "properties": {
+          "kind": {"const": "USER_REPORTED"},
           "candidate_id": {
             "type": "string",
             "format": "uuid"
@@ -1138,6 +1163,7 @@
           }
         },
         "required": [
+          "kind",
           "candidate_id",
           "note",
           "recorded_at",

@@ -18,6 +18,7 @@ type Task = {
 type Pairing = { code: string; expires_at: string }
 
 const emit = defineEmits<{ back: []; account: [] }>()
+defineProps<{ twinBack?: boolean }>()
 const route = '/taskbridge'
 const statuses: Record<Status, string> = {
   CREATED: '等待电脑接收', LOCATING: '正在查找', APPROVAL_REQUIRED: '待确认工程与帧号',
@@ -49,8 +50,11 @@ const preview = ref('')
 const previewTask = ref('')
 const requestKey = ref('')
 const pendingFile = computed(() => filename.value.trim())
-const available = computed(() => devices.value.filter(device => !device.revoked))
+const supports = (device: Device, name: string) => !device.revoked && device.capabilities?.actions.includes(name) === true
+const available = computed(() => devices.value.filter(device => supports(device, 'blend.lookup')))
 const task = computed(() => tasks.value.find(item => item.id === taskId.value))
+const taskDevice = computed(() => devices.value.find(device => device.id === task.value?.device_id))
+const canRender = computed(() => taskDevice.value !== undefined && supports(taskDevice.value, 'blend.render.preview'))
 const selectedDevice = computed(() => available.value.find(item => item.id === deviceId.value))
 const frameNumber = computed(() => /^\d+$/.test(frame.value) && Number(frame.value) <= 1048574 ? Number(frame.value) : null)
 const formatSize = (size: number) => number.format(size) + ' 字节'
@@ -180,7 +184,7 @@ async function submit() {
 
 async function command(item: Task, kind: 'approve' | 'cancel' | 'retry-lookup') {
   const account = session.value
-  if (!account) return
+  if (!account || (kind === 'approve' && !canRender.value)) return
   await action(async () => {
     try {
       const data = kind === 'approve' ? { candidate_id: candidateId.value, frame: frameNumber.value } : {}
@@ -195,7 +199,7 @@ async function command(item: Task, kind: 'approve' | 'cancel' | 'retry-lookup') 
 
 async function openPreview(item: Task) {
   const account = session.value
-  if (!account || !item.receipt) return
+  if (!account || item.status !== 'VERIFIED' || !item.receipt) return
   await action(async () => {
     const response = await authorizedFetch(route + '/tasks/' + item.id + '/artifact', {}, account)
     if (!response.ok) throw new Error('读取预览失败。')
@@ -229,7 +233,7 @@ onUnmounted(() => {
       <div><h1>涟桥 · 原位渲染</h1><p class="muted">在已授权的 Windows 电脑上预览 Blender 工程。</p></div>
       <div class="bridge-actions">
         <button type="button" class="button" @click="emit('account')">账号与会话</button>
-        <button type="button" class="button" @click="emit('back')">返回助手</button>
+        <button type="button" class="button" @click="emit('back')">{{ twinBack ? '返回生活孪生' : '返回助手' }}</button>
       </div>
     </header>
     <p v-if="error" class="bridge-error" role="alert">{{ error }}</p>
@@ -280,6 +284,7 @@ onUnmounted(() => {
       </section>
       <section class="panel bridge-panel">
         <h2>查找 Blender 工程</h2>
+        <p v-if="!available.length" class="muted">当前没有可查找工程的电脑。配对 Windows 代理并启动它以登记能力。</p>
         <form class="bridge-stack" @submit.prevent="submit">
           <div class="bridge-row">
             <label>目标电脑
@@ -332,11 +337,12 @@ onUnmounted(() => {
             <label>预览帧号
               <input v-model="frame" inputmode="numeric" required>
             </label>
-            <button class="button button-primary" :disabled="busy || !candidateId || frameNumber === null">批准渲染并回传一张 PNG</button>
+            <p v-if="!canRender" class="muted">当前电脑未登记 Blender 渲染能力。请安装 Blender，并用 Blender 路径重新启动 Windows 代理。</p>
+            <button class="button button-primary" :disabled="busy || !canRender || !candidateId || frameNumber === null">批准渲染并回传一张 PNG</button>
           </form>
           <p v-if="task.selected" class="muted">已选择 {{ task.selected.path }} · 第 {{ task.frame }} 帧</p>
           <button v-if="cancellable.has(task.status)" class="button" type="button" :disabled="busy" @click="command(task, 'cancel')">取消任务</button>
-          <div v-if="task.receipt" class="bridge-stack">
+          <div v-if="task.status === 'VERIFIED' && task.receipt" class="bridge-stack">
             <p>{{ task.receipt.output.width }} × {{ task.receipt.output.height }} · {{ formatSize(task.receipt.output.size_bytes) }}</p>
             <p class="muted">产物 SHA-256 <code>{{ task.receipt.output.sha256 }}</code></p>
             <div class="bridge-actions">

@@ -10,7 +10,7 @@ from sqlalchemy import delete, select, update
 from . import accounts, goals, taskbridge
 from .api import Actor, Bearer, Database
 from .orders import PurchaseReview, view as order_view
-from .personal_sync import PersonalSync
+from .personal_sync import LifeTwinSummarySync, PersonalSync
 from .storage import IdempotencyRecord, User, insert_if_missing
 
 router = APIRouter(prefix="/v1/accounts", tags=["正式账号"])
@@ -178,13 +178,15 @@ def export(db: Database, actor: Actor):
     tasks = db.scalars(select(taskbridge.Task).where(taskbridge.Task.user_id == actor.id)).all()
     orders = db.scalars(select(PurchaseReview).where(PurchaseReview.user_id == actor.id)).all()
     personal = db.get(PersonalSync, actor.id)
+    life_summary = db.get(LifeTwinSummarySync, actor.id)
     accounts.audit(db, "account.export", "accepted", actor.id)
     db.commit()
     return {"account": {"id": actor.id, "handle": profile.handle, "display_name": actor.display_name},
             "sessions": session_records(db, actor), "goals": goals.list_goals(db, actor),
             "devices": [taskbridge.device_view(item, accounts.clock()) for item in devices],
             "tasks": [taskbridge.task_view(item) for item in tasks], "orders": [order_view(item) for item in orders],
-            "personal_model": ({"revision": personal.revision, "envelope": personal.envelope} if personal else None)}
+            "personal_model": ({"revision": personal.revision, "envelope": personal.envelope} if personal else None),
+            "life_twin_summary": ({"revision": life_summary.revision, "envelope": life_summary.envelope} if life_summary else None)}
 
 
 @router.delete("/me", status_code=204, response_class=Response)
@@ -197,7 +199,7 @@ def remove(body: AccountRemoval, db: Database, actor: Actor):
         raise accounts.denied()
     own_tasks = select(taskbridge.Task.id).where(taskbridge.Task.user_id == actor.id)
     db.execute(delete(taskbridge.Artifact).where(taskbridge.Artifact.task_id.in_(own_tasks)))
-    for model in (taskbridge.Task, taskbridge.Pairing, taskbridge.Device, PurchaseReview, PersonalSync,
+    for model in (taskbridge.Task, taskbridge.Pairing, taskbridge.Device, PurchaseReview, PersonalSync, LifeTwinSummarySync,
                   accounts.AccountSession, accounts.Audit):
         db.execute(delete(model).where(model.user_id == actor.id))
     db.execute(delete(accounts.Usage).where(accounts.Usage.subject == actor.id))

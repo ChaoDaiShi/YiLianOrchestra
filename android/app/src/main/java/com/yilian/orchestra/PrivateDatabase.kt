@@ -56,8 +56,12 @@ interface PrivateDao {
 }
 
 @Database(
-    entities = [PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class, DeviceResult::class, LocalAgenda::class, AssistantEntry::class],
-    version = 4,
+    entities = [
+        PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class,
+        DeviceResult::class, LocalAgenda::class, AssistantEntry::class,
+        LifeEventRow::class, LifeRecordRow::class, PersonalFabricRun::class, LifeAnalysisStamp::class,
+    ],
+    version = 6,
     exportSchema = false,
 )
 abstract class PrivateDatabase : RoomDatabase() {
@@ -65,6 +69,8 @@ abstract class PrivateDatabase : RoomDatabase() {
     abstract fun syncDao(): SyncDao
     abstract fun fabricDao(): FabricDao
     abstract fun assistantDao(): AssistantDao
+    abstract fun lifeTwinDao(): LifeTwinDao
+    abstract fun personalFabricDao(): PersonalFabricDao
 
     companion object {
         fun open(context: Context): PrivateDatabase =
@@ -94,6 +100,15 @@ abstract class PrivateDatabase : RoomDatabase() {
                     override fun migrate(db: SupportSQLiteDatabase) {
                         db.execSQL("CREATE TABLE assistant_entries (id TEXT NOT NULL PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, startAt TEXT, endAt TEXT, details TEXT NOT NULL, status TEXT NOT NULL)")
                     }
+                })
+                .addMigrations(object : Migration(4, 5) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        createLifeTwinTables(db)
+                        createPersonalFabricTable(db)
+                    }
+                })
+                .addMigrations(object : Migration(5, 6) {
+                    override fun migrate(db: SupportSQLiteDatabase) = createLifeTwinAnalysisTable(db)
                 })
                 .build()
     }

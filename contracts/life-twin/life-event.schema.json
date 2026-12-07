@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "YiLian Life Twin local event v1",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "domain": {
+      "enum": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07",
+        "D08",
+        "D09",
+        "D10",
+        "D11",
+        "D12",
+        "D13",
+        "D14",
+        "D15",
+        "D16"
+      ]
+    },
+    "event_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_type": {
+      "enum": [
+        "manual",
+        "local_agenda",
+        "app_usage",
+        "sensevoice",
+        "screen_ocr",
+        "spending_import",
+        "trip",
+        "learning_feedback",
+        "social_feedback"
+      ]
+    },
+    "source_reference": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence_kind": {
+      "enum": [
+        "user_reported",
+        "direct_observation",
+        "proxy_observation",
+        "planned",
+        "outcome"
+      ]
+    },
+    "shape": {
+      "enum": [
+        "point",
+        "duration",
+        "interval",
+        "state_change"
+      ]
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "value": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unit": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "label": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "category": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "consent_scope": {
+      "enum": [
+        "manual",
+        "local_agenda",
+        "app_usage",
+        "sensevoice",
+        "screen_ocr",
+        "spending_import",
+        "trip",
+        "learning_feedback",
+        "social_feedback"
+      ]
+    },
+    "privacy_class": {
+      "const": "private_local"
+    },
+    "retention_until": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "event_id",
+    "domain",
+    "event_type",
+    "occurred_at",
+    "observed_at",
+    "timezone",
+    "source_type",
+    "source_reference",
+    "evidence_kind",
+    "shape",
+    "confidence",
+    "consent_scope",
+    "privacy_class",
+    "schema_version"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "shape": {
+            "const": "interval"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "ended_at"
+        ],
+        "properties": {
+          "ended_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  ]
+}

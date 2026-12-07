@@ -1,16 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { request, type Goal, type Session } from './api'
+import { receiptKindLabel, workflowProvenanceLabel } from './presentation'
 
-interface Template { id: string; title: string; authority: string; definition_version: number; inputs: Record<string, { type: string }> }
+type Availability = { status: 'available' | 'limited' | 'unavailable'; reason?: string }
+interface Template {
+  id: string; title: string; authority: string; definition_version: number
+  inputs: Record<string, { type: string }>; availability?: Availability
+}
 interface NodeView {
   node_id: string; kind: string; status: string; detail?: string
+  receipt_kind?: string
   summary?: string; can_vote?: boolean; approval_id?: string; effect_digest?: string
   votes?: number; required?: number; can_evaluate?: boolean
   window?: { start_at: string; end_at: string }; outputs?: Record<string, unknown>
 }
 interface Run {
   run_id: string; goal_id: string; title: string; state: string; owner: boolean; definition: string
+  receipt_kind?: string
+  provenance?: keyof typeof workflowProvenanceLabel
   graph_revision: number; run_revision: number; nodes: NodeView[]; outputs: Record<string, unknown>
   signals: { kind: string; correlation: string }[]
 }
@@ -34,6 +42,8 @@ const run = computed(() => runs.value.find(item => item.run_id === selected.valu
 const rankedOffers = computed(() => Array.isArray(run.value?.outputs.ranking)
   ? run.value.outputs.ranking as RankedOffer[] : [])
 const template = computed(() => templates.value.find(item => item.id === templateId.value))
+const launchable = (item: Template) => item.availability?.status === 'available' || item.availability?.status === 'limited'
+const canLaunch = computed(() => template.value !== undefined && launchable(template.value) && Boolean(goalId.value))
 const eligible = computed(() => props.goals.filter(goal =>
   goal.participants.some(member => member.id === props.actor.user_id && member.role === 'owner')
   && !runs.value.some(item => item.goal_id === goal.id)))
@@ -43,10 +53,10 @@ const busy = ref(false)
 const impact = ref('')
 const repair = ref<Repair>()
 const labels: Record<string, string> = {
-  READY: '可执行', RUNNING: '运行中', WAITING: '等待参与', REPAIR_PENDING: '等待修复',
-  BLOCKED: '待处理', SUCCEEDED: '已完成', FAILED: '失败', PAUSED: '已暂停',
+  READY: '准备中', RUNNING: '运行中', WAITING: '等待参与', REPAIR_PENDING: '等待修复',
+  BLOCKED: '待处理', SUCCEEDED: '已结束', FAILED: '失败', PAUSED: '已暂停',
   CANCELLED: '已取消', PENDING: '等待依赖', DISPATCHED: '等待设备', ACKNOWLEDGED: '设备已接收',
-  SKIPPED: '未激活', UNKNOWN: '结果待核验',
+  SKIPPED: '未激活', UNKNOWN: '结果待核验', UNAVAILABLE: '不可用',
 }
 const fieldLabels: Record<string, string> = {
   origin: '起点经纬度', destination: '终点经纬度', budget_minor: '预算（分）', currency: '币种',
@@ -71,6 +81,8 @@ const taskTitle = (item: Run) => props.goals.find(value => value.id === item.goa
 const taskStatus = (item: Run) => item.state === 'WAITING'
   && item.nodes.some(node => node.node_id === 'wait_time' && node.status === 'WAITING')
   ? '等待出发时点' : statusFor(item.state)
+const historyLabel = (item: Run) => item.provenance === 'LEGACY_TEMPLATE_FIELDS' ? '旧版预填字段'
+  : item.provenance === 'RETIRED_ROUTE_ESTIMATE' ? '旧版路线估算' : ''
 const runPath = (id: string) => '/workflow-runs/' + id
 const uuid = () => globalThis.crypto.randomUUID()
 
@@ -81,6 +93,21 @@ async function refresh() {
     const data = await request<{ events: Event[] }>(runPath(selected.value) + '/events', props.actor)
     events.value = data.events
   } else events.value = []
+}
+
+async function refreshDefinitions() {
+  const latest = new Map<string, Template>()
+  for (const item of await request<Template[]>('/workflow-definitions', props.actor)) {
+    if (item.authority !== 'shared' || item.id === 'travel.routes') continue
+    const previous = latest.get(item.id)
+    if (!previous || previous.definition_version < item.definition_version) latest.set(item.id, item)
+  }
+  templates.value = [...latest.values()]
+}
+
+async function refreshAll() {
+  await refreshDefinitions()
+  await refresh()
 }
 
 async function work(action: () => Promise<void>) {
@@ -98,6 +125,14 @@ function suggest() {
     const draft = await request<{definition:{id:string}; inputs:Record<string,unknown>; missing:string[]; source:string}>(
       "/workflow-drafts", props.actor, {intent: intent.value.trim()},
     )
+    await refreshDefinitions()
+    const matched = templates.value.find(item => item.id === draft.definition.id)
+    if (!matched || !launchable(matched)) {
+      templateId.value = ''
+      await nextTick()
+      draftMessage.value = matched?.availability?.reason ?? '当前工作台无法执行这个目标。'
+      return
+    }
     templateId.value = draft.definition.id
     await nextTick()
     values.value = Object.fromEntries(Object.entries(draft.inputs).map(([key, value]) => {
@@ -108,7 +143,7 @@ function suggest() {
       return [key, String(value)]
     }))
     const source = draft.source === 'model' ? '模型' : '本机服务规则'
-    draftMessage.value = source + '已找到一种可用工作流，请核对已填写的信息和待补字段。'
+    draftMessage.value = source + '已匹配工作流，请核对已填写的信息和待补字段。'
   })
 }
 
@@ -127,7 +162,7 @@ function createGoal() {
 
 function start() {
   const chosen = template.value
-  if (!chosen || !goalId.value) return
+  if (!chosen || !canLaunch.value) return
   return work(async () => {
     const inputs = Object.fromEntries(Object.entries(chosen.inputs).map(([name, port]) => {
       const value = name === 'activity_ref' ? goalId.value : values.value[name] ?? ''
@@ -185,16 +220,7 @@ function commitRepair() {
 
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
-  void work(async () => {
-    const latest = new Map<string, Template>()
-    for (const item of await request<Template[]>('/workflow-definitions', props.actor)) {
-      if (item.authority !== 'shared' || item.id === 'travel.routes') continue
-      const previous = latest.get(item.id)
-      if (!previous || previous.definition_version < item.definition_version) latest.set(item.id, item)
-    }
-    templates.value = [...latest.values()]
-    await refresh()
-  })
+  void work(refreshAll)
   timer = setInterval(() => {
     if (!busy.value && selected.value) void refresh().catch(() => {})
   }, 5000)
@@ -206,7 +232,7 @@ onUnmounted(() => clearInterval(timer))
   <main class="workspace">
     <div class="workspace-header">
       <h1>涟序引擎</h1>
-      <button type="button" class="button" @click="work(refresh)" :disabled="busy">刷新工作流</button>
+      <button type="button" class="button" @click="work(refreshAll)" :disabled="busy">刷新工作流</button>
     </div>
     <p v-if="failure" class="notice error" role="alert">{{ failure }}</p>
     <div class="workspace-grid fabric-grid">
@@ -217,7 +243,8 @@ onUnmounted(() => clearInterval(timer))
           <ul v-else class="goal-list">
             <li v-for="item in runs" :key="item.run_id">
               <button class="goal-button" :aria-current="item.run_id === selected ? 'true' : undefined" :disabled="busy" @click="selected = item.run_id">
-                <strong>{{ taskTitle(item) }}</strong><small>{{ taskStatus(item) }}</small>
+                <strong>{{ taskTitle(item) }}</strong>
+                <small>{{ [taskStatus(item), historyLabel(item)].filter(Boolean).join(' · ') }}</small>
               </button>
             </li>
           </ul>
@@ -255,9 +282,17 @@ onUnmounted(() => clearInterval(timer))
             <label for="fabric-template">工作流</label>
             <select id="fabric-template" v-model="templateId" required>
               <option value="">选择工作流</option>
-              <option v-for="item in templates" :value="item.id" :key="item.id">{{ workflowLabel(item.id, item.title) }}</option>
+              <option v-for="item in templates" :value="item.id" :key="item.id" :disabled="!launchable(item)">
+                {{ workflowLabel(item.id, item.title) }}{{ !launchable(item) ? '（不可用）' : item.availability?.status === 'limited' ? '（部分可用）' : '' }}
+              </option>
             </select>
             <p class="muted compact-text">本机日程在 Android 工作流中办理。</p>
+            <ul v-if="templates.some(item => !launchable(item))" class="muted compact-text">
+              <li v-for="item in templates.filter(item => !launchable(item))" :key="item.id">
+                {{ workflowLabel(item.id, item.title) }}不可用。{{ item.availability?.reason ?? '服务端未提供可执行状态。' }}
+              </li>
+            </ul>
+            <p v-if="template?.availability?.status === 'limited'" class="muted compact-text">{{ template.availability.reason }}</p>
             <template v-for="(spec, name) in template?.inputs" :key="name">
               <template v-if="name !== 'activity_ref'">
                 <label :for="'fabric-' + name">{{ fieldLabels[name] ?? name }}</label>
@@ -267,18 +302,20 @@ onUnmounted(() => clearInterval(timer))
                 <p v-if="name === 'intent'" class="muted">请填入你实际拿到的报价。每行填写一个候选名称，金额带上「元」。</p>
               </template>
             </template>
-            <button class="button primary" :disabled="busy || !goalId || !templateId">启动</button>
+            <button class="button primary" :disabled="busy || !canLaunch">启动</button>
           </form>
         </section>
 
         <section v-if="run" class="panel rail-panel">
           <h2>{{ taskTitle(run) }}</h2>
           <p>{{ taskStatus(run) }} · 图版本 {{ run.graph_revision }}</p>
+          <p v-if="run.provenance" class="notice">{{ workflowProvenanceLabel[run.provenance] }}</p>
+          <p v-if="run.receipt_kind && receiptKindLabel[run.receipt_kind]">{{ receiptKindLabel[run.receipt_kind] }}</p>
           <div v-if="run.owner" class="fabric-actions">
             <button v-if="run.state === 'WAITING' || run.state === 'BLOCKED'" class="button" :disabled="busy" @click="submit('/commands', {command:'pause'})">暂停</button>
             <button v-if="run.state === 'PAUSED'" class="button" :disabled="busy" @click="submit('/commands', {command:'resume'})">继续</button>
             <button v-if="run.state !== 'SUCCEEDED' && run.state !== 'CANCELLED'" class="button" :disabled="busy" @click="submit('/commands', {command:'cancel'})">取消运行</button>
-            <button v-for="entry in run.signals" :key="entry.kind" class="button primary" :disabled="busy" @click="signal(entry.kind, entry.correlation)">{{ entry.kind === 'activity.completed' ? '登记活动已完成' : '提交路线更新' }}</button>
+            <button v-for="entry in run.signals" :key="entry.kind" class="button primary" :disabled="busy" @click="signal(entry.kind, entry.correlation)">{{ entry.kind === 'activity.completed' ? '报告活动已完成' : '提交路线更新' }}</button>
           </div>
           <ul class="fabric-nodes">
             <li v-for="node in run.nodes" :key="node.node_id">
@@ -287,6 +324,7 @@ onUnmounted(() => clearInterval(timer))
                 <span>{{ node.node_id === 'wait_time' && node.status === 'WAITING' ? '等待提醒' : statusFor(node.status) }}</span>
               </div>
               <p v-if="node.detail || node.summary" class="muted">{{ node.detail || node.summary }}</p>
+              <p v-if="node.receipt_kind && receiptKindLabel[node.receipt_kind]" class="muted">{{ receiptKindLabel[node.receipt_kind] }}</p>
               <p v-if="node.node_id === 'depart' && typeof node.outputs?.depart_at === 'string'" class="muted">
                 出发时间 {{ new Date(node.outputs.depart_at).toLocaleString() }}
               </p>

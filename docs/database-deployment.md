@@ -14,7 +14,7 @@ uv run --locked python -m orchestra.migrations upgrade
 uv run --locked python -m orchestra.migrations current
 ```
 
-当前版本记录为 `0004_personal_model_sync`。每次结构调整增加独立修订，并在升级验证时比对旧数据与服务模型。
+`0005_life_twin_summary` 新增独立的生活孪生摘要密文表。当前修订 `0006_fabric_provenance` 记录设备通知权限，旧绑定需要在 Android 重新确认。迁移识别旧直线估算结果，在工作流历史中保留原始值和来源，并以已停用状态展示。发布前先备份数据库。恢复旧版时使用相应迁移前备份。
 
 ## 公网发布
 
@@ -27,7 +27,7 @@ New-Item -ItemType Directory -Path .local -Force | Out-Null
 Copy-Item infra/production.env.example .local/production.env
 ```
 
-填写实际的 `ORCHESTRA_PUBLIC_HOST` 和十六进制随机密码 `ORCHESTRA_DB_PASSWORD`。后续命令从项目根目录运行。以下项目名用于新环境，升级时使用现有部署的 Compose 项目名以复用数据卷。
+填写实际的 `ORCHESTRA_PUBLIC_HOST`、十六进制随机密码 `ORCHESTRA_DB_PASSWORD` 和发布工件 README 中的完整 `ORCHESTRA_BUILD_SHA`。如果从 Git 工作区部署，使用干净工作区的 `git rev-parse HEAD`。后续命令从项目根目录运行。以下项目名用于新环境，升级时使用现有部署的 Compose 项目名以复用数据卷。
 
 ```powershell
 $production = @('--project-name', 'orchestra-production', '--env-file', '.local/production.env',
@@ -41,7 +41,7 @@ docker compose @production logs --no-color migrate
 
 需要启用高德或 DeepSeek 时，在 `$production` 后追加对应的 `-f infra/compose.amap.yaml` 或 `-f infra/compose.deepseek.yaml`，并提供配置引用的本机密钥文件。由发布机为 Android 正式构建传入 `-PorchestraApiUrl=https://实际域名`，使用授权的签名配置签署正式安装包。Windows 代理配置同一 HTTPS 入口。
 
-在独立网络访问实际域名的 `/health`，检查 HTTP 跳转、TLS 信任链和 `{"status":"ok"}`，再通过正式账号验证 Web 和 Android 登录。实际域名、证书及签名工件由发布环境验收。
+在独立网络访问实际域名的 `/health` 和 `/v1/build-info`，检查 HTTP 跳转、TLS 信任链、健康状态、API 版本和提交 SHA。用 Web 和 Android 构建信息核对各自的 SHA，再用正式账号验证登录。实际域名、证书及签名工件由发布环境验收。
 
 ### 原地升级旧 PostgreSQL
 

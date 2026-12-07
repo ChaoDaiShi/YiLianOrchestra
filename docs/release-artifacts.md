@@ -15,6 +15,8 @@
 
 前置检查要求实际域名的 HTTPS 证书受信任，`/health` 返回 `status: ok`，`/v1/accounts/config` 返回 `mode: production`。使用正式 API 地址构建 Android，候选源码构建与签名位于不同 runner。签名步骤从 Environment 读取所需值，临时密钥库随签名步骤清除。密钥缺失或指纹不匹配时，运行会停止在签名步骤，正式工件不会汇集。
 
+候选提交先通过 [生产真实性门禁](../.github/workflows/production-authenticity.yml)，包括空数据库和全新浏览器、Android 新安装、受限工作流和回执证据测试。失败会阻断候选构建和签名。正式 APK 校验内置的 API 地址和候选 SHA。
+
 ## 运行和取件
 
 1. 确认工作流已进入仓库默认分支。准备已经推送且验收过的代码提交，读取完整的 40 位 SHA。
@@ -37,9 +39,11 @@ python .github/scripts/release_artifacts.py preflight
 
 ```powershell
 cd android
+$env:ORCHESTRA_BUILD_SHA = $env:CANDIDATE_SHA
+$env:ORCHESTRA_MODE = 'production'
 .\gradlew.bat --no-daemon :app:assembleRelease "-PorchestraApiUrl=https://$env:ORCHESTRA_PUBLIC_HOST"
 cd ..
-python .github/scripts/release_artifacts.py check-apk android/app/build/outputs/apk/release/app-release-unsigned.apk "https://$env:ORCHESTRA_PUBLIC_HOST"
+python .github/scripts/release_artifacts.py check-apk android/app/build/outputs/apk/release/app-release-unsigned.apk "https://$env:ORCHESTRA_PUBLIC_HOST" $env:CANDIDATE_SHA
 ```
 
 本地结构验收可使用独立目录、明确保留的测试域名和一次性测试密钥。按工作流中的 `zipalign`、`apksigner sign` 与 `apksigner verify` 次序复跑，再用 `aapt dump badging` 核对应用 ID 和调试属性。

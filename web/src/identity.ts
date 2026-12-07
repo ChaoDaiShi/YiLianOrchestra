@@ -21,6 +21,7 @@ export class ApiError extends Error {
 }
 
 const sessionKey = 'yilian-orchestra-participant'
+const apiBase = import.meta.env.BASE_URL + 'v1'
 const renewals = new Map<string, Promise<Session | null>>()
 
 export function readIdentity(): Session | null {
@@ -61,7 +62,7 @@ async function renew(actor: Session): Promise<Session | null> {
   const inProgress = renewals.get(id)
   if (inProgress) return inProgress
   const pending = (async () => {
-    const response = await fetch('/v1/accounts/refresh', {
+    const response = await fetch(apiBase + '/accounts/refresh', {
       method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: current.refresh_token }),
     })
@@ -86,12 +87,12 @@ export async function authorizedFetch(path: string, init: RequestInit = {}, iden
   const stored = readIdentity()
   const actor = identity?.session_id && identity.session_id === stored?.session_id ? stored : identity
   if (actor) headers.set('Authorization', 'Bearer ' + actor.token)
-  const first = await fetch('/v1' + path, { ...init, headers })
+  const first = await fetch(apiBase + path, { ...init, headers })
   if (first.status !== 401 || !actor?.session_id) return first
   const updated = await renew(actor)
   if (!updated) return first
   headers.set('Authorization', 'Bearer ' + updated.token)
-  return fetch('/v1' + path, { ...init, headers })
+  return fetch(apiBase + path, { ...init, headers })
 }
 
 export async function accountRequest<T>(path: string, method: string, body?: object, identity?: Session | null): Promise<T> {

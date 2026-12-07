@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -117,11 +119,13 @@ private class KnowledgeStore(context: Context) {
 private fun JSONArray.objects(): List<JSONObject> = List(length(), this::getJSONObject)
 
 @Composable
-internal fun LifeAtlasPane() {
+internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consumeRequest: () -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { KnowledgeStore(context) }
     val api = remember { GoalApi(BuildConfig.API_URL) }
     val scope = rememberCoroutineScope()
+    val profile = lifeTwinProfile(session)
+    val lifeStore = remember(context, profile) { OrchestraSync.get(context).lifeTwin(profile, session) }
     val today = LocalDate.now(ZoneOffset.UTC)
     var query by rememberSaveable { mutableStateOf("") }
     var topic by rememberSaveable { mutableStateOf("") }
@@ -129,7 +133,8 @@ internal fun LifeAtlasPane() {
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var cache by remember { mutableStateOf(store.cards()) }
     var attempts by remember { mutableStateOf(store.attempts()) }
-    var matches by remember { mutableStateOf(cache.filter { KnowledgeFilter(query.trim(), topic, region.trim()).matches(it, today) }) }
+    var matches by remember { mutableStateOf<List<KnowledgeCard>>(emptyList()) }
+    var searched by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
@@ -144,6 +149,7 @@ internal fun LifeAtlasPane() {
 
     fun search() {
         if (busy) return
+        searched = true
         val filter = KnowledgeFilter(query.trim(), topic, region.trim())
         busy = true
         message = ""
@@ -192,7 +198,11 @@ internal fun LifeAtlasPane() {
         }
     }
 
-    LaunchedEffect(Unit) { selectedId?.let(::open) ?: search() }
+    LaunchedEffect(Unit) {
+        val target = requestedTopicId ?: selectedId
+        if (requestedTopicId != null) consumeRequest()
+        target?.let(::open)
+    }
     BackHandler(selectedId != null) { selectedId = null; message = "" }
 
     val detail = cache.firstOrNull { it.id == selectedId }
@@ -206,6 +216,9 @@ internal fun LifeAtlasPane() {
                     store.answer(detail, choice)
                     attempts = attempts + (detail.progressKey to choice)
                 }
+            }
+            if (detail?.available(today) == true) item {
+                LifeKnowledgeFeedback(detail, attempts[detail.progressKey], lifeStore)
             }
             if (detail != null) item { KnowledgeCorrections(detail) }
         }
@@ -225,11 +238,14 @@ internal fun LifeAtlasPane() {
                 }
                 OutlinedTextField(region, { region = it.take(30) }, Modifier.fillMaxWidth(),
                     label = { Text("地域（选填）") }, placeholder = { Text("CN 或 global") }, singleLine = true)
-                Button(enabled = !busy, onClick = ::search) { Text(if (busy) "正在查询" else "搜索知识") }
+                Button(enabled = !busy, onClick = ::search) {
+                    Text(if (busy) "正在查询" else if (query.isBlank() && topic.isBlank() && region.isBlank()) "浏览公共知识" else "搜索知识")
+                }
+                if (!searched) Hint("输入关键词、选择主题，或浏览公共知识。")
                 if (message.isNotEmpty()) Hint(message)
             }
         }
-        if (!busy && matches.isEmpty()) item { Hint("没有找到符合条件的条目。") }
+        if (searched && !busy && matches.isEmpty()) item { Hint("没有找到符合条件的条目。") }
         items(matches, key = KnowledgeCard::id) { card ->
             Panel {
                 SectionTitle(card.title)
@@ -246,7 +262,62 @@ internal fun LifeAtlasPane() {
 }
 
 @Composable
+private fun LifeKnowledgeFeedback(card: KnowledgeCard, attempt: Int?, store: LifeTwinStore) {
+    val scope = rememberCoroutineScope()
+    var enabled by remember(store) { mutableStateOf(false) }
+    var known by remember(store, card.id) { mutableStateOf<LifeKnowledgeStatus?>(null) }
+    var notice by remember(store, card.id) { mutableStateOf("") }
+    var busy by remember(store, card.id) { mutableStateOf(false) }
+    val topic = "lifeatlas:" + card.id
+    LaunchedEffect(store, card.id) {
+        enabled = store.consent(LifeSource.LEARNING_FEEDBACK)?.enabled == true
+        if (enabled) known = store.snapshot().knowledge.firstOrNull { it.topicId == topic }?.status
+    }
+    if (!enabled) return
+
+    fun record(status: LifeKnowledgeStatus) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val now = Instant.now()
+                val reference = topic + ":" + card.revision + ":" + status.name
+                val eventId = lifeStableId(reference)
+                store.record(LifeEvent(
+                    eventId, LifeDomain.KNOWLEDGE, LifeEventTypes.KNOWLEDGE, now, now, ZoneId.systemDefault(),
+                    LifeSource.LEARNING_FEEDBACK, reference, LifeEvidence.OUTCOME,
+                    label = card.title, category = card.topic,
+                ))
+                val saved = store.saveKnowledge(LifeKnowledge(lifeStableId(topic), topic, card.title, status, now, listOf(eventId)))
+                if (saved) known = status
+                notice = if (saved) "已更新本机学习状态。" else "记录未保存，请核对学习反馈授权。"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notice = "无法保存这次反馈，可重试。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Panel {
+        SectionTitle("生活孪生中的学习状态")
+        known?.let { Hint(it.label) }
+        TextButton(onClick = { record(LifeKnowledgeStatus.UNFAMILIAR) }, enabled = !busy) { Text("我还不熟悉") }
+        TextButton(onClick = { record(LifeKnowledgeStatus.LEARNED) }, enabled = !busy) { Text("我已学习") }
+        if (attempt != null) {
+            val understood = attempt == card.exercise?.optInt("answer")
+            TextButton(onClick = { record(if (understood) LifeKnowledgeStatus.PRACTICED else LifeKnowledgeStatus.NEEDS_REVIEW) },
+                enabled = !busy) { Text("记录这次练习结果") }
+        }
+        if (notice.isNotBlank()) Hint(notice)
+    }
+}
+
+@Composable
 private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?, submit: (Int) -> Unit) {
+    var examplesOpen by rememberSaveable(card.progressKey) { mutableStateOf(false) }
+    var exerciseOpen by rememberSaveable(card.progressKey) { mutableStateOf(false) }
     Panel {
         SectionTitle(card.title)
         Hint("${card.topicLabel} · ${card.region} · ${card.riskLabel}")
@@ -264,13 +335,20 @@ private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?,
                 }
             }
             if (card.examples.isNotEmpty()) {
-                Text("例子", style = MaterialTheme.typography.titleSmall)
-                for (example in card.examples) {
+                TextButton(onClick = { examplesOpen = !examplesOpen }) {
+                    Text(if (examplesOpen) "收起公共知识示例" else "查看公共知识示例")
+                }
+                if (examplesOpen) for (example in card.examples) {
                     Text(example.getString("question"))
                     Hint(example.getString("answer"))
                 }
             }
-            card.exercise?.let { KnowledgeExercise(card.progressKey, it, answer, submit) }
+            card.exercise?.let {
+                TextButton(onClick = { exerciseOpen = !exerciseOpen }) {
+                    Text(if (exerciseOpen) "收起练习" else "开始练习")
+                }
+                if (exerciseOpen) KnowledgeExercise(card.progressKey, it, answer, submit)
+            }
         } else {
             Text("该条目待复核。可查看出处和版本。")
         }

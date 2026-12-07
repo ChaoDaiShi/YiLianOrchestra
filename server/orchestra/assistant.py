@@ -176,8 +176,10 @@ def timetable(kind, text, data, now, initial):
     start = start.replace(second=0, microsecond=0)
     payload = {"type": kind, "title": data["title"], "start_at": start.isoformat()}
     if kind in {"agenda", "share"}:
+        if not data.get("end_clock") and not data.get("minutes"):
+            return result("预计多长时间？请补充结束时间或持续时长。", kind, data)
         end = (datetime.fromisoformat(start.date().isoformat() + "T" + data["end_clock"]).replace(tzinfo=start.tzinfo)
-               if data.get("end_clock") else start + timedelta(minutes=data.get("minutes", 60)))
+               if data.get("end_clock") else start + timedelta(minutes=data["minutes"]))
         if end <= start:
             return result("结束时间需要晚于开始时间。请补充一个有效时间段。", kind, data)
         payload.update(end_at=end.isoformat(), duration_min=int((end-start).total_seconds() / 60))
@@ -471,14 +473,23 @@ def turn(raw, draft, now, buffer=10, use_model=False):
     except (ValueError, TypeError):
         return result("时间或金额格式无法识别。请补充明确的日期与时分，或带货币单位的金额。", kind, data)
     if use_model:
-        from .deepseek import rewrite
-        interpreted = rewrite(raw)
+        from . import deepseek
+        if not deepseek.key():
+            return result(deepseek.CONNECTION_DETAIL) | {"availability": "unconfigured"}
+        interpreted = deepseek.rewrite(raw)
         if interpreted:
             normalized = interpreted.get("normalized")
-            if normalized and identify(normalized, normalized):
-                answer = turn(normalized, draft, now, buffer)
-                return {**answer, "source": "deepseek"}
-            if interpreted.get("reply"):
-                return {**result(interpreted["reply"]), "source": "deepseek"}
-        return result("DeepSeek 暂时无法理解这条请求。你可以换种说法。")
+            suggested = identify(normalized, normalized) if normalized else None
+            prompt = {
+                "agenda": "请告诉我日程名称、日期与开始时间。",
+                "reminder": "请告诉我提醒事项和时间。",
+                "task": "请告诉我需要记录的待办事项。",
+                "order": "请告诉我需要复核的商品、商家、数量和价格。",
+                "compare": "请告诉我需要比较的候选名称与实际报价。",
+                "departure": "请告诉我最晚到达时间和预计路程用时。",
+                "travel": "请告诉我计划去的地点和出发日期。",
+                "weather": "请告诉我想查询的城市和日期。",
+            }.get(suggested, "请用自己的话说明这次想完成的操作。")
+            return result(prompt) | {"source": "deepseek"}
+        return result("DeepSeek 当前未返回可用结果。可以重新描述目标，使用应用规则继续。") | {"availability": "unavailable"}
     return result("你想安排什么？请补充这次想达成的结果，或说明你希望我先帮你处理哪一部分。")

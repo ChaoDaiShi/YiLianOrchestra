@@ -96,12 +96,14 @@ def test_fabric_approval_wait_signal_restart(tmp_path):
         assert confirmed["signals"] == [{"kind": "activity.completed", "correlation": "weekend"}]
         confirmation = next(node["outputs"] for node in confirmed["nodes"] if node["node_id"] == "share")
         assert confirmation["kind"] == "INTERNAL_CONFIRMATION"
+        assert next(node for node in confirmed["nodes"] if node["node_id"] == "share")["receipt_kind"] == "INTERNAL_CONFIRMATION"
         report_id = str(uuid.uuid4())
         complete = mutate("signals", signal_id=report_id, kind="activity.completed", correlation="weekend", impact_keys=[])
         assert complete.status_code == 202, complete.text
         final = read()
         assert final["state"] == "SUCCEEDED"
         assert final["outputs"]["completion"]["verify"] == {"kind": "USER_REPORTED", "evidence_ref": report_id}
+        assert next(node for node in final["nodes"] if node["node_id"] == "verify")["receipt_kind"] == "USER_REPORTED"
         timeline = client.get("/v1/" + rid + "/events", headers={"Authorization": "Bearer " + owner}).json()["events"]
         assert sum(event["payload"].get("execution_key") == dispatch["execution_key"] for event in timeline) == 1
 
@@ -124,6 +126,7 @@ def test_consumption_and_travel_remain_usable_without_road_data(tmp_path, monkey
             queried = next(node["outputs"] for node in state["nodes"] if node["node_id"] == "route")
             assert set(queried) == {"route"}
             assert queried["route"]["status"] == "unavailable"
+            assert next(node for node in state["nodes"] if node["node_id"] == "route")["status"] == "UNAVAILABLE"
             assert "reason" in queried["route"]
             assert "duration_min" not in queried["route"] and "distance_km" not in queried["route"]
             if name == "travel.weekend":
@@ -189,7 +192,8 @@ def test_legacy_departure_is_readable_and_cannot_dispatch_an_old_estimate(tmp_pa
         assert result.json()["code"] == "RETIRED_DEFINITION"
 
         device_id = str(uuid.uuid4())
-        assert post(client, "devices", {"device_id": device_id, "capabilities": ["local.notice.remind@1"]}, token).status_code == 201
+        assert post(client, "devices", {"device_id": device_id, "capabilities": ["local.notice.remind@1"],
+                                        "notification_permission": True}, token).status_code == 201
         with app.state.session_factory.begin() as db:
             graph = storage.catalog(db)[("mobility.departure", 1)]
             actor = session["user_id"]
@@ -235,7 +239,8 @@ def test_device_notice_success_requires_observation_for_its_dispatch(tmp_path):
         token = session["token"]
         headers = {"Authorization": "Bearer " + token}
         device_id = str(uuid.uuid4())
-        assert post(client, "devices", {"device_id": device_id, "capabilities": ["local.notice.remind@1"]}, token).status_code == 201
+        assert post(client, "devices", {"device_id": device_id, "capabilities": ["local.notice.remind@1"],
+                                        "notification_permission": True}, token).status_code == 201
         goal = post(client, "goals", {"title": "设备提醒"}, token).json()
         arrival = datetime.now(UTC) + timedelta(hours=2)
         started = post(client, "workflow-runs", {"goal_id": goal["id"],
@@ -257,18 +262,21 @@ def test_device_notice_success_requires_observation_for_its_dispatch(tmp_path):
         assert post(client, path + "/ack", {**wire, "kind": "ack", "message_id": str(uuid.uuid4()),
                                           "accepted_at": now}, token).status_code == 200
         result = {**wire, "kind": "result", "status": "succeeded", "message_id": str(uuid.uuid4()),
-                  "finished_at": now, "outputs": {"receipt_ref": dispatch["execution_key"]}, "evidence_refs": []}
+                  "finished_at": now, "outputs": {"receipt_ref": dispatch["dispatch_id"]}, "evidence_refs": []}
         assert post(client, path + "/result", result, token).status_code == 422
         report = {"id": str(uuid.uuid4()), "run_id": run_id, "execution_key": dispatch["execution_key"],
                   "kind": "USER_REPORTED", "summary": {"operation": "local.notice.remind@1"}, "observed_at": now}
         assert post(client, path + "/evidence", report, token).status_code == 201
         assert post(client, path + "/result", {**result, "evidence_refs": [report["id"]]}, token).status_code == 422
-        observation = {**report, "id": str(uuid.uuid4()), "kind": "DEVICE_OBSERVED"}
+        observation = {**report, "id": str(uuid.uuid4()), "kind": "SYSTEM_ACCEPTED"}
         assert post(client, path + "/evidence", observation, token).status_code == 201
         result["evidence_refs"] = [observation["id"]]
         false_ref = {**result, "outputs": {"receipt_ref": str(uuid.uuid4())}}
         assert post(client, path + "/result", false_ref, token).status_code == 422
         assert post(client, path + "/result", result, token).status_code == 200
+        stored = client.get("/v1/workflow-runs/" + run_id, headers=headers).json()
+        reminder = next(node for node in stored["nodes"] if node["node_id"] == "remind")
+        assert reminder["receipt_kind"] == "SYSTEM_ACCEPTED"
 
 def test_natural_language_draft_does_not_create_runs(tmp_path, monkeypatch):
     monkeypatch.delenv("FABRIC_OLLAMA_URL", raising=False)
@@ -308,6 +316,8 @@ def test_new_departure_workflow_requires_real_timing_and_waits_until_computed_st
     monkeypatch.delenv("FABRIC_OLLAMA_URL", raising=False)
     with TestClient(create_app(f"sqlite:///{tmp_path / 'departure.db'}")) as client:
         token = post(client, "sessions", {"display_name": "出发工作流"}).json()["token"]
+        assert post(client, "devices", {"device_id": str(uuid.uuid4()), "capabilities": ["local.notice.remind@1"],
+                                        "notification_permission": True}, token).status_code == 201
         goal = post(client, "goals", {"title": "去档案馆取资料"}, token).json()
         draft = post(client, "workflow-drafts", {"intent": "设置出发提醒，车程约45分钟，提前留15分钟"}, token).json()
         assert draft["definition"] == {"id": "mobility.departure", "version": 2}

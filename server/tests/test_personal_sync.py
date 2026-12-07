@@ -10,10 +10,11 @@ from sqlalchemy.orm import Session
 
 from orchestra.api import create_app
 from orchestra.migrations import upgrade_database
-from orchestra.personal_sync import PersonalSync
+from orchestra.personal_sync import LifeTwinSummarySync, PersonalSync
 
 
 SYNC = "/v1/personal-model/sync"
+LIFE_TWIN_SYNC = "/v1/life-twin/summary-sync"
 ACCOUNT_PASSWORD = "synthetic-sync-test-password"
 
 
@@ -57,31 +58,34 @@ def sync_client(sync_database):
         yield client
 
 
-def test_ciphertext_versions_are_private_and_deletion_retains_revision(sync_client):
+@pytest.mark.parametrize("path", [SYNC, LIFE_TWIN_SYNC])
+def test_ciphertext_versions_are_private_and_deletion_retains_revision(sync_client, path):
     client = sync_client
-    assert client.get(SYNC).status_code == 401
+    assert client.get(path).status_code == 401
     owner, other = account(client), account(client)
     empty = {"revision": 0, "envelope": None, "updated_at": None}
-    assert client.get(SYNC, headers=owner).json() == empty
+    assert client.get(path, headers=owner).json() == empty
     original = envelope(b"original cipher and tag")
-    created = client.put(SYNC, headers=owner, json={"expected_revision": 0, "envelope": original})
+    created = client.put(path, headers=owner, json={"expected_revision": 0, "envelope": original})
     assert created.status_code == 200, created.text
     snapshot = created.json()
     assert snapshot["revision"] == 1 and snapshot["envelope"] == original and snapshot["updated_at"]
-    assert client.get(SYNC, headers=owner).json() == snapshot
-    assert client.get(SYNC, headers=other).json() == empty
+    assert client.get(path, headers=owner).json() == snapshot
+    assert client.get(path, headers=other).json() == empty
+    unrelated = LIFE_TWIN_SYNC if path == SYNC else SYNC
+    assert client.get(unrelated, headers=owner).json() == empty
 
-    stale = client.put(SYNC, headers=owner, json={"expected_revision": 0, "envelope": envelope()})
+    stale = client.put(path, headers=owner, json={"expected_revision": 0, "envelope": envelope()})
     assert stale.status_code == 409
-    assert client.get(SYNC, headers=owner).json() == snapshot
-    deleted = client.request("DELETE", SYNC, headers=owner, json={"expected_revision": 1})
+    assert client.get(path, headers=owner).json() == snapshot
+    deleted = client.request("DELETE", path, headers=owner, json={"expected_revision": 1})
     assert deleted.status_code == 200, deleted.text
     tombstone = deleted.json()
     assert tombstone["revision"] == 2 and tombstone["envelope"] is None
-    assert client.get(SYNC, headers=owner).json() == tombstone
-    assert client.request("DELETE", SYNC, headers=owner, json={"expected_revision": 1}).status_code == 409
-    assert client.put(SYNC, headers=owner, json={"expected_revision": 1, "envelope": original}).status_code == 409
-    restored = client.put(SYNC, headers=owner, json={"expected_revision": 2, "envelope": original})
+    assert client.get(path, headers=owner).json() == tombstone
+    assert client.request("DELETE", path, headers=owner, json={"expected_revision": 1}).status_code == 409
+    assert client.put(path, headers=owner, json={"expected_revision": 1, "envelope": original}).status_code == 409
+    restored = client.put(path, headers=owner, json={"expected_revision": 2, "envelope": original})
     assert restored.status_code == 200, restored.text
     assert restored.json()["revision"] == 3 and restored.json()["envelope"] == original
 
@@ -99,24 +103,28 @@ def test_concurrent_writes_with_one_revision_only_accept_one(sync_client):
     assert sync_client.get(SYNC, headers=owner).json() == winner
 
 
-def test_ciphertext_survives_restart_and_is_removed_when_the_account_is_deleted(sync_database):
+@pytest.mark.parametrize(("path", "export_key", "table"), [
+    (SYNC, "personal_model", PersonalSync),
+    (LIFE_TWIN_SYNC, "life_twin_summary", LifeTwinSummarySync),
+])
+def test_ciphertext_survives_restart_and_is_removed_when_the_account_is_deleted(sync_database, path, export_key, table):
     with TestClient(create_app(sync_database)) as client:
         owner = account(client)
-        created = client.put(SYNC, headers=owner, json={"expected_revision": 0, "envelope": envelope()})
+        created = client.put(path, headers=owner, json={"expected_revision": 0, "envelope": envelope()})
         assert created.status_code == 200, created.text
         expected = created.json()
     with TestClient(create_app(sync_database)) as restarted:
-        assert restarted.get(SYNC, headers=owner).json() == expected
+        assert restarted.get(path, headers=owner).json() == expected
         exported = restarted.get("/v1/accounts/export", headers=owner).json()
-        assert exported["personal_model"] == {"revision": expected["revision"], "envelope": expected["envelope"]}
+        assert exported[export_key] == {"revision": expected["revision"], "envelope": expected["envelope"]}
         removed = restarted.request("DELETE", "/v1/accounts/me", headers=owner,
                                     json={"password": ACCOUNT_PASSWORD, "confirm": True})
         assert removed.status_code == 204, removed.text
-        assert restarted.get(SYNC, headers=owner).status_code == 401
+        assert restarted.get(path, headers=owner).status_code == 401
     engine = create_engine(sync_database)
     try:
         with Session(engine) as db:
-            assert db.get(PersonalSync, exported["account"]["id"]) is None
+            assert db.get(table, exported["account"]["id"]) is None
     finally:
         engine.dispose()
 

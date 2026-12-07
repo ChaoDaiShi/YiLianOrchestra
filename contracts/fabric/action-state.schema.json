@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fabric action state",
+  "description": "Shared action semantics for personal and shared Fabric runtimes. This is not a new API response or a database format.",
+  "type": "object",
+  "required": ["phase"],
+  "additionalProperties": false,
+  "properties": {
+    "phase": {
+      "enum": [
+        "CREATED", "WAITING_APPROVAL", "AUTHORIZED", "SCHEDULED", "DISPATCHED",
+        "ACKNOWLEDGED", "VERIFIED", "FAILED", "UNKNOWN", "CANCELLED", "EXPIRED",
+        "PLAN_CHANGED", "REVERTED"
+      ]
+    },
+    "receipt_kind": {
+      "enum": ["SYSTEM_ACCEPTED", "LOCAL_STATE_VERIFIED", "BRIDGE_ARTIFACT_VERIFIED", "DEVICE_OBSERVED"]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"required": ["receipt_kind"], "properties": {"receipt_kind": {"const": "SYSTEM_ACCEPTED"}}},
+      "then": {"properties": {"phase": {"const": "ACKNOWLEDGED"}}}
+    },
+    {
+      "if": {"required": ["receipt_kind"], "properties": {"receipt_kind": {"const": "LOCAL_STATE_VERIFIED"}}},
+      "then": {"properties": {"phase": {"enum": ["VERIFIED", "REVERTED", "PLAN_CHANGED"]}}}
+    },
+    {
+      "if": {"required": ["receipt_kind"], "properties": {
+        "receipt_kind": {"enum": ["BRIDGE_ARTIFACT_VERIFIED", "DEVICE_OBSERVED"]}
+      }},
+      "then": {"properties": {"phase": {"const": "VERIFIED"}}}
+    }
+  ]
+}

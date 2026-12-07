@@ -1,0 +1,91 @@
+{
+  "dsl_version": "1.0",
+  "id": "life.reschedule",
+  "definition_version": 1,
+  "authority": "personal",
+  "title": "生活孪生本机计划改期",
+  "entry": "approve",
+  "inputs": {
+    "entry_id": {
+      "type": "reference",
+      "visibility": "private"
+    },
+    "start_at": {
+      "type": "timestamp",
+      "visibility": "private"
+    },
+    "end_at": {
+      "type": "timestamp",
+      "visibility": "private"
+    },
+    "approval_deadline": {
+      "type": "timestamp",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "completion": {
+      "type": "object",
+      "visibility": "private",
+      "source": {
+        "node_output": {
+          "node": "complete",
+          "port": "results"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "approve",
+      "kind": "approval",
+      "subject": "owner",
+      "summary": "生活孪生本机计划改期",
+      "targets": [
+        "execute"
+      ],
+      "expires_at": {
+        "input": "approval_deadline"
+      }
+    },
+    {
+      "id": "execute",
+      "kind": "call",
+      "capability": "local.life.reschedule@1",
+      "target": "owner_device",
+      "approval": "approve",
+      "args": {
+        "entry_id": {
+          "input": "entry_id"
+        },
+        "start_at": {
+          "input": "start_at"
+        },
+        "end_at": {
+          "input": "end_at"
+        }
+      }
+    },
+    {
+      "id": "complete",
+      "kind": "join",
+      "policy": "all_active"
+    }
+  ],
+  "edges": [
+    {
+      "from": "approve",
+      "to": "execute",
+      "case": "approved"
+    },
+    {
+      "from": "approve",
+      "to": "complete",
+      "case": "rejected"
+    },
+    {
+      "from": "execute",
+      "to": "complete"
+    }
+  ]
+}

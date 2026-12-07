@@ -134,6 +134,18 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def health():
         return {"status": "ok"}
 
+    build_sha = environ.get("ORCHESTRA_BUILD_SHA", "").lower()
+    if len(build_sha) != 40 or any(character not in "0123456789abcdef" for character in build_sha):
+        build_sha = None
+
+    @app.get("/v1/build-info", response_model=schemas.BuildInfo)
+    def build_info():
+        return schemas.BuildInfo(
+            commit_sha=build_sha,
+            environment=mode,
+            version=app.version,
+        )
+
     @app.post("/v1/sessions", status_code=201, response_model=schemas.SessionView)
     def create_session(body: schemas.CreateSession, db: Database, request: Request, command: Command):
         if request.app.state.production:
@@ -211,7 +223,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     from .socialmirror import router as socialmirror_router
     from .account_routes import router as account_router
     from .capability_hub import router as capability_hub_router
-    from .personal_sync import router as personal_sync_router
+    from .personal_sync import router as personal_sync_router, summary_router
 
     app.include_router(router)
     app.include_router(orders_router)
@@ -222,4 +234,5 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(account_router)
     app.include_router(capability_hub_router)
     app.include_router(personal_sync_router)
+    app.include_router(summary_router)
     return app

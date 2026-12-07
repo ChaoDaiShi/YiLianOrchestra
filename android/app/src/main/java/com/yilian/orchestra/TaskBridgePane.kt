@@ -70,7 +70,7 @@ internal fun TaskBridgePane(
     consumeShare: () -> Unit,
     openAccount: () -> Unit,
     adoptSession: (Session) -> Unit,
-    submitLookup: (Session, String, BlendClue) -> Unit,
+    submitLookup: (Session, String, BlendClue, String?) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
@@ -80,6 +80,8 @@ internal fun TaskBridgePane(
     val list = rememberLazyListState()
     var filename by rememberSaveable { mutableStateOf("") }
     var sizeText by rememberSaveable { mutableStateOf("") }
+    var lifeEventId by rememberSaveable(session?.userId) { mutableStateOf<String?>(null) }
+    var lifeFilename by rememberSaveable(session?.userId) { mutableStateOf<String?>(null) }
     var clueError by rememberSaveable { mutableStateOf<String?>(null) }
     var accountCode by rememberSaveable { mutableStateOf("") }
     var confirmSwitch by rememberSaveable { mutableStateOf(false) }
@@ -173,6 +175,8 @@ internal fun TaskBridgePane(
     LaunchedEffect(share?.id) {
         if (share != null) {
             clueError = share.error
+            lifeEventId = share.lifeEventId
+            lifeFilename = share.clue?.filename
             share.clue?.let {
                 filename = it.filename
                 sizeText = it.size?.toString().orEmpty()
@@ -249,10 +253,13 @@ internal fun TaskBridgePane(
                             }
                             val lastSeen = item.lastSeenAt?.let { " · 最近在线 ${bridgeTime(it)}" }.orEmpty()
                             Hint(status + lastSeen)
+                            if (!item.canLookup) Hint("查找不可用。请运行并连接最新版 Windows 涟桥代理。")
+                            else if (!item.canRenderPreview) Hint("渲染不可用。请在 Windows 代理中配置 Blender。")
                         }
                         TextButton(enabled = !working, onClick = { confirmRevoke = item }) { Text("撤销 ${item.name}") }
                     }
-                } else Hint("接续或建立协作身份后，可以管理 Windows 设备。")
+                } else if (BuildConfig.API_URL.isBlank()) Hint("云端服务未连接。请使用已配置服务地址的安装包。")
+                else Hint("接续或建立协作身份后，可以管理 Windows 设备。")
             }
         }
         item {
@@ -270,14 +277,17 @@ internal fun TaskBridgePane(
                     isError = sizeText.isNotBlank() && parsedSize == null)
                 when {
                     device == null -> Hint("请选择接收任务的 Windows 设备。")
+                    !device.canLookup -> Hint("请在 Windows 运行最新版代理，回到这里刷新设备后再查找。")
                     !devicesCurrent -> Hint("当前无法确认设备在线状态，查找请求将在联网后提交。")
                     !device.online -> Hint("${device.name} 当前离线。任务将在设备上线后查找。")
                 }
                 if (session != null) {
-                    Button(enabled = !working && device != null && clue != null &&
+                    Button(enabled = !working && device?.canLookup == true && clue != null &&
                         (sizeText.isBlank() || parsedSize != null), onClick = {
                         if (device == null || clue == null) return@Button
-                        submitLookup(session, device.id, clue)
+                        submitLookup(session, device.id, clue, lifeEventId.takeIf { clue.filename == lifeFilename })
+                        lifeEventId = null
+                        lifeFilename = null
                         filename = ""
                         sizeText = ""
                         scope.launch { list.animateScrollToItem(3) }
@@ -312,7 +322,7 @@ internal fun TaskBridgePane(
         }
         if (session != null) items(tasks, key = BridgeTask::id) { task ->
             BridgeTaskCard(
-                task, devices.firstOrNull { it.id == task.deviceId }?.name, working,
+                task, devices.firstOrNull { it.id == task.deviceId }, working,
                 preview?.takeIf { it.taskId == task.id },
                 refresh = { perform { sync.cacheBridgeTask(session, api.task(session, task.id)) } },
                 approve = { candidate, frame ->
@@ -331,7 +341,7 @@ internal fun TaskBridgePane(
                         } catch (error: ApiException) {
                             if (error.status != 409) throw error
                             sync.cacheBridgeTask(session, api.task(session, task.id))
-                            message = "任务状态已变化，已刷新当前状态。"
+                            message = error.detail.ifBlank { "已刷新当前任务状态。" }
                         }
                     }
                 },
@@ -400,7 +410,7 @@ private fun BridgeChoice(
 @Composable
 private fun BridgeTaskCard(
     task: BridgeTask,
-    device: String?,
+    device: BridgeDevice?,
     working: Boolean,
     preview: BridgePreview?,
     refresh: () -> Unit,
@@ -417,12 +427,12 @@ private fun BridgeTaskCard(
     Panel {
         SectionTitle(task.filename)
         Text(task.status.label, style = MaterialTheme.typography.titleSmall)
-        Hint(listOfNotNull(device, task.size?.let { "$it 字节" }, "更新于 ${bridgeTime(task.updatedAt)}").joinToString(" · "))
+        Hint(listOfNotNull(device?.name, task.size?.let { "$it 字节" }, "更新于 ${bridgeTime(task.updatedAt)}").joinToString(" · "))
         task.error?.takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (task.canRetryLookup) {
             Hint("把原件复制到该 Windows 设备已授权的目录，再重新查找。")
             OutlinedButton(enabled = !working, onClick = shareSource) { Text("选取原件并系统分享") }
-            Button(enabled = !working, onClick = retryLookup) { Text("已复制，重新查找") }
+            Button(enabled = !working && device?.canLookup == true, onClick = retryLookup) { Text("已复制，重新查找") }
         }
         if (task.status == BridgeStatus.UNKNOWN) Hint("等待 Windows 结果核对，可刷新查看后续回执。")
         if (task.status == BridgeStatus.APPROVAL_REQUIRED) {
@@ -439,7 +449,8 @@ private fun BridgeTaskCard(
                 isError = frameText.isNotBlank() && frame == null,
                 supportingText = { Text("0–1048574 的整数") })
             val selected = candidate
-            Button(enabled = !working && selected != null && frame != null, onClick = {
+            if (device?.canRenderPreview != true) Hint("等待 Windows 涟桥代理报告可用的 Blender 后，可批准渲染。")
+            Button(enabled = !working && device?.canRenderPreview == true && selected != null && frame != null, onClick = {
                 if (selected != null && frame != null) approve(selected, frame)
             }) { Text("批准在 Windows 渲染") }
         }

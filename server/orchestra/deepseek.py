@@ -6,12 +6,24 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-def complete_json(system, text, *, max_tokens):
+CONNECTION_DETAIL = "DeepSeek 尚未连接。请由服务管理员通过 FABRIC_DEEPSEEK_KEY_FILE 配置有效密钥。"
+
+
+def key():
     filename = environ.get("FABRIC_DEEPSEEK_KEY_FILE")
     if not filename:
         return None
     try:
-        key = Path(filename).read_text(encoding="utf8").strip()
+        return Path(filename).read_text(encoding="utf8").strip() or None
+    except (OSError, ValueError):
+        return None
+
+
+def complete_json(system, text, *, max_tokens):
+    credential = key()
+    if not credential:
+        return None
+    try:
         request = Request(
             "https://api.deepseek.com/chat/completions",
             data=dumps({
@@ -25,7 +37,7 @@ def complete_json(system, text, *, max_tokens):
                     {"role": "user", "content": text},
                 ],
             }, ensure_ascii=False).encode("utf8"),
-            headers={"Content-Type": "application/json", "Authorization": "Bearer " + key}, method="POST",
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + credential}, method="POST",
         )
         with urlopen(request, timeout=12) as response:
             reply = loads(response.read())

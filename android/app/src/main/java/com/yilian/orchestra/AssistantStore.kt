@@ -31,6 +31,15 @@ data class AssistantEntry(
     val status: String = "active",
 )
 
+internal fun assistantEntryStatus(entry: AssistantEntry): String = when {
+    entry.status == "reported_done" || entry.status == "done" && entry.type == "task" -> "用户报告已完成"
+    entry.status == "system_accepted" -> "系统已接收通知"
+    entry.status == "done" && entry.type == "reminder" -> "旧通知记录 · 系统状态未核验"
+    entry.status == "permission" -> "待开启通知权限"
+    entry.status == "canceled" -> "已取消"
+    else -> "已保存"
+}
+
 @Dao
 interface AssistantDao {
     @Query("SELECT * FROM assistant_entries ORDER BY COALESCE(startAt, '9999'), title")
@@ -69,15 +78,15 @@ class AssistantReminderWorker(context: Context, parameters: WorkerParameters) : 
         val entry = dao.find(id) ?: return Result.success()
         if (entry.status != "active" || entry.type != "reminder") return Result.success()
         val notifications = applicationContext.getSystemService(NotificationManager::class.java)
-        if (!notifications.areNotificationsEnabled()) {
+        val channel = "assistant.reminders"
+        notifications.createNotificationChannel(NotificationChannel(channel, "万象序提醒", NotificationManager.IMPORTANCE_DEFAULT))
+        if (!notifications.areNotificationsEnabled() || notifications.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) {
             dao.save(entry.copy(status = "permission"))
             return Result.success()
         }
-        val channel = "assistant.reminders"
-        notifications.createNotificationChannel(NotificationChannel(channel, "万象序提醒", NotificationManager.IMPORTANCE_DEFAULT))
         notifications.notify(entry.id.hashCode(), Notification.Builder(applicationContext, channel)
             .setSmallIcon(R.drawable.ic_launcher).setContentTitle("万象序提醒").setContentText(entry.title).setAutoCancel(true).build())
-        dao.save(entry.copy(status = "done"))
+        dao.save(entry.copy(status = "system_accepted"))
         return Result.success()
     }
 }

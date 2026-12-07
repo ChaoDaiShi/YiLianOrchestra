@@ -9,6 +9,8 @@ from . import capabilities
 TERMINAL = {"SUCCEEDED", "FAILED", "UNKNOWN", "SKIPPED", "CANCELLED"}
 INACTIVE = {"FAILED", "UNKNOWN", "SKIPPED", "CANCELLED"}
 LEGACY_DEPARTURE_DETAIL = "旧版出发提醒已停用。请用新版明确填写最晚到达时间、路程用时和缓冲时间。"
+NOTICE_CONNECTION_DETAIL = "请在 Android 的涟序引擎中开启系统通知并绑定本机提醒权限。"
+DEVICE_CAPABILITIES = {"local.schedule.evaluate@1", "local.notice.remind@1"}
 
 
 class FabricError(ValueError):
@@ -88,7 +90,7 @@ def pending(run, node, actor, device, now):
     if item["status"] not in {"DISPATCHED", "ACKNOWLEDGED"} or actor not in item["subjects"]:
         return None
     old = item.get("dispatches", {}).get(actor)
-    if legacy_departure(run["graph"]) and not old:
+    if (legacy_departure(run["graph"]) or run.get("legacy_route_retired")) and not old:
         return None
     if old and old["device_id"] != device:
         return None
@@ -108,10 +110,20 @@ def pending(run, node, actor, device, now):
     }
 
 
-def done(run, node, outputs=None, outcome=None):
+def done(run, node, outputs=None, outcome=None, receipt_kind=None):
     item = run["nodes"][node["id"]]
     item.update(status="SUCCEEDED", outputs=outputs or {}, outcome=outcome)
-    record(run, "NODE_RESULT_RECORDED", node_id=node["id"], status="SUCCEEDED")
+    if receipt_kind:
+        item["receipt_kind"] = receipt_kind
+    record(run, "NODE_RESULT_RECORDED", node_id=node["id"], status="SUCCEEDED",
+           **({"receipt_kind": receipt_kind} if receipt_kind else {}))
+
+
+def unavailable_route(run, node, outputs):
+    # The adapter returned an explicit missing result; later calculation nodes may still run.
+    run["nodes"][node["id"]].update(status="SUCCEEDED", outputs=outputs, outcome=None,
+                                  operation_status="unavailable", detail=outputs["route"]["reason"])
+    record(run, "NODE_RESULT_RECORDED", node_id=node["id"], status="UNAVAILABLE")
 
 
 def active_edge(run, edge):
@@ -127,7 +139,7 @@ def target_effect(run, approval):
     ])
 
 
-def step(run, node, registry, definitions, now, incoming):
+def step(run, node, registry, definitions, now, incoming, grants):
     ident = node["id"]
     item = run["nodes"][ident]
     status = item["status"]
@@ -184,18 +196,29 @@ def step(run, node, registry, definitions, now, incoming):
     elif kind == "subflow":
         ref = node["definition"]
         if "child" not in item:
-            item["child"] = make_run(definitions[(ref["id"], ref["version"])], args_for(node, run), run["owner"], run["members"], run["goal_id"])
-        advance(item["child"], registry, definitions, now)
+            definition = definitions.get((ref["id"], ref["version"]))
+            if definition is None:
+                item.update(status="FAILED", detail="固定版本的子流程当前不可用。")
+                return True
+            item["child"] = make_run(definition, args_for(node, run), run["owner"], run["members"], run["goal_id"])
+        advance(item["child"], registry, definitions, now, grants=grants)
         child = item["child"]
         if child["state"] == "SUCCEEDED":
-            done(run, node, child["outputs"])
+            route = child["outputs"].get("route")
+            if isinstance(route, dict) and route.get("status") == "unavailable":
+                unavailable_route(run, node, child["outputs"])
+            else:
+                observed = route and any(result.get("receipt_kind") == "PROVIDER_OBSERVED"
+                                         and result.get("outputs", {}).get("route") == route for result in child["nodes"].values())
+                done(run, node, child["outputs"], receipt_kind="PROVIDER_OBSERVED" if observed else None)
         elif child["state"] == "BLOCKED":
             item.update(status="FAILED", detail="子流程阻塞")
         else:
             item.update(status="WAITING", expires_at=next_wake(child))
             return False
     else:
-        spec = registry[node["capability"]]
+        name = node["capability"]
+        spec = registry[name]
         arguments = args_for(node, run)
         if node.get("approval") and run["nodes"][node["approval"]].get("outcome") != "approved":
             raise FabricError("DENIED", "该动作缺少有效审批")
@@ -204,12 +227,28 @@ def step(run, node, registry, definitions, now, incoming):
             return True
         if spec["placement"] == "cloud":
             try:
-                done(run, node, capabilities.invoke(node["capability"], arguments, run, now))
+                outputs = capabilities.invoke(name, arguments, run, now)
+                if name == "cloud.travel.driving_route@1":
+                    route = outputs["route"]
+                    if route["status"] == "unavailable":
+                        unavailable_route(run, node, outputs)
+                    else:
+                        done(run, node, outputs, receipt_kind="PROVIDER_OBSERVED")
+                else:
+                    receipt_kind = outputs.get("kind") if name in {"cloud.shared.confirm@1", "cloud.receipt.record@1"} else None
+                    done(run, node, outputs, receipt_kind=receipt_kind)
             except (ValueError, KeyError, TypeError) as error:
                 item.update(status="FAILED", detail=str(error))
             return True
+        if name not in DEVICE_CAPABILITIES:
+            item.update(status="FAILED", detail=f"当前版本未接入能力 {name}。")
+            return True
+        if name == "local.notice.remind@1" and grants is not None and status != "ACKNOWLEDGED" and (
+            name not in grants.get(run["owner"], set())
+        ):
+            item.update(status="FAILED", detail=NOTICE_CONNECTION_DETAIL)
+            return True
         if status not in {"DISPATCHED", "ACKNOWLEDGED"}:
-
             item.update(
                 status="DISPATCHED", args=arguments, subjects=subjects(run, node),
                 answers={}, created_at=iso(now), expires_at=iso(now + timedelta(minutes=15)),
@@ -226,8 +265,8 @@ def step(run, node, registry, definitions, now, incoming):
     return True
 
 
-def advance(run, registry, definitions, now=None):
-    if run["state"] in {"PAUSED", "CANCELLED", "SUCCEEDED", "REPAIR_PENDING"}:
+def advance(run, registry, definitions, now=None, *, grants=None):
+    if run.get("legacy_route_retired") or run["state"] in {"PAUSED", "CANCELLED", "SUCCEEDED", "REPAIR_PENDING"}:
         return
     now = now or datetime.now(UTC)
     graph = run["graph"]
@@ -235,7 +274,7 @@ def advance(run, registry, definitions, now=None):
         changed = False
         for node in graph["nodes"]:
             incoming = [edge for edge in graph["edges"] if edge["to"] == node["id"]]
-            changed |= step(run, node, registry, definitions, now, incoming)
+            changed |= step(run, node, registry, definitions, now, incoming, grants)
         if not changed:
             break
     statuses = {item["status"] for item in run["nodes"].values()}
@@ -252,7 +291,7 @@ def advance(run, registry, definitions, now=None):
 
 
 def next_wake(run):
-    if run["state"] not in {"WAITING", "BLOCKED"}:
+    if run.get("legacy_route_retired") or run["state"] not in {"WAITING", "BLOCKED"}:
         return None
     waits = [item["expires_at"] for item in run["nodes"].values()
              if item["status"] in {"WAITING", "DISPATCHED", "ACKNOWLEDGED"} and item.get("expires_at")]
@@ -283,7 +322,7 @@ def vote(run, approval_id, actor, decision, effect):
     raise FabricError("APPROVAL_NOT_FOUND", "找不到审批", 404)
 
 
-def device_answer(run, node, actor, outputs):
+def device_answer(run, node, actor, outputs, receipt_kind):
     item = run["nodes"][node["id"]]
     if actor not in item.get("subjects", []):
         raise FabricError("DENIED", "不是该节点的执行人", 403)
@@ -292,7 +331,10 @@ def device_answer(run, node, actor, outputs):
     if actor in item["answers"]:
         raise FabricError("STATE_CONFLICT", "该参与者已经提交结果")
     item["answers"][actor] = outputs
-    record(run, "DEVICE_RESULT_RECEIVED", node_id=node["id"])
+    item.setdefault("answer_kinds", {})[actor] = receipt_kind
+    record(run, "ASSESSMENT_REPORTED" if receipt_kind == "USER_REPORTED" else "DEVICE_RESULT_RECEIVED",
+           node_id=node["id"], receipt_kind=receipt_kind)
     if len(item["answers"]) == len(item["subjects"]):
         summary = {"acceptable": all(value["acceptable"] for value in item["answers"].values())} if node["target"] == "required_devices" else outputs
-        done(run, node, summary)
+        kinds = set(item["answer_kinds"].values())
+        done(run, node, summary, receipt_kind=next(iter(kinds)) if len(kinds) == 1 else "MIXED_ASSESSMENT")

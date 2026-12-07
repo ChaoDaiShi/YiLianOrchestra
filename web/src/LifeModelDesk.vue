@@ -2,13 +2,15 @@
 import { computed, nextTick, ref } from 'vue'
 import { readIdentity } from './identity'
 import PersonalSyncPanel from './PersonalSyncPanel.vue'
+import LifeTwinWorkbench from './LifeTwinWorkbench.vue'
 import {
   blocksTarget, lifeTargets, nextSteps, readLegacyLifeModel, readLifeModel, removeRecord, saveLifeModel, searchMemories,
   setRecordActive, splitKeywords, upsertRecord, validCinemaBudget,
   type LifeModel, type LifeRecord, type LifeRecordDraft, type LifeRecordKind, type LifeTarget,
 } from './lifeModel'
 
-const emit = defineEmits<{ back: []; open: [target: LifeTarget] }>()
+const emit = defineEmits<{ back: []; open: [target: LifeTarget | 'microripple' | 'cinema'] }>()
+const personalModelOpen = ref(false)
 const destinations = { lifeatlas: '知涟', taskbridge: '涟桥', socialmirror: '言涟' } as const
 const actionTitles = { lifeatlas: '打开知涟查资料', taskbridge: '打开涟桥找本机资源', socialmirror: '打开言涟整理表达' } as const
 const recordTypes: Record<LifeRecordKind, { title: string; source: string; empty: string }> = {
@@ -122,11 +124,14 @@ function importLegacy() {
   <main class="workspace life-model">
     <header class="workspace-header life-title">
       <div>
-        <h1>个人日常模型</h1>
-        <p class="muted">你添加的记录保存在当前浏览器。</p>
+        <h1>{{ personalModelOpen ? '目标与个人模型' : '生活孪生' }}</h1>
+        <p class="muted">{{ personalModelOpen ? '本机目标、准则和私有记忆' : '从你提供的生活证据了解规律与变化' }}</p>
       </div>
-      <button type="button" class="button" @click="emit('back')">返回助手</button>
+      <button v-if="personalModelOpen" type="button" class="button" @click="personalModelOpen = false">回到生活孪生</button>
+      <button v-else type="button" class="button" @click="emit('back')">返回助手</button>
     </header>
+    <LifeTwinWorkbench v-if="!personalModelOpen" :model="model" @open="emit('open', $event)" @model="personalModelOpen = true" />
+    <template v-else>
     <button v-if="importable.length" class="button" type="button" @click="importLegacy">
       导入此前的 {{ importable.length }} 条本机记录
     </button>
@@ -251,6 +256,7 @@ function importLegacy() {
       </aside>
     </div>
     <PersonalSyncPanel :model="model" @apply="applySyncedModel" />
+    </template>
   </main>
 </template>
 

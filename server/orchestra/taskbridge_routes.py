@@ -104,10 +104,11 @@ def owner_task(db: Database, actor: Actor, task_id: UUID) -> bridge.Task:
 
 
 @router.post("/tasks", status_code=201, response_model=bridge.TaskView)
-def submit_task(body: bridge.CreateTask, db: Database, actor: Actor):
+def submit_task(body: bridge.CreateTask, db: Database, actor: Actor, request: Request):
     return execute_once(
         db, actor.id, "taskbridge:" + str(body.request_id), "/v1/taskbridge/tasks", body.model_dump(mode="json"),
-        lambda: bridge.task_view(bridge.create_task(db, actor.id, body, bridge.clock())),
+        lambda: bridge.task_view(bridge.create_task(db, actor.id, body, bridge.clock(),
+                                                   allow_legacy=not request.app.state.production)),
     )
 
 
@@ -129,7 +130,7 @@ def read_task(task_id: UUID, db: Database, actor: Actor):
 
 
 @router.post("/tasks/{task_id}/approve", response_model=bridge.TaskView)
-def approve_task(task_id: UUID, body: bridge.ApproveTask, db: Database, actor: Actor):
+def approve_task(task_id: UUID, body: bridge.ApproveTask, db: Database, actor: Actor, request: Request):
     task = owner_task(db, actor, task_id)
     candidate_id = str(body.candidate_id)
     if task.selected and task.selected["id"] == candidate_id and task.frame == body.frame:
@@ -139,6 +140,8 @@ def approve_task(task_id: UUID, body: bridge.ApproveTask, db: Database, actor: A
     selected = next((candidate for candidate in task.candidates if candidate["id"] == candidate_id), None)
     if selected is None:
         raise HTTPException(422, "请从当前候选中选择工程")
+    bridge.require_executor(db.get(bridge.Device, task.device_id, with_for_update=True), "blend.render.preview",
+                            allow_legacy=not request.app.state.production)
     bridge.advance(db, task, "AUTHORIZED", bridge.clock(), selected=selected, frame=body.frame)
     db.commit()
     return bridge.task_view(task)
@@ -157,13 +160,14 @@ def cancel_task(task_id: UUID, body: bridge.Revision, db: Database, actor: Actor
 
 
 @router.post("/tasks/{task_id}/retry-lookup", response_model=bridge.TaskView)
-def retry_lookup(task_id: UUID, body: bridge.Revision, db: Database, actor: Actor):
+def retry_lookup(task_id: UUID, body: bridge.Revision, db: Database, actor: Actor, request: Request):
     task = owner_task(db, actor, task_id)
     if task.revision != body.expected_revision or not bridge.can_retry_lookup(task):
         raise HTTPException(409, "任务已更新或当前不需要重新查找")
     device = db.get(bridge.Device, task.device_id, with_for_update=True)
     if device is None or device.revoked_at is not None:
         raise HTTPException(409, "Windows 设备已撤销")
+    bridge.require_executor(device, "blend.lookup", allow_legacy=not request.app.state.production)
     bridge.advance(db, task, "CREATED", bridge.clock(), error=None, lease=None, lease_until=None)
     db.commit()
     return bridge.task_view(task)
@@ -207,20 +211,27 @@ def job_view(task: bridge.Task) -> dict:
 
 
 @router.post("/worker/claim", response_model=bridge.JobView)
-def claim_job(db: Database, worker: Worker, body: bridge.DeviceClaim | None = None):
+def claim_job(db: Database, worker: Worker, request: Request, body: bridge.DeviceClaim | None = None):
     now = bridge.clock()
+    device = db.get(bridge.Device, worker)
     if body is not None and body.capabilities is not None:
-        db.get(bridge.Device, worker).capabilities = body.capabilities.model_dump()
+        device.capabilities = body.capabilities.model_dump()
     pending = db.scalars(select(bridge.Task).where(
         bridge.Task.device_id == worker,
         bridge.Task.status.in_((*bridge.ACTIVE, "CREATED", "AUTHORIZED")),
     ).order_by(bridge.Task.created_at, bridge.Task.id)).all()
     bridge.expire(db, pending, now)
     existing = next((task for task in pending if task.status in bridge.ACTIVE), None)
+    allow_legacy = not request.app.state.production
+
+    def grant_for(task):
+        action = "blend.lookup" if task.status in {"CREATED", "LOCATING"} else "blend.render.preview"
+        return bridge.can_execute(device, action, allow_legacy=allow_legacy)
+
     if existing is not None:
-        result = {"job": None} if existing.status == "ACKNOWLEDGED" else job_view(existing)
+        result = job_view(existing) if existing.status != "ACKNOWLEDGED" and grant_for(existing) else {"job": None}
     else:
-        ready = next((task for task in pending if task.status in {"CREATED", "AUTHORIZED"}), None)
+        ready = next((task for task in pending if task.status in {"CREATED", "AUTHORIZED"} and grant_for(task)), None)
         if ready is None:
             result = {"job": None}
         else:

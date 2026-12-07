@@ -68,6 +68,7 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
     var retainTrial by remember(session?.userId) { mutableStateOf(true) }
     var working by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var serviceBuild by remember { mutableStateOf<JSONObject?>(null) }
     var devices by remember(session?.sessionId) { mutableStateOf<List<AccountDevice>>(emptyList()) }
     var accountName by remember(session?.sessionId) { mutableStateOf("") }
     var pendingExport by remember { mutableStateOf<String?>(null) }
@@ -133,6 +134,27 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
     }
 
     LazyColumn(Modifier.imePadding(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Panel {
+                SectionTitle("版本信息")
+                Text("Android ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）· ${BuildConfig.BUILD_ENVIRONMENT}")
+                SelectionContainer { Text(BuildConfig.BUILD_SHA.takeUnless { it == "unmarked" } ?: "构建提交未标记") }
+                if (BuildConfig.API_URL.isBlank()) {
+                    Hint("云端服务未连接。请使用已配置服务地址的安装包。")
+                } else {
+                    OutlinedButton(enabled = !working, onClick = {
+                        perform {
+                            serviceBuild = null
+                            serviceBuild = api.publicGet("/build-info")
+                        }
+                    }) { Text("核对云端版本") }
+                    serviceBuild?.let {
+                        Text("服务端 ${it.getString("version")} · ${it.getString("environment")}")
+                        SelectionContainer { Text(it.getString("commit_sha")) }
+                    }
+                }
+            }
+        }
         item {
             Panel {
                 SectionTitle(if (session?.isAccount == true) session.displayName else "协作账号")

@@ -163,6 +163,8 @@ def validate_flow(flow, definitions, registry):
             require(spec is not None, f"{ident} capability is not registered")
             require(node["target"] in spec["targets"], f"{ident} incorrect executor")
             require(is_shared or spec["placement"] == "local", f"{ident} crosses a local authority boundary")
+            require(not spec.get("personal_only") or flow["authority"] == "personal",
+                    f"{ident} capability requires personal authority")
             require(node["target"] != "required_devices" or spec.get("aggregation"), f"{ident} needs an aggregation")
             validate_args(node, spec["inputs"])
             gate = node.get("approval")
@@ -220,6 +222,29 @@ def reject(name, flow, validate):
         raise AssertionError(f"invalid fixture accepted: {name}")
 
 
+def check_action_states():
+    action_check = validator(ROOT / "action-state.schema.json")
+    android_source = ROOT.parents[1] / "android/app/src/main/java/com/yilian/orchestra/PersonalFabric.kt"
+    source = android_source.read_text(encoding="utf-8")
+
+    def enum_values(name):
+        body, = findall(rf"enum class {name}\s*\{{([^}}]+)\}}", source)
+        return {value.strip() for value in body.split(",") if value.strip()}
+
+    properties = action_check.schema["properties"]
+    require(enum_values("FabricActionPhase") == set(properties["phase"]["enum"]), "Android action phases differ")
+    require(enum_values("PersonalFabricReceiptKind") == set(properties["receipt_kind"]["enum"]) - {"DEVICE_OBSERVED"},
+            "Android personal receipt types differ")
+    for phase, receipt in (("ACKNOWLEDGED", "SYSTEM_ACCEPTED"), ("VERIFIED", "LOCAL_STATE_VERIFIED"),
+                           ("VERIFIED", "BRIDGE_ARTIFACT_VERIFIED"), ("VERIFIED", "DEVICE_OBSERVED"),
+                           ("REVERTED", "LOCAL_STATE_VERIFIED"), ("PLAN_CHANGED", "LOCAL_STATE_VERIFIED")):
+        action_check.validate({"phase": phase, "receipt_kind": receipt})
+    reject("system acceptance marked verified", {"phase": "VERIFIED", "receipt_kind": "SYSTEM_ACCEPTED"}, action_check.validate)
+    reject("bridge artifact claimed while scheduled", {"phase": "SCHEDULED", "receipt_kind": "BRIDGE_ARTIFACT_VERIFIED"},
+           action_check.validate)
+    print("PASS shared action states and receipts")
+
+
 def main():
     api_path = ROOT / "api-draft.openapi.json"
     api = load(api_path)
@@ -227,15 +252,26 @@ def main():
     sdd = (ROOT.parents[1] / "docs" / "SDD-v1.0.md").read_text(encoding="utf-8")
     documented = set(findall(r"`(GET|POST) (/v1/[^`]+)`", sdd))
     declared = {(method.upper(), path) for path, methods in api["paths"].items() for method in methods}
-    require(documented == declared and len(declared) == 17, "SDD and OpenAPI operation lists differ")
+    require(documented == declared, "SDD and OpenAPI operation lists differ")
     print(f"PASS OpenAPI with {len(declared)} documented operations")
+    check_action_states()
 
     workflow_check = validator(ROOT / "workflow.schema.json")
     wire_check = validator(ROOT / "node-message.schema.json")
     registry = load(ROOT / "capabilities.v1.json")["capabilities"]
-    flows = [load(path) for path in sorted(EXAMPLES.glob("0*-*.json"))]
+    shared_examples = sorted(EXAMPLES.glob("0*-*.json"))
+    personal_examples = sorted((ROOT / "personal").glob("*.json"))
+    flows = [load(path) for path in [*shared_examples, *personal_examples]]
     definitions = {(flow["id"], flow["definition_version"]): flow for flow in flows}
-    require(len(flows) == 10 and len(definitions) == len(flows), "expected ten distinct definitions")
+    require(len(shared_examples) == 10 and len(personal_examples) == 3 and len(definitions) == len(flows),
+            "expected ten existing and three distinct personal definitions")
+    for path in personal_examples:
+        flow = load(path)
+        require(flow["authority"] == "personal" and flow["entry"] == "approve", "personal effect must start on approval")
+        for node in flow["nodes"]:
+            if node["kind"] == "call":
+                require(registry[node["capability"]].get("personal_only") and node.get("approval") == "approve",
+                        "expected a private device effect behind approval")
     route_ports = registry["cloud.travel.driving_route@1"]["outputs"]
     require(set(route_ports) == {"route"}, "road lookup may not provide action timing")
     for key in (("spending.compare", 2), ("travel.routes", 2)):

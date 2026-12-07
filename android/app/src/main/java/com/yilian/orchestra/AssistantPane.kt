@@ -23,7 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.room.withTransaction
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -153,8 +155,27 @@ internal fun AssistantPane(
             finally { busy = false; persist() }
         }
     }
-    suspend fun identity(): Session = sync.sessions.load() ?: sync.startSession("助手用户")
+    fun identity(): Session = sync.sessions.load() ?: throw SignInRequired()
     fun isActive(item: AssistantEntry) = item.status == "active" || item.status == "permission"
+    suspend fun completeTask(item: AssistantEntry): Boolean {
+        val session = sync.sessions.load()
+        val life = sync.lifeTwin(lifeTwinProfile(session))
+        return sync.privateDatabase.withTransaction {
+            val current = sync.assistantDao.find(item.id) ?: return@withTransaction false
+            if (!isActive(current) || current.type != "task") return@withTransaction false
+            val now = Instant.now()
+            sync.assistantDao.save(current.copy(status = "reported_done"))
+            val imported = life.snapshot(now).events.firstOrNull { it.sourceReference == "assistant:" + current.id }
+            if (imported != null) {
+                val reference = "assistant-outcome:" + current.id
+                life.record(LifeEvent(
+                    lifeStableId(reference), LifeDomain.WORK, "task_completion", now, now, ZoneId.systemDefault(),
+                    LifeSource.LOCAL_AGENDA, reference, LifeEvidence.OUTCOME, label = current.title,
+                ))
+            }
+            true
+        }
+    }
     fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
     suspend fun review(day: String) {
         val matching = sync.assistantDao.entries().first().filter { item -> isActive(item) &&
@@ -173,10 +194,12 @@ internal fun AssistantPane(
         if (actor == null) { append("还没有协作记录。"); return }
         val data = JSONArray(api.fabricGet(actor, "/workflow-runs"))
         if (data.length() == 0) { append("目前没有开始运行的协作。"); return }
-        val labels = mapOf("WAITING" to "等待参与", "SUCCEEDED" to "已完成", "BLOCKED" to "待处理", "PAUSED" to "已暂停", "CANCELLED" to "已取消")
+        val labels = mapOf("WAITING" to "等待参与", "SUCCEEDED" to "流程已结束", "BLOCKED" to "待处理", "PAUSED" to "已暂停", "CANCELLED" to "已取消")
         val rows = List(data.length()) {
             val item = data.getJSONObject(it)
-            "• ${item.getString("title")} · ${labels[item.getString("state")] ?: "进行中"}"
+            val state = item.getString("state")
+            val source = fabricProvenanceLabel(item.optString("provenance"))
+            listOfNotNull("• ${item.getString("title")} · ${labels[state] ?: state}", source).joinToString("\n")
         }
         append("当前协作进度\n" + rows.joinToString("\n"), action=json("kind" to "details", "label" to "查看评估和审批", "data" to JSONObject()))
     }
@@ -197,7 +220,7 @@ internal fun AssistantPane(
                     "done" -> {
                         val item = sync.assistantDao.entries().first().find { it.type == "task" && isActive(it) && !local.value.isNullOrBlank() && it.title.contains(local.value) }
                         if (item == null) append("没有找到这项未完成的待办。你可以说「查看待办」。")
-                        else { sync.assistantDao.save(item.copy(status="done")); append("已完成「${item.title}」。") }
+                        else if (completeTask(item)) append("已记录你报告「${item.title}」已完成。")
                     }
                     "preference" -> if (local.value == null) append("请告诉我出发前想预留多少分钟。") else {
                         val minutes = local.value.toIntOrNull()?.coerceIn(0,180) ?: 10
@@ -398,11 +421,11 @@ internal fun AssistantPane(
                             row.entryIds.mapNotNull { id -> entries.find { it.id==id } }.forEach { item ->
                                 Text(item.title,fontWeight=FontWeight.SemiBold)
                                 item.startAt?.let { Text(formatTime(OffsetDateTime.parse(it)),style=MaterialTheme.typography.labelMedium) }
+                                if (item.status == "permission") Hint(assistantEntryStatus(item))
                                 if(isActive(item)) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                                     if(item.type=="task") TextButton(onClick={work {
-                                        sync.assistantDao.save(item.copy(status="done"))
-                                        append("已完成「${item.title}」。")
-                                    }}) {Text("完成待办")}
+                                        if (completeTask(item)) append("已记录你报告「${item.title}」已完成。")
+                                    }}) {Text("标记为已完成")}
                                     if(item.type in setOf("agenda","reminder")) TextButton(onClick={
                                         clearCards(); editing=item.id; cloudDraft=null
                                         val minutes=if(item.startAt!=null && item.endAt!=null)
@@ -416,7 +439,7 @@ internal fun AssistantPane(
                                         if(item.type=="reminder") AssistantReminder.update(context,canceled)
                                         append("已取消「${item.title}」。")
                                     }}) {Text("取消安排")}
-                                } else Text(if(item.status=="done") "已完成" else "已取消",style=MaterialTheme.typography.labelMedium)
+                                } else Text(assistantEntryStatus(item), style=MaterialTheme.typography.labelMedium)
                             }
                         }
                     }

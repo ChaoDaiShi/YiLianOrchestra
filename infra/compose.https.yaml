@@ -9,6 +9,9 @@ services:
     environment:
       DATABASE_URL: *database-url
   api:
+    build:
+      args:
+        ORCHESTRA_BUILD_SHA: ${ORCHESTRA_BUILD_SHA:?Set ORCHESTRA_BUILD_SHA to the candidate commit}
     restart: unless-stopped
     environment:
       DATABASE_URL: *database-url
@@ -21,6 +24,10 @@ services:
       DATABASE_URL: *database-url
       ORCHESTRA_MODE: production
   web:
+    build:
+      args:
+        ORCHESTRA_BUILD_SHA: ${ORCHESTRA_BUILD_SHA:?Set ORCHESTRA_BUILD_SHA to the candidate commit}
+        ORCHESTRA_WEB_ENV: production
     restart: unless-stopped
     environment:
       ORCHESTRA_PUBLIC_HOST: ${ORCHESTRA_PUBLIC_HOST:?Set ORCHESTRA_PUBLIC_HOST to the configured public DNS name}

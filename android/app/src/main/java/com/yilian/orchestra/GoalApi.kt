@@ -46,7 +46,7 @@ enum class GoalStatus(val label: String) {
     PROPOSED("协商中"),
     APPROVED("已确认"),
     REPLANNING("待重规划"),
-    COMPLETED("已完成"),
+    COMPLETED("已登记履约报告"),
 }
 
 data class Participant(val id: String, val name: String, val role: String)
@@ -141,6 +141,18 @@ class GoalApi(
     internal suspend fun personalModelSnapshot(session: Session): PersonalModelSnapshot =
         JSONObject(request("/personal-model/sync", session)).toPersonalModelSnapshot()
 
+    internal suspend fun lifeTwinSummary(session: Session): PersonalModelSnapshot =
+        JSONObject(request("/life-twin/summary-sync", session)).toPersonalModelSnapshot()
+
+    internal suspend fun updateLifeTwinSummary(
+        session: Session, revision: Long, envelope: PersonalModelEnvelope?,
+    ): PersonalModelSnapshot {
+        val body = json("expected_revision" to revision)
+        if (envelope != null) body.put("envelope", envelope.encode())
+        return JSONObject(request("/life-twin/summary-sync", session, body.toString(),
+            method = if (envelope == null) "DELETE" else "PUT")).toPersonalModelSnapshot()
+    }
+
     internal suspend fun syncPersonalModel(session: Session, revision: Long, envelope: PersonalModelEnvelope) {
         request("/personal-model/sync", session, json("expected_revision" to revision, "envelope" to envelope.encode()).toString(),
             UUID.randomUUID().toString(), method = "PUT")
@@ -180,7 +192,7 @@ class GoalApi(
     ): T {
         val signed = session?.let { credential(it) }
         return withContext(Dispatchers.IO) {
-            if (endpoint.isBlank()) throw IOException("当前安装包未配置协作服务地址。")
+            if (endpoint.isBlank()) throw IOException("云端服务未连接。请使用已配置服务地址的安装包。")
             val connection = URI.create("${endpoint.trimEnd('/')}/v1$path").toURL().openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 10_000

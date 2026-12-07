@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +35,8 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 private val microTimeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
@@ -43,6 +46,8 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
     val sync = remember(context) { OrchestraSync.get(context) }
     val key = microRipplePartition(BuildConfig.API_URL, session?.userId)
     val store = remember(context, key) { MicroRippleStore(context, key) }
+    val lifeStore = remember(context, key) { sync.lifeTwin(key, session) }
+    val scope = rememberCoroutineScope()
     val initial = remember(store) { runCatching(store::load) }
     var model by remember(store) { mutableStateOf(initial.getOrDefault(MicroRippleModel())) }
     var selectedId by rememberSaveable(key) { mutableStateOf(model.goals.firstOrNull()?.id.orEmpty()) }
@@ -50,6 +55,8 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
     var replace by rememberSaveable(key) { mutableStateOf(false) }
     var deleteId by rememberSaveable(key) { mutableStateOf<String?>(null) }
     var notice by remember(store) { mutableStateOf(initial.exceptionOrNull()?.message.orEmpty()) }
+    var lifeSnapshot by remember(lifeStore) { mutableStateOf(LifeSnapshot()) }
+    var shareWithLife by rememberSaveable(key) { mutableStateOf(false) }
     val selected = model.goals.firstOrNull { it.id == selectedId }
 
     fun apply(change: (MicroRippleModel) -> MicroRippleModel): Boolean {
@@ -66,9 +73,7 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
 
     fun applyGoal(change: (MicroGoal) -> MicroGoal): Boolean = apply { it.update(selectedId, change) }
 
-    LaunchedEffect(selectedId, editing, key) {
-        if (selectedId.isNotEmpty() && !editing) applyGoal { it.offer(System.currentTimeMillis()) }
-    }
+    LaunchedEffect(lifeStore, selectedId) { lifeSnapshot = lifeStore.snapshot() }
     BackHandler(onBack = back)
 
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = contentPadding,
@@ -77,7 +82,7 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
             Panel {
                 SectionTitle("微涟行为辅助")
                 Hint(if (session == null) "未登录 · 记录仅保存在此安装内" else "当前账号 · 记录仅保存在此安装内")
-                TextButton(onClick = back) { Text("返回账号") }
+                TextButton(onClick = back) { Text("返回") }
             }
         }
         item {
@@ -87,7 +92,7 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
                 for (goal in model.goals) {
                     val mode = when {
                         goal.settings.paused -> "已暂停"
-                        goal.settings.prompts -> "重复记录时提示"
+                        goal.settings.prompts -> "允许按个人规律提示"
                         else -> "仅记录"
                     }
                     TextButton(onClick = {
@@ -119,27 +124,49 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
                     SectionTitle(selected.settings.title)
                     Hint(when {
                         selected.settings.paused -> "已暂停"
-                        selected.settings.prompts -> "提示冷却 ${selected.settings.cooldownHours} 小时"
+                        selected.settings.prompts -> "允许按个人规律提示 · 冷却 ${selected.settings.cooldownHours} 小时"
                         else -> "仅记录，关闭提示"
                     })
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton(onClick = { replace = true; editing = true }) { Text("编辑设置") }
                         TextButton(onClick = {
                             applyGoal { goal ->
-                                goal.configure(goal.settings.copy(paused = !goal.settings.paused)).offer(System.currentTimeMillis())
+                                goal.configure(goal.settings.copy(paused = !goal.settings.paused))
                             }
                         }) { Text(if (selected.settings.paused) "恢复目标" else "暂停目标") }
                         TextButton(onClick = { deleteId = selected.id }) { Text("删除目标") }
                     }
                     if (!selected.settings.paused && MicroSource.Manual in selected.settings.sources) {
+                        if (lifeSnapshot.consents.none { it.source == LifeSource.MANUAL && !it.enabled }) {
+                            MicroCheckbox("同时用于本机生活孪生", shareWithLife) { shareWithLife = it }
+                        }
                         MicroEventTime(selected.id) { time ->
                             val current = System.currentTimeMillis()
                             var accepted = false
                             if (applyGoal { old ->
                                 val updated = old.recordManual(time, current)
                                 accepted = old != updated
-                                updated.offer(current)
-                            }) notice = if (accepted) "已记录这次行为。" else "这个时间已有一条本人登记。"
+                                updated
+                            }) {
+                                notice = if (accepted) "已记录这次行为。" else "这个时间已有一条本人登记。"
+                                if (accepted && shareWithLife) scope.launch {
+                                    val reference = "microripple:" + selected.id + ":" + time
+                                    try {
+                                        val saved = lifeStore.record(LifeEvent(
+                                            lifeStableId(reference), LifeDomain.HABIT, "behavior_outcome",
+                                            Instant.ofEpochMilli(time), Instant.ofEpochMilli(current), ZoneId.systemDefault(),
+                                            LifeSource.MANUAL, reference, LifeEvidence.OUTCOME,
+                                            label = selected.settings.title, category = selected.id,
+                                        ))
+                                        lifeSnapshot = lifeStore.snapshot()
+                                        if (!saved) notice = "已登记到微涟。生活孪生记录需具备手动来源授权。"
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        notice = "已登记到微涟，生活孪生这次未保存。"
+                                    }
+                                }
+                            }
                         }
                     }
                     if (!selected.settings.paused && MicroSource.SocialFeedback in selected.settings.sources) {
@@ -147,16 +174,35 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
                     }
                 }
             }
-            selected.visiblePrompt(System.currentTimeMillis())?.let { prompt ->
-                item {
-                    Panel {
-                        SectionTitle("要给下一次行动留个时间吗？")
-                        Hint("过去 7 天同一来源有 ${prompt.eventIds.size} 条「${prompt.source.label}」记录。")
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            TextButton(onClick = { applyGoal { it.respond(prompt.id, MicroPromptStatus.Ignored) } }) { Text("忽略") }
-                            TextButton(onClick = { applyGoal { it.respond(prompt.id, MicroPromptStatus.Helpful) } }) { Text("提示有帮助") }
-                            TextButton(onClick = { applyGoal { it.respond(prompt.id, MicroPromptStatus.NotHelpful) } }) { Text("提示没有帮助") }
+            item {
+                val now = Instant.now()
+                val ownEvents = lifeSnapshot.events.filter { it.category == selected.id && it.domain in setOf(LifeDomain.HABIT, LifeDomain.SOCIAL) }
+                val baseline = remember(ownEvents) {
+                    TemporalFeatureEngine.analyze(ownEvents, now).maxByOrNull { it.sampleCount }
+                }
+                val active = selected.settings.prompts && !selected.settings.paused &&
+                    lifeSnapshot.preferences.none { it.key == LifePreferenceKeys.PAUSE_SUGGESTIONS && it.enabled }
+                val changed = active && baseline != null && baseline.maturity.ordinal >= LifeMaturity.EARLY_BASELINE.ordinal &&
+                    baseline.intervalsMinutes?.changePoint == true
+                val evidence = baseline?.evidenceIds.orEmpty().sorted()
+                val source = if (baseline?.domain == LifeDomain.SOCIAL) MicroSource.SocialFeedback else MicroSource.Manual
+                LaunchedEffect(selected.id, changed, evidence) {
+                    if (changed) applyGoal { it.offerBaseline(now.toEpochMilli(), source, evidence) }
+                }
+                if (baseline != null) LifeBaselineCard(baseline)
+                Panel {
+                    SectionTitle("个人规律与建议")
+                    val prompt = selected.visiblePrompt(now.toEpochMilli())?.takeIf { changed && it.eventIds == evidence }
+                    if (baseline != null && prompt != null) {
+                        Text("这项目标的两次行动间隔最近有变化。")
+                        Hint("以本人确认的 " + baseline.sampleCount + " 条记录为依据，可检查当前目标或调整下次记录时间。")
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { applyGoal { it.respond(prompt.id, MicroPromptStatus.Ignored) } }) { Text("暂不处理") }
+                            TextButton(onClick = { applyGoal { it.respond(prompt.id, MicroPromptStatus.Helpful) } }) { Text("有帮助") }
+                            TextButton(onClick = { applyGoal { it.respond(prompt.id, MicroPromptStatus.NotHelpful) } }) { Text("帮助不大") }
                         }
+                    } else {
+                        Hint(if (ownEvents.isEmpty()) "还没有用于该目标的生活孪生证据。" else "暂无需要处理的行为建议。")
                     }
                 }
             }
@@ -217,11 +263,11 @@ private fun MicroGoalEditor(initial: MicroGoalSettings?, session: Session?, onSa
         MicroCheckbox("本人登记", manual) { manual = it }
         MicroCheckbox("言涟自愿反馈", social) { social = it }
         if (social) Hint("只记录你主动提交的反馈和时间。原文与改写留在言涟。")
-        MicroCheckbox("同一来源重复记录时提示", prompts) { prompts = it }
+        MicroCheckbox("有本人规律与变化证据时显示建议", prompts) { prompts = it }
         if (prompts) {
             OutlinedTextField(cooldown, { cooldown = it.filter(Char::isDigit).take(3) }, Modifier.fillMaxWidth(),
                 label = { Text("提示冷却（1–720 小时）") }, singleLine = true)
-            Hint("同一来源在 7 天内有至少 3 条记录，首尾相隔至少 24 小时，才在微涟页面显示提示。")
+            Hint("只有来自当前目标的本人证据形成个人基线后，才评估行动间隔的变化。")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = title.isNotBlank() && (manual || social) && (!prompts || hours != null && hours in 1..720),
@@ -290,6 +336,7 @@ internal fun MicroRippleSocialFeedback(responseId: String, partition: String) {
     val context = LocalContext.current
     val sync = remember(context) { OrchestraSync.get(context) }
     val store = remember(context, partition) { MicroRippleStore(context, partition) }
+    val scope = rememberCoroutineScope()
     var options by remember(responseId) { mutableStateOf<List<MicroGoal>?>(null) }
     var selection by rememberSaveable(responseId) { mutableStateOf("") }
     var saved by remember(responseId) { mutableStateOf(false) }
@@ -306,6 +353,23 @@ internal fun MicroRippleSocialFeedback(responseId: String, partition: String) {
             store.update { it.recordSocial(selection, responseId, feedback, System.currentTimeMillis()) }
             saved = true
             message = "本次反馈已记到微涟。"
+            val actor = sync.sessions.load()
+            val goalId = selection
+            scope.launch {
+                try {
+                    val life = sync.lifeTwin(partition, actor)
+                    val now = Instant.now()
+                    val reference = "social-feedback:$responseId"
+                    if (life.consent(LifeSource.SOCIAL_FEEDBACK)?.enabled == true) life.record(LifeEvent(
+                        lifeStableId(reference), LifeDomain.SOCIAL, "behavior_outcome", now, now, ZoneId.systemDefault(),
+                        LifeSource.SOCIAL_FEEDBACK, reference, LifeEvidence.OUTCOME, label = feedback.label, category = goalId,
+                    ))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    message = "本次反馈已记到微涟。生活孪生这次未保存。"
+                }
+            }
         } catch (failure: Exception) {
             message = failure.message ?: "未能保存本机反馈。"
         }

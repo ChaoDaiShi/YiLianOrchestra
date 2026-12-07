@@ -11,6 +11,11 @@ permissions:
   contents: read
 
 jobs:
+  production-authenticity:
+    uses: ./.github/workflows/production-authenticity.yml
+    with:
+      candidate_sha: ${{ github.sha }}
+
   server:
     name: Server · SQLite
     runs-on: ubuntu-24.04
@@ -106,6 +111,9 @@ jobs:
       - run: npm ci --no-audit
       - run: node --test
       - run: npm run build
+        env:
+          VITE_BUILD_SHA: ${{ github.sha }}
+          VITE_APP_ENV: development
       - name: Archive and checksum Web build
         run: |
           mkdir -p "$RUNNER_TEMP/orchestra-web"
@@ -147,6 +155,9 @@ jobs:
             ".local/sensevoice/$aar" | sha256sum --check
       - name: Run JUnit and assemble debug APK
         working-directory: android
+        env:
+          ORCHESTRA_BUILD_SHA: ${{ github.sha }}
+          ORCHESTRA_MODE: development
         run: ./gradlew --no-daemon --init-script ../tests/ci/android-dependency-lock.gradle --write-locks :app:testDebugUnitTest :app:assembleDebug
       - name: Copy and checksum debug APK
         run: |

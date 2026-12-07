@@ -91,8 +91,8 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
         mutableState.update { it.copy(session = null, goals = emptyList(), detail = null, commands = emptyList()) }
     }
 
-    internal fun queueTaskBridgeLookup(session: Session, deviceId: String, clue: BlendClue) {
-        viewModelScope.launch { sync.queueBridgeLookup(session, deviceId, clue) }
+    internal fun queueTaskBridgeLookup(session: Session, deviceId: String, clue: BlendClue, lifeEventId: String? = null) {
+        perform { sync.queueBridgeLookup(session, deviceId, clue, lifeEventId) }
     }
 
     fun clearMessage() = mutableState.update { it.copy(message = null) }

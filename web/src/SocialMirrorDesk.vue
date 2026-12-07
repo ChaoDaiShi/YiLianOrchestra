@@ -4,6 +4,7 @@ import { authorizedFetch, readIdentity } from './identity'
 import { readMicroRipple, saveMicroRipple, submitSocialFeedback, type Feedback } from './microRipple'
 
 const emit = defineEmits<{ back: []; microripple: [] }>()
+defineProps<{ twinBack?: boolean }>()
 const styles = { clear_firm: '清晰坚定', collaborative: '协作沟通' } as const
 type Suggestions = {
   original: string
@@ -112,7 +113,11 @@ function saveFeedback(value: Feedback) {
   if (!feedbackGoal.value || !feedbackResponse || feedbackSaved.value || actor !== feedbackActor) return
   try {
     const model = readMicroRipple(localStorage, actor)
-    if (submitSocialFeedback(model, feedbackGoal.value, feedbackResponse, value)) saveMicroRipple(localStorage, actor, model)
+    if (!submitSocialFeedback(model, feedbackGoal.value, feedbackResponse, value)) {
+      feedbackStatus.value = '本次反馈没有新增记录。请检查微涟目标是否仍可登记。'
+      return
+    }
+    saveMicroRipple(localStorage, actor, model)
     feedbackSaved.value = true
     feedbackStatus.value = '本次反馈已记到微涟。'
   } catch (failure) {
@@ -136,7 +141,7 @@ async function copy(text: string, label: string) {
     <header class="mirror-header">
       <div class="mirror-bar">
         <p>忆涟·万象序</p>
-        <button class="button" type="button" @click="emit('back')">返回助手</button>
+        <button class="button" type="button" @click="emit('back')">{{ twinBack ? '返回生活孪生' : '返回助手' }}</button>
       </div>
     </header>
     <main class="mirror-main">

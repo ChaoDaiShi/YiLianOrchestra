@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from . import accounts
 from .api import Database, FeatureActor, meter_model
-from .deepseek import complete_json
+from .deepseek import CONNECTION_DETAIL, complete_json, key
 
 
 router = APIRouter(prefix='/v1/socialmirror', tags=['SocialMirror'])
@@ -100,7 +100,7 @@ def suggestions(request: SuggestionRequest, db: Database, actor: FeatureActor) -
         db.commit()
     if completion is None:
         return Suggestions(original=request.draft, status='unavailable',
-                           message='DeepSeek 当前不可用。你仍可编辑或复制原文。')
+                           message=('DeepSeek 当前不可用。' if key() else CONNECTION_DETAIL) + ' 你仍可编辑或复制原文。')
     if not parsed:
         return Suggestions(original=request.draft, status='unavailable',
                            message='暂未得到符合原稿明确条件的两种建议。你仍可编辑或复制原文。')

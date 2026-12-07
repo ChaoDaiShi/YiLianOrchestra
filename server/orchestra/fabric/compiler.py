@@ -140,6 +140,8 @@ def validate_flow(flow, definitions, registry):
             require(spec is not None, f"{ident} capability is not registered")
             require(node["target"] in spec["targets"], f"{ident} incorrect executor")
             require(is_shared or spec["placement"] == "local", f"{ident} crosses a local authority boundary")
+            require(not spec.get("personal_only") or flow["authority"] == "personal",
+                    f"{ident} capability requires personal authority")
             require(node["target"] != "required_devices" or spec.get("aggregation"), f"{ident} needs an aggregation")
             validate_args(node, spec["inputs"])
             gate = node.get("approval")
