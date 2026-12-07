@@ -13,6 +13,7 @@ from .lifeatlas_models import (
     KnowledgeSeed, KnowledgeStep, KnowledgeVersion, SOURCE_CHECK_REASON, SourceRef, Topic,
 )
 from .lifeatlas_registry import KnowledgeRegistry, library_path
+from .lifeatlas_situations import SITUATIONS, SituationArticle, SituationCard, SituationCatalog
 
 
 class KnowledgeClaim(BaseModel):
@@ -126,6 +127,7 @@ def knowledge_entries() -> dict[str, tuple[KnowledgeSeed, KnowledgeVersion]]:
 def available(claim: KnowledgeSeed, version: KnowledgeVersion, today: date) -> bool:
     return (
         version.status == "published" and today <= claim.review_due
+        and all(source.accessed_at <= today for source in claim.sources)
         and (claim.risk == "low" or version.reviewer is not None)
     )
 
@@ -206,3 +208,29 @@ def cinema_catalog(today: date) -> CinemaCatalog:
 @router.get("/cinema", response_model=CinemaCatalog)
 def current_cinema_catalog() -> CinemaCatalog:
     return cinema_catalog(utc_today())
+
+
+@router.get("/situations", response_model=SituationCatalog)
+def current_situations(topic: Topic | None = None) -> SituationCatalog:
+    current, today = knowledge_entries(), utc_today()
+    items = []
+    for key, title, subject, region, prompt, ids, action in SITUATIONS:
+        if topic is not None and subject != topic:
+            continue
+        articles = []
+        for article_id in ids:
+            if article_id not in current:
+                continue
+            claim, version = current[article_id]
+            if claim.topic != subject or claim.region not in {region, "global"}:
+                continue
+            articles.append(SituationArticle(
+                id=article_id, title=claim.title, revision=version.revision,
+                availability="available" if available(claim, version, today) else "needs_review",
+            ))
+        has_available = any(article.availability == "available" for article in articles)
+        items.append(SituationCard(
+            id=key, title=title, topic=subject, region=region, prompt=prompt,
+            articles=articles, action=action if has_available else None,
+        ))
+    return SituationCatalog(items=items)

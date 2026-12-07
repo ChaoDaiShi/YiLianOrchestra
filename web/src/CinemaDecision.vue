@@ -1,147 +1,136 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref } from 'vue'
-import { amountInCents, type CinemaCatalog, type ImportedCinemaQuote } from './cinema'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { amountInCents, chooseCinema, isCurrentOffer, type CinemaCatalog, type CinemaOffer,
+  type CinemaFormat, type CinemaPreference, type ImportedCinemaQuote } from './cinema'
 import CinemaLive from './CinemaLive.vue'
 import { readCinemaPreferences } from './lifeModel'
 
 const props = defineProps<{ catalog: CinemaCatalog; today: string }>()
 const options = computed(() => props.catalog.options.filter(option => option.claim.review_due >= props.today))
-const prices = reactive<Record<string, string>>({})
-const quotes = reactive<Record<string, ImportedCinemaQuote>>({})
-const expiration = reactive(new Set<string>())
-const timeouts = new Map<string, ReturnType<typeof setTimeout>>()
-const savedPreferences = readCinemaPreferences()
-const budget = ref(savedPreferences?.budget ?? '')
-const preference = ref<'cost' | 'frame' | 'sound'>(savedPreferences?.preference ?? 'cost')
-const price = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
-const money = (cents: number) => price.format(cents / 100)
-const invalid = (value = '') => !!value.trim() && amountInCents(value) === null
-
-function editPrice(id: string) {
-  clearTimeout(timeouts.get(id))
-  timeouts.delete(id)
-  delete quotes[id]
-  expiration.delete(id)
-}
+const offers = reactive(new Map<string, CinemaOffer>())
+const now = ref(Date.now())
+const saved = readCinemaPreferences()
+const budget = ref(saved?.budget ?? '')
+const preference = ref<CinemaPreference>(saved?.preference ?? 'cost')
+const manual = reactive({ label: '', format: '' as CinemaFormat | '', ticket: '', travel: '' })
+const manualError = ref('')
+let serial = 0
+let clock: number
+const money = (cents: number) => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(cents / 100)
+const invalidBudget = computed(() => !!budget.value.trim() && amountInCents(budget.value) === null)
+const rows = computed(() => Array.from(offers.values()))
+const formatName = (format: CinemaFormat) => options.value.find(option => option.id === format)?.label ?? '影厅资料待复核'
+const decision = computed(() => chooseCinema(rows.value, amountInCents(budget.value), preference.value, now.value))
+const benefitName = computed(() => preference.value === 'frame' ? '扩展画幅' : '空间音效')
 
 function putQuote(quote: ImportedCinemaQuote) {
-  editPrice(quote.format)
-  prices[quote.format] = (quote.total / 100).toFixed(2)
-  quotes[quote.format] = quote
-  timeouts.set(quote.format, setTimeout(
-    () => expiration.add(quote.format), Math.max(0, Date.parse(quote.validUntil) - Date.now()),
-  ))
+  offers.set(quote.id, { ...quote, origin: 'provider', evidence: {} })
+  now.value = Date.now()
 }
-
-onUnmounted(() => timeouts.forEach(timer => clearTimeout(timer)))
-
+function addManual() {
+  const ticket = amountInCents(manual.ticket)
+  const travel = amountInCents(manual.travel)
+  if (!manual.label.trim() || !options.value.some(option => option.id === manual.format)
+      || ticket === null || travel === null) {
+    manualError.value = '请填场次名称、影厅、票价和交通费；不花交通费请填 0。'
+    return
+  }
+  const id = 'manual:' + ++serial
+  offers.set(id, { id, label: manual.label.trim(), format: manual.format as CinemaFormat,
+    total: ticket + travel, origin: 'manual', validUntil: null, evidence: {} })
+  Object.assign(manual, { label: '', format: '', ticket: '', travel: '' })
+  manualError.value = ''
+}
+function tick() { now.value = Date.now() }
+onMounted(() => { clock = window.setInterval(tick, 1000); document.addEventListener('visibilitychange', tick) })
+onUnmounted(() => { window.clearInterval(clock); document.removeEventListener('visibilitychange', tick) })
 const conclusion = computed(() => {
-  if (invalid(budget.value)) return '请输入有效的预算金额。'
-  const priced = options.value.flatMap(option => {
-    if (expiration.has(option.id)) return []
-    const total = amountInCents(prices[option.id] ?? '')
-    return total === null ? [] : [{ ...option, total }]
-  })
-  if (!priced.length) return '录入至少一个场次的总价后可查看建议。'
-  const limit = amountInCents(budget.value)
-  const affordable = priced.filter(option => limit === null || option.total <= limit)
-    .sort((a, b) => a.total - b.total)
-  const cheapest = affordable[0]
-  if (!cheapest) return '已录入的场次均超预算。'
-  const preferred = affordable.find(option => preference.value === 'frame'
-    ? option.id === 'imax'
-    : preference.value === 'sound' && ['dolby_cinema', 'dolby_atmos'].includes(option.id))
-  const best = preferred ?? cheapest
-  const cost = `${best.label} · ${money(best.total)}/人`
-  const difference = best.total - cheapest.total
-  const premium = difference > 0 ? `，比最低价多 ${money(difference)}/人` : ''
-  if (preferred && preference.value === 'frame') return `${cost}。优先核对扩展画幅${premium}。`
-  if (preferred) return `${cost}。优先核对 Dolby Atmos 音轨${premium}。`
-  if (preference.value !== 'cost') return `${cost}。当前可选场次缺少偏好的影厅，先看最低价。`
-  return `${cost}。这是当前可选场次的最低价。`
+  if (invalidBudget.value) return '请输入有效的预算金额。'
+  const result = decision.value
+  if (result.status === 'over_budget') return '有报价的当前场次均超出每人预算。'
+  if (result.status === 'no_quote') return '请加入至少一场有有效报价的放映。'
+  if (result.status === 'no_confirmed_match') {
+    return `预算内没有证实具备${benefitName.value}的场次。${result.fallback.label}（${money(result.fallback.total)}/人）是价格备选，不代表具备该体验。`
+  }
+  if (result.status === 'recommended') {
+    const cost = `${result.offer.label} · ${money(result.offer.total)}/人`
+    if (preference.value === 'cost') return `${cost}。这是预算内的最低总价。`
+    const premium = result.premium ? `比预算内最低价多 ${money(result.premium)}/人。` : '也是预算内最低价。'
+    return `${cost}。按你提供的本场依据，具备${benefitName.value}。${premium}`
+  }
+  return ''
 })
 </script>
 
 <template>
   <section class="assistant-card cinema-card" aria-label="知涟观影比较">
     <h2>知涟 · 观影比较</h2>
-    <p v-if="options.length === 0">这份观影资料需要重新核验。请重新查询。</p>
+    <p v-if="!options.length">影厅知识待复核，请稍后重新查询。</p>
     <template v-else>
-      <p>可选取实时场次，也可自行填写每人的票价与交通合计。留空表示价格未知。</p>
-      <p v-if="savedPreferences">已填入你启用的本机观影偏好，可按本次情况修改。</p>
+      <p>同一电影可加入多个场次。平台标注及影厅名称不会自动证明这场的画幅或音轨。</p>
+      <p v-if="saved">已填入本机观影偏好；此处修改只影响本次比较。</p>
       <CinemaLive :formats="options" @quote="putQuote" />
+      <details class="cinema-entry">
+        <summary>手动加入场次</summary>
+        <form class="cinema-controls" @submit.prevent="addManual">
+          <label>场次名称<input v-model="manual.label" maxlength="120" placeholder="电影 · 影厅 · 时间"></label>
+          <label>影厅<select v-model="manual.format"><option value="">选择影厅</option>
+            <option v-for="option in options" :key="option.id" :value="option.id">{{ option.label }}</option></select>
+          </label>
+          <label>每人票价（元）<input v-model="manual.ticket" inputmode="decimal"></label>
+          <label>每人交通费（元）<input v-model="manual.travel" inputmode="decimal" placeholder="没有则填 0"></label>
+          <button type="submit" class="button">加入比较</button>
+        </form>
+        <p v-if="manualError" role="alert">{{ manualError }}</p>
+      </details>
       <div class="cinema-controls">
-        <label>每人预算（元）
-          <input v-model="budget" inputmode="decimal" placeholder="不限" :aria-invalid="invalid(budget)">
-        </label>
-        <label>这次更看重
-          <select v-model="preference">
-            <option value="cost">省钱</option>
-            <option value="frame">扩展画幅</option>
-            <option value="sound">空间音效</option>
-          </select>
-        </label>
+        <label>每人预算（元）<input v-model="budget" inputmode="decimal" placeholder="不限" :aria-invalid="invalidBudget"></label>
+        <label>这次更看重<select v-model="preference">
+          <option value="cost">省钱</option>
+          <option value="frame">扩展画幅</option>
+          <option value="sound">空间音效</option>
+        </select></label>
       </div>
       <output class="cinema-choice" aria-live="polite">{{ conclusion }}</output>
-      <div class="cinema-options">
-        <article v-for="option in options" :key="option.id" class="cinema-option">
-          <h3>{{ option.label }}</h3>
-          <p>{{ option.claim.summary }}</p>
-          <label>{{ option.label }}每人总价（元）
-            <input v-model="prices[option.id]" inputmode="decimal" placeholder="待填写" :aria-invalid="invalid(prices[option.id])"
-              @input="editPrice(option.id)">
-          </label>
-          <p v-if="expiration.has(option.id)" class="cinema-input-error">场次报价已过有效期，请重新查询或填写新报价。</p>
-          <p v-else-if="quotes[option.id]">{{ quotes[option.id]?.label }}</p>
-          <p v-if="invalid(prices[option.id])" class="cinema-input-error">请输入非负金额，最多两位小数。</p>
-          <details>
-            <summary>适用条件与来源</summary>
-            <p>{{ option.claim.details }}</p>
-            <p>{{ option.claim.applies_when }}</p>
-            <p>版本 {{ option.claim.version }} · 复核日期 {{ option.claim.review_due }}</p>
+      <div v-if="rows.length" class="cinema-options">
+        <article v-for="row in rows" :key="row.id" class="cinema-option">
+          <h3>{{ row.label }}</h3>
+          <p>{{ formatName(row.format) }} · {{ row.hall || '手填影厅' }} · {{ money(row.total) }}/人</p>
+          <p v-if="row.origin === 'provider'">{{ row.quoteSource }}参考报价 · 平台标注：{{ row.providerFormat || '未提供' }}</p>
+          <p v-if="!isCurrentOffer(row, now)" class="cinema-input-error">报价过期，未计入比较。</p>
+          <template v-else>
+            <p>只有此场的影院说明或场次信息能作为依据；不知道就留空。</p>
+            <label>扩展画幅的场次依据<input v-model="row.evidence.frame" maxlength="240" placeholder="如影院客服对本场的确认"></label>
+            <label>空间音效的场次依据<input v-model="row.evidence.sound" maxlength="240" placeholder="如购票页标明本场 Atmos 音轨"></label>
+          </template>
+          <button type="button" class="button" @click="offers.delete(row.id)">移除</button>
+        </article>
+      </div>
+      <details class="cinema-entry">
+        <summary>影厅知识与来源</summary>
+        <div class="cinema-options">
+          <article v-for="option in options" :key="option.id" class="cinema-option">
+            <h3>{{ option.label }}</h3><p>{{ option.claim.summary }}</p><p>{{ option.claim.applies_when }}</p>
             <div class="assistant-links">
               <a v-for="source in option.claim.sources" :key="source.url" :href="source.url"
                 target="_blank" rel="noopener noreferrer">{{ source.publisher }} 官方资料</a>
             </div>
-          </details>
-        </article>
-      </div>
+          </article>
+        </div>
+      </details>
     </template>
   </section>
 </template>
 
 <style scoped>
 .cinema-card { min-width: 0; }
-.cinema-controls, .cinema-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
+.cinema-controls, .cinema-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .cinema-card label { display: grid; gap: 3px; font-size: .875rem; }
-.cinema-card input, .cinema-card select {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid #bacdc6;
-  border-radius: 8px;
-  padding: 7px 9px;
-  background: white;
-  color: inherit;
-  font: inherit;
-}
-.cinema-card input[aria-invalid="true"] { border-color: #943a33; }
-.cinema-card .cinema-input-error { color: #943a33; }
-.cinema-choice {
-  display: block;
-  margin-top: 12px;
-  background: #edf3e9;
-  padding: 9px 12px;
-  border-radius: 9px;
-}
-.cinema-option { border: 1px solid #e1e6db; border-radius: 10px; padding: 10px; }
-.cinema-option details { margin-top: 8px; font-size: .875rem; }
-.cinema-option summary { cursor: pointer; color: #245e46; }
-@media (max-width: 560px) {
-  .cinema-options { grid-template-columns: minmax(0, 1fr); }
-}
+.cinema-card input, .cinema-card select { width: 100%; min-width: 0; border: 1px solid #bacdc6; border-radius: 8px; padding: 7px 9px; background: white; color: inherit; font: inherit; }
+.cinema-card input[aria-invalid="true"], .cinema-input-error { color: #943a33; }
+.cinema-choice { display: block; margin-top: 12px; background: #edf3e9; padding: 9px 12px; border-radius: 9px; }
+.cinema-option { border: 1px solid #e1e6db; border-radius: 10px; padding: 10px; overflow-wrap: anywhere; }
+.cinema-option button, .cinema-entry { margin-top: 10px; }
+.cinema-entry summary { cursor: pointer; color: #245e46; }
+@media (max-width: 560px) { .cinema-options, .cinema-controls { grid-template-columns: minmax(0, 1fr); } }
 </style>

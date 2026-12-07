@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { request } from './api'
+import CinemaDecision from './CinemaDecision.vue'
+import type { CinemaCatalog } from './cinema'
 
 const emit = defineEmits<{ back: [] }>()
 const topics = {
@@ -36,6 +38,46 @@ const studyKey = 'yilian-lifeatlas-study'
 function savedStudy(): Record<string, StudyStatus> {
   try { return JSON.parse(localStorage.getItem(studyKey) ?? '{}') }
   catch { return {} }
+}
+
+type Situation = {
+  id: string
+  title: string
+  topic: Topic
+  region: string
+  prompt: string
+  action: 'compare_cinema' | null
+  articles: Pick<Knowledge, 'id' | 'title' | 'availability'>[]
+}
+
+const situations = ref<Situation[]>([])
+const chosenSituation = ref('')
+const scene = computed(() => situations.value.find(item => item.id === chosenSituation.value))
+const cinema = ref<CinemaCatalog | null>(null)
+const scenarioError = ref('')
+const scenarioBusy = ref(false)
+
+async function loadSituations() {
+  scenarioError.value = ''
+  try {
+    situations.value = (await request<{ items: Situation[] }>('/lifeatlas/situations')).items
+  } catch {
+    scenarioError.value = '暂时无法读取生活场景，仍可按关键词查资料。'
+  }
+}
+
+async function compareCinema() {
+  if (scenarioBusy.value) return
+  scenarioBusy.value = true
+  scenarioError.value = ''
+  try {
+    updateDate()
+    cinema.value = await request<CinemaCatalog>('/lifeatlas/cinema')
+  } catch {
+    scenarioError.value = '暂时无法打开观影比较。'
+  } finally {
+    scenarioBusy.value = false
+  }
 }
 
 const query = ref('')
@@ -115,7 +157,7 @@ async function search() {
   }
 }
 
-async function open(item: Knowledge) {
+async function open(item: Pick<Knowledge, 'id'>) {
   if (busy.value) return
   updateDate()
   busy.value = true
@@ -145,6 +187,7 @@ onMounted(() => {
   clock = window.setInterval(updateDate, 30_000)
   document.addEventListener('visibilitychange', updateDate)
   void search()
+  void loadSituations()
 })
 onUnmounted(() => {
   window.clearInterval(clock)
@@ -162,7 +205,26 @@ onUnmounted(() => {
       </div>
     </header>
     <main class="atlas-main">
-      <h1>知涟知识库</h1>
+      <h1>知涟 · 日常百科</h1>
+      <section v-if="situations.length || scenarioError" class="atlas-entry panel" aria-label="生活场景">
+        <h2>你现在遇到了什么？</h2>
+        <div class="atlas-scene-buttons">
+          <button v-for="item in situations" :key="item.id" type="button" class="button"
+            :aria-pressed="item.id === chosenSituation"
+            @click="chosenSituation = item.id">{{ item.title }}</button>
+        </div>
+        <section v-if="scene" class="atlas-scene" :aria-label="scene.title">
+          <p>{{ scene.prompt }}</p>
+          <div class="atlas-scene-buttons">
+            <button v-for="article in scene.articles" :key="article.id" type="button" class="button"
+              :disabled="busy" @click="open(article)">{{ article.title }}{{ article.availability === 'needs_review' ? '（待复核）' : '' }}</button>
+            <button v-if="scene.action === 'compare_cinema'" type="button" class="button primary"
+              :disabled="scenarioBusy" @click="cinema ? cinema = null : compareCinema()">{{ cinema ? '收起观影比较' : '打开观影比较' }}</button>
+          </div>
+          <CinemaDecision v-if="cinema && scene.action === 'compare_cinema'" :catalog="cinema" :today="today" />
+        </section>
+        <p v-if="scenarioError" role="status">{{ scenarioError }}</p>
+      </section>
       <form class="atlas-search" aria-label="知识检索" @submit.prevent="search">
         <label>关键词 <input v-model="query" type="search" maxlength="120" placeholder="例如 地铁换乘、IMAX、验证码"></label>
         <label><span id="atlas-topic-label">主题</span> <select v-model="topic" aria-labelledby="atlas-topic-label">
@@ -266,13 +328,20 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.atlas-entry { padding: 14px; margin-bottom: 14px; }
+.atlas-entry h2 { font-size: 1rem; margin: 0 0 10px; }
+.atlas-scene-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.atlas-scene-buttons button { max-width: 100%; overflow-wrap: anywhere; text-align: start; white-space: normal; }
+.atlas-scene-buttons button[aria-pressed="true"] { background: #def1e9; border-color: #649b87; }
+.atlas-scene { margin-top: 12px; }
+
 .atlas-header { background: white; border-bottom: 1px solid var(--border); }
 .atlas-bar, .atlas-main { max-width: 1180px; margin-inline: auto; padding-inline: clamp(16px, 4vw, 40px); }
 .atlas-bar { min-height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 700; }
 .atlas-main { padding-block: 26px 54px; }
 .atlas-search { display: grid; grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(128px, 1fr)) auto; align-items: end; gap: 12px; margin: 20px 0 25px; }
 .atlas-search label, .atlas-study label { display: grid; gap: 4px; color: var(--muted); font-size: .85rem; font-weight: 650; }
-.atlas-search input, select { width: 100%; min-height: 40px; padding: 6px 9px; border: 1px solid #b6c9c2; border-radius: 8px; background: white; color: #172c30; font: inherit; }
+.atlas-search input, select { width: 100%; min-width: 0; min-height: 40px; padding: 6px 9px; border: 1px solid #b6c9c2; border-radius: 8px; background: white; color: #172c30; font: inherit; }
 .atlas-search .button { min-height: 40px; }
 .atlas-grid { display: grid; grid-template-columns: minmax(220px, 285px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .atlas-results { background: #edf4f0; border-radius: var(--radius); padding: 12px; }

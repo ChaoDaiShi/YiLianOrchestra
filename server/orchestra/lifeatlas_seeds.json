@@ -872,5 +872,169 @@
       "answer": 0,
       "explanation": "按车站提示了解人工核验通道。"
     }
+  },
+  {
+    "id": "cinema.dolby.format-labels",
+    "title": "有杜比视界和全景声，也一定是杜比影院吗？",
+    "topic": "cinema",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-03-07",
+    "summary": "不一定。影厅可以有 Dolby Vision 和 Dolby Atmos，却不以 Dolby Cinema 命名。",
+    "details": "杜比也向影院经营方提供组合方案。影厅品牌、影厅设备和具体场次的放映条件是不同证据。票价差可以直接比较，但不能仅凭标识或差价判断影院为什么定价。",
+    "applies_when": "比较同片场次时，先明确自己要的是空间音效、放映画面还是 Dolby Cinema 影厅体验。",
+    "keywords": [
+      "杜比视界",
+      "杜比全景声",
+      "Dolby Vision",
+      "Dolby Atmos",
+      "Dolby Cinema",
+      "影院溢价"
+    ],
+    "sources": [
+      {
+        "publisher": "Dolby",
+        "url": "https://investor.dolby.com/news-events/financial-news/news-details/2024/Dolby-Expanding-the-Best-Way-to-Experience-Movies-by-Making-Dolby-Vision-and-Dolby-Atmos-Available-to-All-Premium-Theater-Exhibitors/default.aspx",
+        "accessed_at": "2026-12-07",
+        "license": "原文权利归发布方，链接和释义",
+        "validity": "杜比公开组合方案；不证明任意影院或场次配置。"
+      }
+    ],
+    "steps": [
+      {
+        "title": "看影厅名称",
+        "description": "确认影院是否明确标注 Dolby Cinema。"
+      },
+      {
+        "title": "看具体场次",
+        "description": "优先查本场片源、音轨或影院确认。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "两项技术都出现，能直接把它标成 Dolby Cinema 吗？",
+        "answer": "不能，还要确认影厅品牌。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "两项技术都出现，能直接把它标成 Dolby Cinema 吗？",
+      "choices": [
+        "不能，还要确认影厅品牌。",
+        "能，两个技术名就等于影厅品牌。"
+      ],
+      "answer": 0,
+      "explanation": "不能，还要确认影厅品牌。"
+    }
+  },
+  {
+    "id": "digital.permission.photo-picker",
+    "title": "用系统照片选择器，只选想分享的照片",
+    "topic": "digital",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-03-07",
+    "summary": "使用 Android 系统照片选择器时，应用可获得你选中的照片或视频，不必获得整本媒体库的权限。",
+    "details": "这描述的是 Android 系统照片选择器，不代表所有应用自建的相册或云相册。授予选中照片的访问，也不等于同意应用向别人发送；发送前仍要看应用给出的确认界面。",
+    "applies_when": "仅适用于使用 Android 系统照片选择器的流程。界面和可用性随系统及应用版本变化。",
+    "keywords": [
+      "照片选择器",
+      "只发一张照片",
+      "相册权限",
+      "图片选择",
+      "授权照片"
+    ],
+    "sources": [
+      {
+        "publisher": "Android Developers",
+        "url": "https://developer.android.com/training/data-storage/shared/photo-picker",
+        "accessed_at": "2026-12-07",
+        "license": "原文权利归发布方，链接和释义",
+        "validity": "Android 系统照片选择器官方说明。"
+      }
+    ],
+    "steps": [
+      {
+        "title": "选照片",
+        "description": "确认界面是系统提供的选择器，再选要用的项目。"
+      },
+      {
+        "title": "看发送范围",
+        "description": "如应用要上传或转发，再核对收件人和选中项目。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "使用系统照片选择器选一张，会自动开放整本相册吗？",
+        "answer": "不会，选择器只授予所选项目的访问。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "使用系统照片选择器选一张，会自动开放整本相册吗？",
+      "choices": [
+        "不会，选择器只授予所选项目的访问。",
+        "会，不选的照片也全部开放。"
+      ],
+      "answer": 0,
+      "explanation": "不会，选择器只授予所选项目的访问。"
+    }
+  },
+  {
+    "id": "public-service.railway.assistance",
+    "title": "查铁路 12306 特殊重点旅客预约",
+    "topic": "public_service",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-03-07",
+    "summary": "有铁路乘车协助需求时，可以从铁路 12306 查特殊重点旅客服务与预约入口。",
+    "details": "服务范围、资格、时间和可能需要的材料以当期 12306 指引及车站受理为准。入口存在不等于预约成功，也不等于任意行程保证无障碍。",
+    "applies_when": "中国大陆铁路出行。不要把铁路服务入口当作地铁、机场或其他城市交通的统一入口。",
+    "keywords": [
+      "12306",
+      "铁路协助",
+      "重点旅客",
+      "乘车服务",
+      "无障碍",
+      "轮椅"
+    ],
+    "sources": [
+      {
+        "publisher": "中国铁路 12306",
+        "url": "https://kyfw.12306.cn/otn/gonggao/specialKeyPassengers.html",
+        "accessed_at": "2026-12-07",
+        "license": "原文权利归发布方，链接和释义",
+        "validity": "铁路旅客服务指南；按当日入口核验。"
+      }
+    ],
+    "steps": [
+      {
+        "title": "确认行程",
+        "description": "备好实际乘车站、车次等信息，打开铁路 12306 服务指引。"
+      },
+      {
+        "title": "确认办妥",
+        "description": "查看官方受理结果；没有结果时不能在行程上标成已安排。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "看到预约入口，能直接认定乘车协助已安排吗？",
+        "answer": "不能，要查当次申请的官方受理结果。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "看到预约入口，能直接认定乘车协助已安排吗？",
+      "choices": [
+        "不能，要查当次申请的官方受理结果。",
+        "能，打开入口就代表安排完成。"
+      ],
+      "answer": 0,
+      "explanation": "不能，要查当次申请的官方受理结果。"
+    }
   }
 ]
