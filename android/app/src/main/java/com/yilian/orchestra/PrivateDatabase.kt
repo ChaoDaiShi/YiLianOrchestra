@@ -59,9 +59,9 @@ interface PrivateDao {
     entities = [
         PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class,
         DeviceResult::class, LocalAgenda::class, AssistantEntry::class,
-        LifeEventRow::class, LifeRecordRow::class, PersonalFabricRun::class,
+        LifeEventRow::class, LifeRecordRow::class, PersonalFabricRun::class, LifeAnalysisStamp::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class PrivateDatabase : RoomDatabase() {
@@ -106,6 +106,9 @@ abstract class PrivateDatabase : RoomDatabase() {
                         createLifeTwinTables(db)
                         createPersonalFabricTable(db)
                     }
+                })
+                .addMigrations(object : Migration(5, 6) {
+                    override fun migrate(db: SupportSQLiteDatabase) = createLifeTwinAnalysisTable(db)
                 })
                 .build()
     }

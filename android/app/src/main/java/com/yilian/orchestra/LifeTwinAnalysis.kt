@@ -12,21 +12,28 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
 
-private const val HISTORY_DAYS = 56L
+internal const val LIFE_HISTORY_DAYS = 56L
+private const val HISTORY_DAYS = LIFE_HISTORY_DAYS
 private const val MIN_EFFECTIVE_SAMPLES = 3.0
 private val weekend = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
 
 internal object TemporalFeatureEngine {
-    fun analyze(events: List<LifeEvent>, now: Instant): List<RoutineBaseline> {
+    fun analyze(
+        events: List<LifeEvent>,
+        now: Instant,
+        coverage: List<ObservationCoverage> = emptyList(),
+    ): List<RoutineBaseline> {
         val start = now.minus(HISTORY_DAYS, ChronoUnit.DAYS)
         val observations = events.observations(start, now)
-        val groups = observations.groupBy { Series(it.domain, it.eventType, it.category, it.unit) }
+        val groups = observations.groupBy { Series(it.domain, it.eventType, it.category, it.unit, it.sourceType) }
         val transitions = observations.zipWithNext().groupingBy { (first, second) -> first.eventType to second.eventType }.eachCount()
         return groups.flatMap { (series, records) ->
             val periods = linkedMapOf("all" to records)
             periods += records.groupBy { if (it.local.dayOfWeek in weekend) "weekend" else "weekday" }
             periods += records.groupBy { "day_${it.local.dayOfWeek.value}" }
-            periods.map { (period, sample) -> baseline(series, period, sample, start, now, transitions) }
+            val quality = coverageQuality(coverage.filter { it.source == series.source }, start, now,
+                records.last().timezone)
+            periods.map { (period, sample) -> baseline(series, period, sample, start, now, transitions, quality) }
         }
     }
 
@@ -37,47 +44,65 @@ internal object TemporalFeatureEngine {
         start: Instant,
         now: Instant,
         transitions: Map<Pair<String, String>, Int>,
+        quality: CoverageQuality,
     ): RoutineBaseline {
         val sampleStart = events.first().occurredAt
         val zone = events.last().timezone
         val firstDate = maxOf(start, sampleStart).atZone(zone).toLocalDate()
         val lastDate = now.atZone(zone).toLocalDate()
-        val observedDays = events.map { it.local.toLocalDate() }.toSet().size
+        val days = independentDays(events)
+        val observedDays = days.size
         val windowDays = eligibleDays(firstDate, lastDate, period)
-        val effectiveSamples = events.sumOf(LifeEvent::weight)
+        val effectiveSamples = days.sumOf(DailyFeature::weight)
+        val weights = days.flatMap { day ->
+            val total = day.events.sumOf(LifeEvent::weight)
+            day.events.map { it.eventId to (it.weight / total * day.weight) }
+        }.toMap()
         val hourCounts = events.groupingBy { it.local.hour }.eachCount()
         val weekdayCounts = events.groupingBy { it.local.dayOfWeek.value }.eachCount()
-        val typicalMinute = events.map { Sample(it.local.minuteOfDay(), it.weight) }.circularStats()
-        val durations = events.mapNotNull { row -> row.durationMinutes?.let { Sample(it, row.weight) } }.stats()
-        val numericSamples = events.mapNotNull { row -> row.value?.let { Sample(it, row.weight) } }
+        val typicalMinute = events.map { Sample(it.local.minuteOfDay(), weights.getValue(it.eventId)) }.circularStats()
+        val durations = if (series.type == LifeEventTypes.APP_USAGE) days.mapNotNull { day ->
+            val intervals = mergeObservationIntervals(day.events.mapNotNull { event ->
+                event.endedAt?.let { ObservationInterval(event.occurredAt, it) }
+            })
+            intervals.takeIf { it.isNotEmpty() }?.let {
+                Sample(it.sumOf { interval -> minutes(interval.start, interval.end) }, day.weight)
+            }
+        }.stats() else events.mapNotNull { row -> row.durationMinutes?.let { Sample(it, weights.getValue(row.eventId)) } }.stats()
+        val numericSamples = events.mapNotNull { row -> row.value?.let { Sample(it, weights.getValue(row.eventId)) } }
         val values = numericSamples.stats()
         val intervals = events.zipWithNext().map { (first, second) ->
-            Sample(minutes(first.occurredAt, second.occurredAt), minOf(first.weight, second.weight))
+            Sample(minutes(first.occurredAt, second.occurredAt), minOf(weights.getValue(first.eventId), weights.getValue(second.eventId)))
         }.stats()
         val maturity = when {
             effectiveSamples < MIN_EFFECTIVE_SAMPLES || observedDays < 3 -> LifeMaturity.EARLY_OBSERVATION
-            events.size >= 16 && observedDays >= 12 && ChronoUnit.DAYS.between(firstDate, lastDate) >= 28 &&
-                effectiveSamples >= 12 && stableTail(events) -> LifeMaturity.VERIFIED_ROUTINE
+            observedDays >= 16 && ChronoUnit.DAYS.between(firstDate, lastDate) >= 28 &&
+                effectiveSamples >= 12 && quality.reliability == "high" &&
+                stableTail(days.map { it.events.first() }) -> LifeMaturity.VERIFIED_ROUTINE
             else -> LifeMaturity.EARLY_BASELINE
         }
         val uncertainty = when (maturity) {
             LifeMaturity.VERIFIED_ROUTINE -> "最近四次观察与历史时间带相符。"
-            LifeMaturity.EARLY_BASELINE -> "初步基线，样本覆盖会随记录来源和时段变化。"
+            LifeMaturity.EARLY_BASELINE -> if (quality.completeness == null) "初步基线，来源覆盖未知。"
+                else "初步基线，来源覆盖按成功观测窗口计算。"
             else -> "尚缺少跨日有效记录。"
         }
         return RoutineBaseline(
             stableId("baseline", series, period), series.domain, series.type, period, events.size,
-            (observedDays.toDouble() / windowDays).coerceAtMost(1.0),
+            quality.completeness ?: 0.0,
             typicalMinute, durations, values, intervals, maturity, uncertainty, sampleStart, now,
             events.map(LifeEvent::eventId), series.unit, series.category, effectiveSamples, weekdayCounts, hourCounts,
             events.size * 7.0 / (1 + ChronoUnit.DAYS.between(firstDate, lastDate)),
-            numericSamples.takeIf { it.isNotEmpty() }?.sumOf(Sample::value),
+            events.mapNotNull(LifeEvent::value).takeIf { it.isNotEmpty() }?.sum(),
             transitions.filterKeys { series.type in listOf(it.first, it.second) }, observedDays, windowDays,
+            coverageKnown = quality.completeness != null,
         )
     }
 }
 
-private data class Series(val domain: LifeDomain, val type: String, val category: String?, val unit: String?)
+private data class Series(
+    val domain: LifeDomain, val type: String, val category: String?, val unit: String?, val source: LifeSource,
+)
 private data class Sample(val value: Double, val weight: Double)
 private val LifeEvent.local get() = occurredAt.atZone(timezone)
 private fun java.time.ZonedDateTime.minuteOfDay() = hour * 60.0 + minute + second / 60.0
@@ -165,7 +190,7 @@ internal object LifeAnomalyDetector {
         }
         val night = if (nightGoal == null) emptyList() else detectNightUse(usable, nightGoal, now, zone)
         val departures = usable.filter { it.eventType != LifeEventTypes.APP_USAGE }
-            .groupBy { Series(it.domain, it.eventType, it.category, it.unit) }
+            .groupBy { Series(it.domain, it.eventType, it.category, it.unit, it.sourceType) }
             .values.mapNotNull { series -> detectDeparture(series, now) }
         val joined = snapshot.dependencies.filter {
             it.kind in setOf(LifeDependencyKind.EXPLICIT_DEPENDENCY, LifeDependencyKind.OBSERVED_ASSOCIATION)
@@ -180,13 +205,39 @@ internal object LifeAnomalyDetector {
                 "两个偏离分别相对各自的个人记录。", listOf("共同出现的变化只能作为关联线索。"), confirm = true,
             )
         }
-        return night + joined + departures
+        val eventsById = usable.associateBy(LifeEvent::eventId)
+        val observedAssociations = snapshot.relations.filter {
+            it.status == LifeRelationStatus.CONFIRMED && it.kind == LifeRelationKind.REPEATED_SEQUENCE &&
+                it.validUntil > now && it.fromDomain != it.toDomain
+        }.mapNotNull { relation ->
+            val evidence = relation.evidenceIds.mapNotNull(eventsById::get)
+            if (evidence.size != relation.evidenceIds.size) return@mapNotNull null
+            fun matching(domain: LifeDomain, type: String) = departures.firstOrNull { row ->
+                val latest = eventsById[row.evidenceIds.first()] ?: return@firstOrNull false
+                latest.domain == domain && latest.eventType == type && evidence.any {
+                    it.domain == domain && it.eventType == type && it.category == latest.category
+                }
+            }
+            val first = matching(relation.fromDomain, relation.fromType) ?: return@mapNotNull null
+            val second = matching(relation.toDomain, relation.toType) ?: return@mapNotNull null
+            val from = eventsById.getValue(first.evidenceIds.first())
+            val to = eventsById.getValue(second.evidenceIds.first())
+            if (from.local.toLocalDate() != to.local.toLocalDate()) return@mapNotNull null
+            candidate(
+                stableId("association", relation.id, first.id, second.id), LifeFindingKind.JOINT_DEVIATION,
+                first.domains + second.domains, "已确认关联的两类活动都有变化",
+                "${first.title}；${second.title}。${relation.explanation}",
+                first.evidenceIds + second.evidenceIds + relation.evidenceIds, now, minOf(first.windowStart, second.windowStart),
+                now, "这是共同出现的变化。", listOf("两项偏离分别用各自基线判断。"), confirm = true,
+            )
+        }
+        return night + joined + observedAssociations + departures
     }
 
     private fun detectDeparture(events: List<LifeEvent>, now: Instant): LifePrediction? {
         val recent = events.last()
         if (recent.occurredAt < now.minus(7, ChronoUnit.DAYS) || recent.weight < 0.5) return null
-        val history = events.dropLast(1)
+        val history = events.dropLast(1).filter { it.local.toLocalDate() != recent.local.toLocalDate() }
         val baselines = TemporalFeatureEngine.analyze(history, now)
         val byPeriod = baselines.associateBy(RoutineBaseline::group)
         val broad = if (recent.local.dayOfWeek in weekend) "weekend" else "weekday"
@@ -214,7 +265,9 @@ internal object LifeAnomalyDetector {
     }
 }
 
-private data class NightSample(val date: LocalDate, val total: Double, val weight: Double, val evidence: List<String>)
+private data class NightSample(
+    val date: LocalDate, val total: Double, val weight: Double, val evidence: List<String>, val open: Boolean,
+)
 private data class UsageSlice(val from: Instant, val until: Instant, val event: LifeEvent)
 
 private fun detectNightUse(events: List<LifeEvent>, goal: LifePreference, now: Instant, fallbackZone: ZoneId): List<LifePrediction> {
@@ -227,11 +280,11 @@ private fun detectNightUse(events: List<LifeEvent>, goal: LifePreference, now: I
         val date = today.minusDays(offset)
         val from = date.atTime(22, 0).atZone(zone).toInstant()
         val until = date.plusDays(1).atTime(6, 0).atZone(zone).toInstant()
-        if (until > now) return@mapNotNull null
+        if (from >= now) return@mapNotNull null
         val slices = usage.mapNotNull { event ->
             val end = event.endedAt ?: return@mapNotNull null
             val overlapStart = maxOf(from, event.occurredAt)
-            val overlapEnd = minOf(until, end)
+            val overlapEnd = minOf(until, end, now)
             if (overlapStart < overlapEnd) UsageSlice(overlapStart, overlapEnd, event) else null
         }.sortedBy(UsageSlice::from)
         if (slices.isEmpty()) return@mapNotNull null
@@ -241,19 +294,20 @@ private fun detectNightUse(events: List<LifeEvent>, goal: LifePreference, now: I
             cursor = maxOf(cursor, slice.until)
             value
         }
-        NightSample(date, total, slices.maxOf { it.event.weight }, slices.map { it.event.eventId }.distinct())
+        NightSample(date, total, slices.maxOf { it.event.weight }, slices.map { it.event.eventId }.distinct(), until > now)
     }.sortedBy(NightSample::date)
     val current = nights.lastOrNull() ?: return emptyList()
     if (ChronoUnit.DAYS.between(current.date, today) > 7) return emptyList()
-    val history = nights.dropLast(1)
+    val history = nights.dropLast(1).filterNot(NightSample::open)
     val baseline = history.map { Sample(it.total, it.weight) }.stats()
     val enough = history.sumOf(NightSample::weight) >= MIN_EFFECTIVE_SAMPLES
     val deviation = enough && baseline != null && current.total - baseline.median > scale(baseline, 15.0)
     val aboveGoal = goal.value?.takeIf { goal.unit == "minutes" && it >= 0 }?.let { current.total > it } == true
     if (!deviation && !aboveGoal) return emptyList()
+    val sample = if (current.open) "当前夜间窗口已观察到至少" else "最近有记录的一晚累计"
     val explanation = if (deviation) {
-        "最近有记录的一晚累计 ${format(current.total)} 分钟，早先 ${history.size} 晚的中位数为 ${format(baseline.median)} 分钟。"
-    } else "最近有记录的一晚累计 ${format(current.total)} 分钟，超过你设定的 ${format(goal.value!!)} 分钟。"
+        "$sample ${format(current.total)} 分钟，早先 ${history.size} 晚的中位数为 ${format(baseline.median)} 分钟。"
+    } else "$sample ${format(current.total)} 分钟，超过你设定的 ${format(goal.value!!)} 分钟。"
     val reminder = today.atTime(21, 45).atZone(zone).toInstant().let {
         if (it > now) it else today.plusDays(1).atTime(21, 45).atZone(zone).toInstant()
     }
@@ -263,7 +317,8 @@ private fun detectNightUse(events: List<LifeEvent>, goal: LifePreference, now: I
         setOf(LifeDomain.DIGITAL), "夜间屏幕使用高于${if (deviation) "近期记录" else "设定目标"}", explanation,
         current.evidence + basis.flatMap(NightSample::evidence) + goal.evidenceIds, now,
         (basis.firstOrNull()?.date ?: current.date).atTime(22, 0).atZone(zone).toInstant(), current.date.plusDays(1).atTime(6, 0).atZone(zone).toInstant(),
-        "基线仅比较同一时区内已记录的夜晚，未记录的夜晚按未知处理。",
+        if (current.open) "当前窗口仍在进行。记录可能延迟，累计时长仅为已观察下限。"
+        else "基线仅比较同一时区内已记录的夜晚，未记录的夜晚按未知处理。",
         listOf("按 ${zone.id} 的 22:00 至次日 06:00 计算。", "屏幕使用记录无法推断睡眠时间。"),
         if (deviation) "app_usage_night_56d" else null, confirm = true,
         options = listOf(LifePredictionOption("remind", "在 ${reminder.atZone(zone).toLocalTime()} 提醒我复核计划", "只创建一次本机提醒", LifeAction.REMINDER, reminder)),
@@ -313,7 +368,9 @@ internal object LifeForecastEngine {
             environmentConditions(input, now) + LifeAnomalyDetector.detect(input, now, zone) +
             LifeOpportunityDetector.detect(input, now, zone))
             .distinctBy(LifePrediction::id).filterNot { prediction ->
-                snapshot.feedback.any { it.predictionId == prediction.id && it.kind in setOf(LifeFeedbackKind.ACCEPTED, LifeFeedbackKind.DECLINED) }
+                snapshot.feedback.any { it.predictionId == prediction.id && it.kind in setOf(
+                    LifeFeedbackKind.ACCEPTED, LifeFeedbackKind.DECLINED, LifeFeedbackKind.BAD_TIMING, LifeFeedbackKind.NOT_APPLICABLE,
+                ) }
             }
     }
 }
@@ -379,9 +436,13 @@ private fun scheduleConflicts(snapshot: LifeSnapshot, now: Instant, zone: ZoneId
             if (start >= end) return@mapNotNull null
             val events = listOfNotNull(first.event, second.event, first.trip, second.trip).distinctBy(LifeEvent::eventId)
             val trips = events.filter { it.domain == LifeDomain.TRAVEL }
+            val scheduledOverlap = maxOf(first.event.occurredAt, second.event.occurredAt, now) < end
+            val conditional = !scheduledOverlap && trips.isNotEmpty() && start > now
             val subjects = listOf(first.event, second.event).joinToString("、") { it.label ?: it.domain.label }
             val conflict = "${start.atZone(zone).toLocalTime()} 到 ${end.atZone(zone).toLocalTime()} 共重叠 ${format(minutes(start, end))} 分钟。"
-            val explanation = if (trips.isEmpty()) "${subjects}。${conflict}" else "${subjects}。已计入明确关联的路程用时。${conflict}"
+            val explanation = if (trips.isEmpty()) "${subjects}。${conflict}"
+            else if (conditional) "${subjects}。若按已登记的路程用时出行，${conflict}"
+            else "${subjects}。已计入明确关联的路程用时。${conflict}"
             val participants = listOf(first, second)
             val move = participants.firstOrNull { it.event.eventType == LifeEventTypes.TASK }
                 ?: participants.firstOrNull { it.event.eventType == LifeEventTypes.AGENDA }
@@ -402,7 +463,8 @@ private fun scheduleConflicts(snapshot: LifeSnapshot, now: Instant, zone: ZoneId
                 listOfNotNull("课表、任务状态或路况变化时需重新核对。",
                     if (slot != null && slot.at == null) "当前登记的安排中，未来两天没有完整可用的调整时段。" else null),
                 confirm = true,
-                options = options,
+                options = options, classification = if (conditional) LifePredictionClass.CONDITIONAL_FORECAST
+                    else LifePredictionClass.STATE_CHECK,
             )
         }
     }
@@ -456,10 +518,12 @@ private fun candidate(
     evidence: List<String>, now: Instant, start: Instant, end: Instant, uncertainty: String,
     conditions: List<String> = emptyList(), baselineId: String? = null, confirm: Boolean = false,
     options: List<LifePredictionOption> = listOf(LifePredictionOption("review", "查看记录并核对变化", "由本人核对", LifeAction.REVIEW)),
+    classification: LifePredictionClass = kind.classification(),
 ): LifePrediction {
     val ids = evidence.distinct()
     return LifePrediction(id, kind, domains, title, explanation, ids, ids.size, uncertainty, now, start, end,
-        options + LifePredictionOption("none", "暂不处理", "保持当前安排", LifeAction.NO_ACTION), baselineId, conditions, confirm)
+        options + LifePredictionOption("none", "暂不处理", "保持当前安排", LifeAction.NO_ACTION), baselineId, conditions, confirm,
+        classification = classification)
 }
 
 private fun format(number: Double) = BigDecimal.valueOf(number).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()

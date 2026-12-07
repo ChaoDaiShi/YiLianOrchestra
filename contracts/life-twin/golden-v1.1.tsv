@@ -1,0 +1,79 @@
+# Life Twin 1.1 cross-client vectors. Tab separated; '-' is absent.
+# case(id, now, zone); event(id, domain, type, occurred_at, observed_at, zone, source, reference, evidence, confidence, shape, end, value, unit, category); correct(id,value,observed_at); revoke(source); budget(CNY); baseline(domain,type,source,period,raw_count,distinct_days,effective_count,duration_median,clock_median,coverage_known,maturity); finding(kind,domains,required_evidence_ids).
+case	cross_midnight	2026-12-07T12:00:00Z	Asia/Shanghai
+event	c1	D09	observation	2026-12-02T15:55:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	c1	user_reported	1	duration	-	30	minutes	night
+event	c2	D09	observation	2026-12-03T16:05:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	c2	user_reported	1	duration	-	30	minutes	night
+event	c3	D09	observation	2026-12-05T16:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	c3	user_reported	1	duration	-	30	minutes	night
+baseline	D09	observation	manual	all	3	3	3	30	0	false	early_baseline
+case	weekend_and_weekday	2026-12-07T12:00:00Z	Asia/Shanghai
+event	w1	D09	observation	2026-12-04T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	w1	user_reported	1	duration	-	30	minutes	night
+event	w2	D09	observation	2026-12-05T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	w2	user_reported	1	duration	-	30	minutes	night
+event	w3	D09	observation	2026-12-06T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	w3	user_reported	1	duration	-	30	minutes	night
+baseline	D09	observation	manual	weekday	1	1	1	30	1320	false	early_observation
+baseline	D09	observation	manual	weekend	2	2	2	30	1320	false	early_observation
+case	duplicates_and_single_day_contribution	2026-12-07T12:00:00Z	Asia/Shanghai
+event	d1	D09	observation	2026-12-03T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	provider-x	user_reported	1	duration	-	20	minutes	night
+event	d2	D09	observation	2026-12-03T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	provider-x	user_reported	1	duration	-	20	minutes	night
+event	d3	D09	observation	2026-12-03T14:01:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	d3	user_reported	1	duration	-	40	minutes	night
+event	d4	D09	observation	2026-12-04T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	d4	user_reported	1	duration	-	30	minutes	night
+event	d5	D09	observation	2026-12-05T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	d5	user_reported	1	duration	-	30	minutes	night
+baseline	D09	observation	manual	all	4	3	3	30	1320	false	early_baseline
+case	observed_zone_switch	2026-12-07T12:00:00Z	Asia/Shanghai
+event	z1	D09	observation	2026-12-04T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	z1	user_reported	1	duration	-	30	minutes	night
+event	z2	D09	observation	2026-12-06T03:00:00Z	2026-12-07T11:00:00Z	America/New_York	manual	z2	user_reported	1	duration	-	30	minutes	night
+event	z3	D09	observation	2026-12-06T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	z3	user_reported	1	duration	-	30	minutes	night
+baseline	D09	observation	manual	all	3	3	3	30	1320	false	early_baseline
+case	dst_fall_overlap	2026-12-07T12:00:00Z	America/New_York
+event	f1	D09	observation	2026-10-31T05:30:00Z	2026-12-07T11:00:00Z	America/New_York	manual	f1	user_reported	1	duration	-	30	minutes	night
+event	f2	D09	observation	2026-11-01T05:30:00Z	2026-12-07T11:00:00Z	America/New_York	manual	f2	user_reported	1	duration	-	30	minutes	night
+event	f3	D09	observation	2026-11-01T06:30:00Z	2026-12-07T11:00:00Z	America/New_York	manual	f3	user_reported	1	duration	-	30	minutes	night
+event	f4	D09	observation	2026-11-02T06:30:00Z	2026-12-07T11:00:00Z	America/New_York	manual	f4	user_reported	1	duration	-	30	minutes	night
+baseline	D09	observation	manual	all	4	3	3	30	90	false	early_baseline
+case	withdrawn_evidence	2026-12-07T12:00:00Z	Asia/Shanghai
+event	r1	D09	observation	2026-12-04T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	r1	user_reported	1	duration	-	30	minutes	night
+revoke	manual
+baseline	D09	observation	manual	all	0	0	0	-	-	false	no_evidence
+case	corrected_evidence	2026-12-07T12:00:00Z	Asia/Shanghai
+event	u1	D09	observation	2026-12-02T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	u1	user_reported	1	duration	-	10	minutes	night
+event	u2	D09	observation	2026-12-03T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	u2	user_reported	1	duration	-	80	minutes	night
+event	u3	D09	observation	2026-12-04T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	u3	user_reported	1	duration	-	25	minutes	night
+correct	u2	50	2026-12-07T11:30:00Z
+baseline	D09	observation	manual	all	3	3	3	25	1320	false	early_baseline
+case	proxy_and_low_sample	2026-12-07T12:00:00Z	Asia/Shanghai
+event	p1	D09	observation	2026-12-04T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	p1	proxy_observation	0.8	duration	-	30	minutes	night
+event	p2	D09	observation	2026-12-05T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	p2	user_reported	1	duration	-	30	minutes	night
+event	p3	D09	observation	2026-12-06T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	p3	user_reported	1	duration	-	30	minutes	night
+baseline	D09	observation	manual	all	3	3	2.4	30	1320	false	early_observation
+case	56_day_window_and_no_coverage	2026-12-07T12:00:00Z	Asia/Shanghai
+event	n0	D09	observation	2026-10-14T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n0	user_reported	1	duration	-	30	minutes	night
+event	n1	D09	observation	2026-10-16T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n1	user_reported	1	duration	-	30	minutes	night
+event	n2	D09	observation	2026-10-18T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n2	user_reported	1	duration	-	30	minutes	night
+event	n3	D09	observation	2026-10-20T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n3	user_reported	1	duration	-	30	minutes	night
+event	n4	D09	observation	2026-10-22T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n4	user_reported	1	duration	-	30	minutes	night
+event	n5	D09	observation	2026-10-24T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n5	user_reported	1	duration	-	30	minutes	night
+event	n6	D09	observation	2026-10-26T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n6	user_reported	1	duration	-	30	minutes	night
+event	n7	D09	observation	2026-10-28T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n7	user_reported	1	duration	-	30	minutes	night
+event	n8	D09	observation	2026-10-30T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n8	user_reported	1	duration	-	30	minutes	night
+event	n9	D09	observation	2026-11-01T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n9	user_reported	1	duration	-	30	minutes	night
+event	n10	D09	observation	2026-11-03T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n10	user_reported	1	duration	-	30	minutes	night
+event	n11	D09	observation	2026-11-05T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n11	user_reported	1	duration	-	30	minutes	night
+event	n12	D09	observation	2026-11-07T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n12	user_reported	1	duration	-	30	minutes	night
+event	n13	D09	observation	2026-11-09T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n13	user_reported	1	duration	-	30	minutes	night
+event	n14	D09	observation	2026-11-11T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n14	user_reported	1	duration	-	30	minutes	night
+event	n15	D09	observation	2026-11-13T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n15	user_reported	1	duration	-	30	minutes	night
+event	n16	D09	observation	2026-11-15T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n16	user_reported	1	duration	-	30	minutes	night
+event	n17	D09	observation	2026-11-17T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n17	user_reported	1	duration	-	30	minutes	night
+event	n18	D09	observation	2026-11-19T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n18	user_reported	1	duration	-	30	minutes	night
+event	n19	D09	observation	2026-11-21T14:00:00.000Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	n19	user_reported	1	duration	-	30	minutes	night
+event	excluded	D09	observation	2026-10-12T11:59:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	excluded	user_reported	1	duration	-	30	minutes	night
+baseline	D09	observation	manual	all	20	20	20	30	1320	false	early_baseline
+case	explicit_overlap	2026-12-07T12:00:00Z	Asia/Shanghai
+event	course	D02	agenda	2026-12-08T02:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	course	planned	1	interval	2026-12-08T03:00:00Z	-	-	-
+event	study	D04	task	2026-12-08T02:30:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	study	planned	1	interval	2026-12-08T03:30:00Z	-	-	-
+event	followup	D05	task	2026-12-08T03:30:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	followup	planned	1	interval	2026-12-08T04:30:00Z	-	-	-
+finding	schedule_overlap	D02,D04	course,study
+case	budget_minor_units	2026-12-07T12:00:00Z	Asia/Shanghai
+event	expense1	D06	expense	2026-12-04T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	expense1	user_reported	1	point	-	13.25	CNY	transport
+event	expense2	D06	expense	2026-12-06T14:00:00Z	2026-12-07T11:00:00Z	Asia/Shanghai	manual	expense2	user_reported	1	point	-	11.85	CNY	transport
+budget	25.00
+finding	budget_limit	D06	expense1,expense2

@@ -5,7 +5,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
-internal const val LIFE_MODEL_VERSION = "robust-v1"
+internal const val LIFE_MODEL_VERSION = "robust-v1.1"
 
 internal enum class LifeDomain(val code: String, val label: String) {
     RHYTHM("D01", "生活节律"), SCHEDULE("D02", "时间与日程"), HABIT("D03", "日常行为"),
@@ -147,6 +147,7 @@ internal data class RoutineBaseline(
     val observedDays: Int,
     val windowDays: Int,
     val version: String = LIFE_MODEL_VERSION,
+    val coverageKnown: Boolean = false,
 )
 
 internal enum class LifePreferenceKind { DECLARED, INFERRED, PROHIBITION, GOAL, CONTEXTUAL }
@@ -199,6 +200,17 @@ internal enum class LifeFindingKind {
     TIME_DEVIATION, VALUE_DEVIATION, JOINT_DEVIATION, TREND_CHANGE, GOAL_CONFLICT, ENVIRONMENT_CONDITION, OPPORTUNITY
 }
 
+internal enum class LifePredictionClass(val label: String) {
+    STATE_CHECK("状态检查"), ROUTINE_DEVIATION("规律变化"), CONDITIONAL_FORECAST("条件推演"), OPPORTUNITY("机会"),
+}
+
+internal fun LifeFindingKind.classification() = when (this) {
+    LifeFindingKind.GOAL_CONFLICT -> LifePredictionClass.STATE_CHECK
+    LifeFindingKind.ENVIRONMENT_CONDITION -> LifePredictionClass.CONDITIONAL_FORECAST
+    LifeFindingKind.OPPORTUNITY -> LifePredictionClass.OPPORTUNITY
+    else -> LifePredictionClass.ROUTINE_DEVIATION
+}
+
 internal enum class LifeAction { NO_ACTION, REMINDER, RESCHEDULE, REVIEW_BUDGET, LEARN, REVIEW }
 
 internal data class LifePredictionOption(
@@ -234,9 +246,24 @@ internal data class LifePrediction(
     val needsConfirmation: Boolean = false,
     val modelVersion: String = LIFE_MODEL_VERSION,
     val outcome: LifeOutcome? = null,
+    val classification: LifePredictionClass = kind.classification(),
 )
 
-internal enum class LifeFeedbackKind { ACCEPTED, DECLINED, USEFUL, NOT_USEFUL, OUTCOME_CONFIRMED, OUTCOME_MISSED }
+internal enum class LifeFeedbackKind {
+    ACCEPTED, DECLINED, USEFUL, NOT_USEFUL, OUTCOME_CONFIRMED, OUTCOME_MISSED, BAD_TIMING, NOT_APPLICABLE,
+}
+
+internal enum class LifePredictionStage(val label: String) {
+    PENDING("待查看"), SEEN("已查看"), DECLINED("已拒绝"), AUTHORIZED("已选择方案"), EXECUTED("已执行"),
+    EXPIRED("已过期"), INVALIDATED("条件已变化"),
+}
+
+internal data class LifePredictionLifecycle(
+    val predictionId: String,
+    val stage: LifePredictionStage,
+    val at: Instant,
+    val reason: String? = null,
+)
 
 internal data class LifeFeedback(
     val id: String,
@@ -255,6 +282,11 @@ internal data class LifeSnapshot(
     val predictions: List<LifePrediction> = emptyList(),
     val feedback: List<LifeFeedback> = emptyList(),
     val consents: List<LifeConsent> = emptyList(),
+    val coverage: List<ObservationCoverage> = emptyList(),
+    val interventions: LifeInterventionSettings = LifeInterventionSettings(),
+    val notices: List<LifeNotice> = emptyList(),
+    val predictionLifecycle: List<LifePredictionLifecycle> = emptyList(),
+    val relations: List<LifeRelationCandidate> = emptyList(),
 )
 
 internal fun compatibilityPreferences(model: PersonalModel): List<LifePreference> =

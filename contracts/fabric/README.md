@@ -7,6 +7,7 @@
 | [workflow.schema.json](workflow.schema.json) | 工作流定义、六类节点与类型化数据绑定 |
 | [capabilities.v1.json](capabilities.v1.json) | 首批能力接口、执行方、效果及授权范围 |
 | [node-message.schema.json](node-message.schema.json) | 设备派发、接收确认与执行结果 |
+| [action-state.schema.json](action-state.schema.json) | 私人和共享运行时共用的动作状态与回执语义 |
 | [api-draft.openapi.json](api-draft.openapi.json) | Fabric REST 接口设计合同 |
 | [persistence-design.sql](persistence-design.sql) | PostgreSQL 15 张表的设计草案 |
 | [examples](examples/) | 可运行的版本化工作流定义、路线子流程与设备消息验证数据 |
@@ -24,7 +25,25 @@
 
 定义由 `id`、`definition_version`、`dsl_version`、`authority`、输入和输出端口、入口、节点和边组成。`local` 定义只使用注册的本机能力。`shared` 图由云端主控，可按节点调度本机能力。公开模板内容不携带用户原始私有记录。
 
-`personal` 供生活孪生本机执行。Android 随包使用 [私人模板](personal/) 的固定版本，以本机运行编号记录审批、调度和回执。个人提醒与本机计划改期要求分别批准。提醒由 Android 调度，回执记录应用提交通知的时间。改期回执记录本机计划写入时间。涟桥预览以本人选择设备并提交查找作为委托入口。随后仍由涟桥核对所选工程及帧号，验证结果后回填私人回执。生活证据标识留在原设备。服务端共享运行入口仍要求共享目标和 `shared` 定义。标记 `personal_only` 的能力只接受私人定义。
+`personal` 供生活孪生本机执行。Android 随包使用 [私人模板](personal/) 的固定版本，以本机运行编号关联审批、调度和回执。个人提醒与本机计划改期要求分别批准。涟桥预览以本人选择设备并提交查找作为委托入口，随后由涟桥核对所选工程及帧号。生活证据标识留在原设备。服务端共享运行入口仍要求共享目标和 `shared` 定义。标记 `personal_only` 的能力只接受私人定义。
+
+## 动作状态与回执
+
+共享状态表达单项动作。一个图可以有多个并行状态，图级 `WAITING`、`BLOCKED` 和 `SUCCEEDED` 继续表达整次运行。共享节点的 `WAITING` 按节点类型表达 `WAITING_APPROVAL` 或 `SCHEDULED`，有效的批准票据表达 `AUTHORIZED`。共享设备节点 `DISPATCHED` 和 `ACKNOWLEDGED` 同义，含 `DEVICE_OBSERVED` 证据的成功结果表达该设备动作的 `VERIFIED`。已有 API 字段和节点状态继续供现有客户端使用。
+
+| 阶段 | 语义 |
+| --- | --- |
+| `CREATED`、`WAITING_APPROVAL`、`AUTHORIZED` | 已接收请求、等待有效批准、已有当前动作批准 |
+| `SCHEDULED`、`DISPATCHED` | 在队列或等待时点、执行已进入派发边界 |
+| `ACKNOWLEDGED` | 系统或设备接口已受理。Android 通知调用回执为 `SYSTEM_ACCEPTED` |
+| `VERIFIED` | 预先声明的动作结果已核验。万象序计划事务写入为 `LOCAL_STATE_VERIFIED`，涟桥校验 PNG 为 `BRIDGE_ARTIFACT_VERIFIED` |
+| `FAILED`、`UNKNOWN` | 已知执行失败、外部效果无法确定。对 `UNKNOWN` 应先核对现有派发证据 |
+| `CANCELLED`、`EXPIRED`、`PLAN_CHANGED` | 执行已取消、操作窗口已过、原始条件已变化 |
+| `REVERTED` | 已执行的本机计划改动通过反向写入撤销 |
+
+用户可以单独记录实际目标达成或未达成。系统通知回执仅记录接口受理，阅读提醒需用户反馈。本机计划写入的核验依据来自本机事务，外部日历使用自身的同步结果。涟桥排队、定位和设备接收保留涟桥状态，PNG 核验后才写入私人结果回执。
+
+私人提醒须在创建后 24 小时内及目标时间前完成批准。已批准提醒的派发窗口自目标时间起计，满 5 分钟关闭，包含重启恢复。通知权限须在批准及派发时有效。本机撤销相关数据授权会取消受影响的待执行动作，暂停自动建议保留已经单独批准的安排。重复批准不会重新发起已安排的动作。Room 先保存 `DISPATCHED`，随后以相同运行编号作为通知标签提交系统。重启遇到已有派发记录时，用同一标签核对系统当前通知，匹配则恢复 `ACKNOWLEDGED`，缺少证据则记为 `UNKNOWN`。未有新批准的旧派发不会再次提交通知。改期的计划写入与执行结果同事务提交，撤销要求当前计划仍与此次改期写入一致。
 
 图只允许一个无入边入口。每个普通节点只有一条入边。多个路径显式通过 `join` 汇合。边的 `case` 只用于条件及审批结果。普通成功节点的多条无条件出边表达并行。`join.results` 以活动入边的来源节点 ID 为键，值为该来源的输出对象。跳过的分支不会进入结果对象。
 

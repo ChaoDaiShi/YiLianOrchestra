@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,8 +52,6 @@ private enum class LifePage(val label: String) { TODAY("概览"), DETAILS("维�
 
 internal enum class LifeDestination { KNOWLEDGE, CHOICES, MICRO, SOCIAL, FABRIC, BRIDGE, MODEL, SCREEN }
 
-private data class LifeView(val snapshot: LifeSnapshot, val baselines: List<RoutineBaseline>, val findings: List<LifePrediction>)
-
 @Composable
 internal fun LifeTwinPane(
     session: Session?,
@@ -73,7 +72,8 @@ internal fun LifeTwinPane(
     val scope = rememberCoroutineScope()
     var page by rememberSaveable(profile) { mutableStateOf(LifePage.TODAY) }
     var domain by rememberSaveable(profile) { mutableStateOf(LifeDomain.RHYTHM) }
-    var data by remember(profile) { mutableStateOf<LifeView?>(null) }
+    var data by remember(profile) { mutableStateOf<LifeAnalysisView?>(null) }
+    val analysis by remember(profile) { store.observeAnalysis() }.collectAsStateWithLifecycle(null)
     var notice by remember(profile) { mutableStateOf("") }
     var busy by remember(profile) { mutableStateOf(false) }
     var draft by remember(profile) { mutableStateOf<LifeDraft?>(null) }
@@ -86,11 +86,7 @@ internal fun LifeTwinPane(
     var sourcesOpen by rememberSaveable(profile) { mutableStateOf(false) }
 
     suspend fun reload() {
-        val now = Instant.now()
-        data = withContext(Dispatchers.Default) {
-            val snapshot = store.snapshot(now)
-            LifeView(snapshot, TemporalFeatureEngine.analyze(snapshot.events, now), LifeForecastEngine.evaluate(snapshot, now))
-        }
+        data = LifeAnalysisCoordinator.evaluate(store)
     }
 
     fun work(action: suspend () -> Unit) {
@@ -128,14 +124,11 @@ internal fun LifeTwinPane(
         collector.collectCalendar()
         val active = sync.assistantDao.entries().first()
         refreshSelectedAssistantEntries(store, active)
-        if ((context.lifeUsageAllowed() && store.consent(LifeSource.APP_USAGE)?.enabled == true) ||
-            (context.lifeCalendarAllowed() && store.consent(LifeSource.LOCAL_AGENDA)?.enabled == true)
-        ) LifeCollectionWorker.schedule(context)
         fabric.resume(profile)
     }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { work { refreshSensors() } }
-    LaunchedEffect(profile) { work { refreshSensors() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { work { } }
+    LaunchedEffect(profile, analysis?.generation) { reload() }
     LaunchedEffect(pendingDraft) {
         if (pendingDraft != null) {
             openEditor(pendingDraft)
@@ -177,7 +170,9 @@ internal fun LifeTwinPane(
     val snapshot = current?.snapshot ?: LifeSnapshot()
     fun enabled(source: LifeSource) = snapshot.consents.firstOrNull { it.source == source }?.enabled ?: (source == LifeSource.MANUAL)
     fun setPreference(key: String, domain: LifeDomain, kind: LifePreferenceKind, title: String, active: Boolean) {
-        work { store.savePreference(LifePreference("ui:$key", domain, kind, key, title, enabled = active)) }
+        val prior = snapshot.preferences.firstOrNull { it.id == "ui:$key" }
+        work { store.savePreference(prior?.copy(enabled = active)
+            ?: LifePreference("ui:$key", domain, kind, key, title, enabled = active)) }
     }
     fun feedback(finding: LifePrediction, kind: LifeFeedbackKind) {
         work {
@@ -256,6 +251,14 @@ internal fun LifeTwinPane(
                         }, style = MaterialTheme.typography.titleLarge)
                         if (current != null) Hint("本机 " + snapshot.events.size + " 条记录 · " +
                             snapshot.events.map(LifeEvent::domain).distinct().size + " 个维度已有证据")
+                        current?.at?.let { Hint("最近评估 " + lifeDate(it) + " · " + LIFE_MODEL_VERSION) }
+                        if (enabled(LifeSource.APP_USAGE)) {
+                            val latest = snapshot.coverage.filter {
+                                it.source == LifeSource.APP_USAGE && it.status == CoverageStatus.OBSERVED
+                            }.maxOfOrNull(ObservationCoverage::end)
+                            Hint(latest?.let { "屏幕观察截至 " + lifeDate(it) }
+                                ?: "目前没有可用的屏幕交互时段")
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(onClick = { openEditor() }, enabled = !busy && enabled(LifeSource.MANUAL)) { Text("记一件事") }
                             TextButton(onClick = { work { refreshSensors() } }, enabled = !busy) { Text("刷新来源") }
@@ -263,7 +266,13 @@ internal fun LifeTwinPane(
                     }
                 }
                 items(findings, key = LifePrediction::id) { finding ->
-                    LifeFindingCard(finding, snapshot.events, busy) { choose(finding, it) }
+                    LifeFindingCard(finding, snapshot.events, busy,
+                        onViewed = { scope.launch { store.viewPrediction(finding.id) } },
+                        onUnsuitable = { feedback(finding, it) },
+                        stopKind = { work { store.saveInterventions(snapshot.interventions.copy(
+                            disabled = snapshot.interventions.disabled + finding.kind,
+                        )) } },
+                    ) { choose(finding, it) }
                 }
                 item {
                     Panel {
@@ -271,12 +280,30 @@ internal fun LifeTwinPane(
                         LifePreferenceToggle("改善夜间手机使用", snapshot, LifePreferenceKeys.NIGHT_USAGE, busy) {
                             setPreference(LifePreferenceKeys.NIGHT_USAGE, LifeDomain.DIGITAL, LifePreferenceKind.GOAL, "改善夜间手机使用", it)
                         }
+                        val nightGoal = snapshot.preferences.firstOrNull {
+                            it.key == LifePreferenceKeys.NIGHT_USAGE && it.enabled
+                        }
+                        if (nightGoal != null) {
+                            var minutes by remember(nightGoal.value) { mutableStateOf(nightGoal.value?.toInt()?.toString().orEmpty()) }
+                            val limit = minutes.toIntOrNull()?.takeIf { it in 1..480 }
+                            OutlinedTextField(minutes, { minutes = it }, Modifier.fillMaxWidth(),
+                                singleLine = true, label = { Text("夜间屏幕时间目标（分钟）") })
+                            TextButton(enabled = !busy && limit != null, onClick = { work {
+                                store.savePreference(nightGoal.copy(value = limit?.toDouble(), unit = "minutes"))
+                            } }) { Text("保存夜间目标") }
+                        }
                         LifePreferenceToggle("接收机会建议", snapshot, LifePreferenceKeys.OPPORTUNITIES, busy) {
                             setPreference(LifePreferenceKeys.OPPORTUNITIES, LifeDomain.GOALS, LifePreferenceKind.DECLARED, "接收机会建议", it)
                         }
                         LifePreferenceToggle("暂停全部建议", snapshot, LifePreferenceKeys.PAUSE_SUGGESTIONS, busy) {
                             setPreference(LifePreferenceKeys.PAUSE_SUGGESTIONS, LifeDomain.GOALS, LifePreferenceKind.PROHIBITION, "暂停全部建议", it)
                         }
+                        LifeInterventionControls(snapshot.interventions, busy, askPermission = {
+                            if (Build.VERSION.SDK_INT >= 33)
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                        }) { settings -> work { store.saveInterventions(settings) } }
                         snapshot.preferences.filter { it.enabled && it.id.startsWith("personal:") }.forEach { pref ->
                             Hint(pref.label)
                         }
@@ -290,12 +317,13 @@ internal fun LifeTwinPane(
                     LifeRunCard(run, busy, approve = {
                         work {
                             fabric.approve(run)
-                            val status = fabric.runs(profile).first().firstOrNull { it.id == run.id }?.status
+                            val phase = fabric.runs(profile).first().firstOrNull { it.id == run.id }?.phase
                             val finding = snapshot.predictions.firstOrNull { it.id == run.findingId }
-                            if (finding != null && status in setOf("SCHEDULED", "EXECUTED")) store.addFeedback(
+                            if (finding != null && phase in setOf(FabricActionPhase.AUTHORIZED, FabricActionPhase.SCHEDULED,
+                                FabricActionPhase.DISPATCHED, FabricActionPhase.ACKNOWLEDGED, FabricActionPhase.VERIFIED)) store.addFeedback(
                                 LifeFeedback(UUID.randomUUID().toString(), finding.id, LifeFeedbackKind.ACCEPTED, Instant.now()),
                             )
-                            if (status == "EXECUTED" && run.effect == "RESCHEDULE") {
+                            if (phase == FabricActionPhase.VERIFIED && run.effect == "RESCHEDULE") {
                                 refreshSelectedAssistantEntries(store, sync.assistantDao.entries().first())
                             }
                         }
@@ -307,11 +335,12 @@ internal fun LifeTwinPane(
                         else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                     })
                 }
-                items(snapshot.predictions, key = { "history:" + it.id }) { finding ->
+                items(snapshot.predictions.filter { it.id !in findings.map(LifePrediction::id) }, key = { "history:" + it.id }) { finding ->
                     Panel {
                         SectionTitle(finding.title)
                         val recent = snapshot.feedback.filter { it.predictionId == finding.id }.maxByOrNull { it.at }
-                        Hint(finding.outcome?.label ?: recent?.kind?.displayName() ?: "等待本人反馈")
+                        val stage = snapshot.predictionLifecycle.firstOrNull { it.predictionId == finding.id }?.stage
+                        Hint(finding.outcome?.label ?: recent?.kind?.displayName() ?: stage?.label ?: "等待本人反馈")
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { feedback(finding, LifeFeedbackKind.USEFUL) }, enabled = !busy) { Text("有帮助") }
                             TextButton(onClick = { feedback(finding, LifeFeedbackKind.NOT_USEFUL) }, enabled = !busy) { Text("帮助不大") }
@@ -343,6 +372,29 @@ internal fun LifeTwinPane(
                     val to = snapshot.events.firstOrNull { it.eventId == link.toId }
                     if (from?.domain == domain || to?.domain == domain) item(key = "dep:" + link.id) {
                         Panel { SectionTitle(link.label); Hint((from?.label ?: "计划") + " · " + (to?.label ?: "关联记录")) }
+                    }
+                }
+                items(snapshot.relations.filter { relation ->
+                    domain in setOf(relation.fromDomain, relation.toDomain) && relation.validUntil > Instant.now() &&
+                        relation.status in setOf(LifeRelationStatus.PROPOSED, LifeRelationStatus.CONFIRMED)
+                }, key = { "relation:" + it.id }) { relation ->
+                    Panel {
+                        SectionTitle(if (relation.status == LifeRelationStatus.CONFIRMED) "已确认的观察关联" else "可核对的观察关联")
+                        Text(relation.explanation)
+                        Hint("使用 ${relation.observations} 个观察日 · 有效至 " + lifeDate(relation.validUntil))
+                        snapshot.events.filter { it.eventId in relation.evidenceIds }.take(4).forEach { event ->
+                            Hint(lifeDate(event.occurredAt, event.timezone) + " · " + (event.label ?: event.domain.label))
+                        }
+                        if (relation.status == LifeRelationStatus.PROPOSED) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for ((label, confirm) in listOf("确认关联" to true, "拒绝关联" to false)) {
+                                    TextButton(enabled = !busy, onClick = { work {
+                                        if (!store.reviewRelation(relation.id, relation.version, confirm))
+                                            notice = "关联依据已更新，请重新核对。"
+                                    } }) { Text(label) }
+                                }
+                            }
+                        }
                     }
                 }
                 if (domain in setOf(LifeDomain.LEARNING, LifeDomain.KNOWLEDGE)) items(snapshot.knowledge, key = { "knowledge:" + it.id }) {

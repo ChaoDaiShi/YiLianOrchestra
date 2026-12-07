@@ -46,3 +46,13 @@
 ## 行为候选的本机评估
 
 取得明确授权的实际动作标签后，在 `server/` 运行 `uv run --locked python -m orchestra.prediction_metrics <本机样本.jsonl> --top-k 3 --bins 10`。每行包含当时按排序记录的 `candidates` 和同一观察窗口内核对的 `outcome`。如确有经定义的完整候选空间概率，可附 `probabilities` 对象，值总和为 1。脚本只对提供了有效概率的样本计算多分类 Brier 和分箱 ECE。样本缺失时对应指标为 `null`。当前单测只验证统计公式，尚无真实用户校准样本。
+
+### Life Twin 前瞻结果评估
+
+在 `server/` 运行 `uv run --locked python -m orchestra.prediction_metrics <决策快照.jsonl> --test-start 2027-01-03T00:00:00Z --as-of 2027-01-10T00:00:00Z`。以统一时点对同一预测目标保留每次实验决策，包括未告警的决策。每行记录参与者代号 `user_id`、场景 `scenario`、模型版本 `model_version`、生成时间 `generated_at`、当时可用证据的最晚观察时间 `evidence_observed_through`、训练标签最后可用时间 `trained_through`、结果窗口 `window_start` 至 `window_end`，以及布尔告警决策 `predicted_positive`。固定规则和未用标签训练的模型将 `trained_through` 填为 `null`。冷启动无可用证据时将 `evidence_observed_through` 填为 `null`。训练所用最后一个标签的可用时间必须早于测试起点，证据的观察时间必须早于或等于生成时间。
+
+实际结果填写布尔 `actual_positive` 和首次可核对时间 `label_observed_at`。正例还填写事件真实发生时间 `actual_at`。实际事件必须发生在生成时间之后和结果窗口内，窗口结束时点不计入窗口。负例须待整个观察窗口结束后核实。标签延迟到截止日之后、证据先于结果失效、或实际标签缺失的记录计入不可评估数量。按同一窗口单独核对了实际动作类别时，可同时填 `outcome`、预测时排序的 `candidates`，以及实际提供的候选空间概率 `probabilities`。报告分别给出参与者、场景及两者交叉分组的有效标签量、混淆矩阵、比率和真阳性提前量。
+
+Android 私人快照可用 `uv run --locked python -m orchestra.prediction_metrics <life-twin.json> --android-export --user-id P01 --test-start 2027-01-03T00:00:00Z --as-of 2027-01-10T00:00:00Z --labels <本机核对结果.jsonl>`。标签文件每行用 `prediction_id` 关联原始预测，并填写 `actual_positive`、`actual_at` 和 `label_observed_at`。参与者核对预测所指事件是否实际发生，干预回执和目标达成反馈另作干预效果记录。这个入口只统计保存了可追溯证据的前瞻告警。Android 未保存未告警窗口，因此召回、误报率、漏报率以及相应计数均为 `null`。截止时间最晚可设为快照导出的时间。
+
+真实试验由自愿参加者先确认场景、观察窗口和退出方式。参与者留存本机快照及逐条核对的标签，登记无结果和撤回时点，并选择是否提供匿名汇总。另记录干预实际帮助、不必要打扰、任务完成、本机能耗和内存。发布结果按单元测试、合成场景、真实设备、真实参与者分别列出规模与观测窗口。真实预测表现目前无可发布的样本指标。

@@ -77,6 +77,14 @@ test('budget calculation compares reviewed expenses with an explicit monthly lim
   assert.equal(twin.lifeProposals(state, now, zone)[0].kind, 'budget_limit')
 })
 
+test('a date-only expense counts from the local day boundary even when UTC is in the prior month', () => {
+  const at = '2026-11-30T18:00:00Z'
+  const rows = twin.parseSpendingCsv('日期,类别,金额\n2026-12-01,交通,2.50', zone)
+  assert.equal(rows[0].start, '2026-11-30T16:00:00.000Z')
+  const state = twin.importSpending(twin.setConsent(twin.emptyTwin(), 'spending_import', true), rows, at)
+  assert.equal(twin.budgetState(state, at, zone).spent, 250)
+})
+
 test('travel-for-schedule overlap can be applied or declined with a local receipt', () => {
   let state = twin.emptyTwin()
   state = twin.saveEvent(state, evidence('2026-12-08T02:00:00Z', {
@@ -159,4 +167,20 @@ test('local export uses the shared LifeEvent fields with calendar and amount det
   assert.equal(row.privacy_class, 'private_local')
   assert.equal(row.ended_at, '2026-12-08T03:00:00.000Z')
   assert.equal(extras[row.event_id].travel_minutes, 45)
+})
+
+test('intervention policy defers quiet hours and enforces type cooldown and daily budget for new notices', async () => {
+  const policy = await server.ssrLoadModule('/src/lifeTwinPolicy.ts')
+  const candidate = { key: 'budget-1', kind: 'budget_limit', evidenceIds: ['bill'] }
+  const settings = policy.defaultPolicy()
+  const judge = (overrides = {}, visits = [], at = now, proposal = candidate) =>
+    policy.decideIntervention(proposal, { ...settings, ...overrides }, at, zone, visits)
+  assert.equal(judge({}, [], '2026-12-07T15:00:00Z').reason, 'quiet')
+  assert.equal(judge({ dailyBudget: 0 }).decision, 'DEFER')
+  assert.equal(judge({}, [{ key: 'other', kind: 'budget_limit', at: now }]).reason, 'cooldown')
+  assert.equal(judge({ disabled: ['budget_limit'] }).decision, 'NO_ACTION')
+  assert.equal(judge({}, [{ key: 'budget-1', kind: 'budget_limit', at: now }]).decision, 'SUGGEST')
+  const requiring = { ...candidate, revision: { id: 'task', start: now, end: now } }
+  assert.equal(judge({}, [], now, requiring).decision, 'REQUEST_CONFIRMATION')
+  assert.equal(policy.decideIntervention(requiring, settings, now, zone, [], true).decision, 'EXECUTE_AUTHORIZED')
 })

@@ -12,6 +12,8 @@ import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -23,6 +25,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 internal fun lifeTwinProfile(session: Session?) = microRipplePartition(BuildConfig.API_URL, session?.userId)
@@ -116,7 +119,9 @@ internal class LifeEventCollector(private val context: Context, private val stor
             store.reconcileAgenda("calendar:", emptyList())
             return 0
         }
-        val events = sensor.collect(Instant.now(), ZoneId.systemDefault())
+        val now = Instant.now()
+        val events = sensor.collect(now, ZoneId.systemDefault())
+        store.recordCoverage(sensor.source, listOf(ObservationCoverage(sensor.source, now, now, CoverageStatus.OBSERVED, now)), now)
         return store.reconcileAgenda("calendar:", events)
     }
 
@@ -127,7 +132,18 @@ internal class LifeEventCollector(private val context: Context, private val stor
             store.setConsent(sensor.source, false)
             return 0
         }
-        val events = sensor.collect(Instant.now(), ZoneId.systemDefault())
+        val now = Instant.now()
+        val events = try {
+            sensor.collect(now, ZoneId.systemDefault())
+        } catch (unavailable: IllegalStateException) {
+            store.recordCoverage(sensor.source,
+                listOf(ObservationCoverage(sensor.source, now, now, CoverageStatus.UNAVAILABLE, now)), now)
+            throw unavailable
+        }
+        val observed = events.mapNotNull { event ->
+            event.endedAt?.let { ObservationCoverage(sensor.source, event.occurredAt, it, CoverageStatus.OBSERVED, now) }
+        }
+        store.recordCoverage(sensor.source, observed, now)
         return store.recordAll(events)
     }
 }
@@ -136,23 +152,52 @@ class LifeCollectionWorker(context: Context, params: WorkerParameters) : Corouti
     override suspend fun doWork(): Result {
         val sync = OrchestraSync.get(applicationContext)
         val session = sync.sessions.load()
-        val collector = LifeEventCollector(applicationContext, sync.lifeTwin(lifeTwinProfile(session), session))
+        val profile = lifeTwinProfile(session)
+        val store = sync.lifeTwin(profile, session)
+        val collector = LifeEventCollector(applicationContext, store)
+        var retry = false
         try {
             collector.collectUsage()
-            collector.collectCalendar()
-        } catch (denied: SecurityException) {
-            return Result.retry()
-        } catch (unavailable: IllegalStateException) {
-            return Result.retry()
+        } catch (_: SecurityException) {
+            retry = true
+        } catch (_: IllegalStateException) {
+            retry = true
         }
-        return Result.success()
+        try {
+            collector.collectCalendar()
+        } catch (_: SecurityException) {
+            retry = true
+        } catch (_: IllegalStateException) {
+            retry = true
+        }
+        refreshSelectedAssistantEntries(store, sync.assistantDao.entries().first())
+        val view = LifeAnalysisCoordinator.evaluate(store)
+        if (lifeTwinProfile(sync.sessions.load()) == profile)
+            LifeAnalysisCoordinator.publishIfEligible(applicationContext, store, view)
+        PersonalFabric(applicationContext).resume(profile)
+        maintain(applicationContext, view.snapshot)
+        return if (retry) Result.retry() else Result.success()
     }
 
     companion object {
+        internal fun maintain(context: Context, snapshot: LifeSnapshot) {
+            if (snapshot.events.isNotEmpty() || snapshot.consents.any {
+                    it.enabled && it.source in setOf(LifeSource.APP_USAGE, LifeSource.LOCAL_AGENDA)
+                }) schedule(context)
+            else WorkManager.getInstance(context).cancelUniqueWork("life-twin-collect-local")
+        }
+
         internal fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<LifeCollectionWorker>(6, TimeUnit.HOURS).build()
+            val request = PeriodicWorkRequestBuilder<LifeCollectionWorker>(30, TimeUnit.MINUTES).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                "life-twin-collect-local", ExistingPeriodicWorkPolicy.KEEP, request,
+                "life-twin-collect-local", ExistingPeriodicWorkPolicy.UPDATE, request,
+            )
+        }
+
+        internal fun requestForeground(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "life-twin-foreground-refresh", ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<LifeCollectionWorker>().build(),
             )
         }
     }
@@ -174,9 +219,7 @@ internal fun AssistantEntry.asLifeAgenda(now: Instant): LifeEvent? {
 
 internal suspend fun refreshSelectedAssistantEntries(store: LifeTwinStore, entries: List<AssistantEntry>) {
     if (store.consent(LifeSource.LOCAL_AGENDA)?.enabled != true) return
-    val current = store.snapshot().events.mapNotNull { event ->
-        event.sourceReference.takeIf { event.sourceType == LifeSource.LOCAL_AGENDA && it.startsWith("assistant:") }
-    }.toSet()
+    val current = store.selectedAssistantReferences()
     val now = Instant.now()
     val selected = entries.filter { "assistant:" + it.id in current }.mapNotNull { it.asLifeAgenda(now) }
     store.reconcileAgenda("assistant:", selected)

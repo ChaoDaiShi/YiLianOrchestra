@@ -111,10 +111,16 @@ class MainActivity : ComponentActivity() {
         acceptIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        LifeCollectionWorker.requestForeground(applicationContext)
+    }
+
     private fun acceptIntent(intent: Intent) {
         when (intent.action) {
             OPEN_ASSISTANT, Intent.ACTION_ASSIST -> entryPage = "助手"
             OPEN_TASK_BRIDGE -> entryPage = "涟桥"
+            OPEN_LIFE_TWIN -> entryPage = "生活"
             Intent.ACTION_SEND -> {
                 if (intent.type?.startsWith("image/", ignoreCase = true) == true) {
                     incomingScreenImage = screenImageFromShare(intent)

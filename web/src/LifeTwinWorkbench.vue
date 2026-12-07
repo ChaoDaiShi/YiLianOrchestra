@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { amountInCents } from './cinema'
 import { blocksTarget, nextSteps, type LifeModel, type LifeTarget } from './lifeModel'
 import {
   budgetState, currentZone, dateInZone, dimensionState, dimensions, domainNames, emptyTwin, eventDate,
   importSpending, kinds, knowledgeStates, lifeProposals, maturityLabels, money, parseSpendingCsv,
-  readTwin, recordOutcome, removeEvent, respondToProposal, saveEvent, saveTwin, setConsent, sources,
+  recordOutcome, removeEvent, respondToProposal, reviseProposal, saveEvent, setConsent, sources,
   timeInZone, twinActor, twinExport, type Domain, type EventDraft, type EventKind, type LifeEvent, type LifeTwin, type Source,
 } from './lifeTwin'
 import LifeTwinSummaryPanel from './LifeTwinSummaryPanel.vue'
+import { storageMessage, updateStoredTwin } from './lifeTwinStore'
+import { HISTORY_DAYS, MODEL_VERSION } from './lifeTwinAnalysis'
+import { decideIntervention, defaultPolicy, feedbackLabels, planNotices, type Feedback } from './lifeTwinPolicy'
 
 const props = defineProps<{ model: LifeModel }>()
 const emit = defineEmits<{ open: [target: LifeTarget | 'microripple' | 'cinema']; model: [] }>()
@@ -16,9 +19,12 @@ const tabs = { focus: '当前关注', timeline: '证据时间线', privacy: '数
 const routeName = { lifeatlas: '知涟百科', taskbridge: '涟桥设备任务', socialmirror: '言涟' } as const
 const proposalName = { schedule_overlap: '时间冲突', budget_limit: '预算提醒',
   duration_shift: '规律变化', schedule_opportunity: '可用时间' } as const
-const sourceEvidence = { user_reported: '本人确认', planned: '计划', outcome: '已核对结果' } as const
+const sourceEvidence = { user_reported: '本人确认', direct_observation: '直接观察', proxy_observation: '间接观察',
+  planned: '计划', outcome: '已核对结果' } as const
+const reasonLabel = { quiet: '当前是安静时段', muted: '建议已临时静音', budget: '已达到今日提示预算', cooldown: '同类建议处于冷却期' } as const
 const localActor = twinActor()
-const state = ref(readTwin(localStorage, localActor))
+const state = ref(emptyTwin())
+const loadState = ref<'loading' | 'ready' | 'error'>('loading')
 const now = ref(new Date().toISOString())
 const tab = ref<keyof typeof tabs>('focus')
 const dimension = ref<Domain>(state.value.focus ?? 'D01')
@@ -39,6 +45,7 @@ const preview = ref<EventDraft[]>([])
 const sourceFile = ref<HTMLInputElement>()
 const evidenceFilter = ref<string[]>([])
 const zone = currentZone()
+const customTime = ref<Record<string, string>>({})
 const activeGoals = computed(() => props.model.records.filter(record => record.kind === 'goal' && record.active))
 const goal = computed(() => activeGoals.value.find(record => record.id === state.value.goalId))
 const capabilityRoutes = computed(() => {
@@ -51,7 +58,11 @@ const capabilityRoutes = computed(() => {
   return [...routes].filter(target => !blocksTarget(props.model, target))
 })
 const restricted = computed(() => props.model.records.some(record => record.kind === 'rule' && record.active && record.target === 'all'))
-const proposals = computed(() => restricted.value ? [] : lifeProposals(state.value, now.value, zone))
+const policy = computed(() => state.value.policy ?? defaultPolicy())
+const candidates = computed(() => restricted.value ? [] : lifeProposals(state.value, now.value, zone))
+const notificationPlan = computed(() => planNotices(candidates.value, policy.value, now.value, zone, state.value.notices ?? []))
+const proposals = computed(() => notificationPlan.value.displayed.filter(item => state.value.notices?.some(notice => notice.key === item.key)))
+const deferReason = computed(() => notificationPlan.value.deferred[0])
 const budget = computed(() => budgetState(state.value, now.value, zone))
 const overview = computed(() => dimensionState(state.value, dimension.value, now.value))
 const summaries = computed(() => dimensions.map(([domain, title]) => ({
@@ -67,6 +78,15 @@ function localInputTime(at: string) {
   return dateInZone(at, zone) + 'T' + timeInZone(at, zone)
 }
 
+function inputInstant(input: string, previous?: string) {
+  if (previous && localInputTime(previous) === input) return previous
+  const parsed = new Date(input)
+  if (!Number.isFinite(parsed.getTime()) || localInputTime(parsed.toISOString()) !== input) {
+    throw new Error('请选择当前时区下有效的日期与时间。')
+  }
+  return parsed.toISOString()
+}
+
 function freshDraft(domain: Domain) {
   return { dimension: domain, kind: 'observation' as EventKind, title: '',
     start: localInputTime(new Date().toISOString()), end: '', minutes: '', travel: '', amount: '' }
@@ -77,20 +97,54 @@ const plan = computed(() => draft.value.kind === 'appointment' || draft.value.ki
 const canRecord = computed(() => state.value.consent[editing.value?.sourceType ?? 'manual'])
 const manualKinds = ['observation', 'expense', 'appointment', 'task'] as const
 
-function update(action: (current: LifeTwin, at: string) => LifeTwin, message = '') {
+async function load() {
+  loadState.value = 'loading'
+  error.value = ''
+  try {
+    state.value = await updateStoredTwin(localActor)
+    dimension.value = state.value.focus ?? 'D01'
+    budgetInput.value = state.value.monthlyBudget === null ? '' : (state.value.monthlyBudget / 100).toFixed(2)
+    loadState.value = 'ready'
+  } catch (cause) {
+    loadState.value = 'error'
+    error.value = storageMessage(cause)
+  }
+}
+
+let timer: ReturnType<typeof setInterval>
+onMounted(() => {
+  void load()
+  timer = setInterval(() => { now.value = new Date().toISOString() }, 60_000)
+})
+onUnmounted(() => clearInterval(timer))
+
+watch([notificationPlan, tab, loadState, editorMode], async () => {
+  if (loadState.value !== 'ready' || tab.value !== 'focus' || editorMode.value ||
+    document.visibilityState !== 'visible' ||
+    notificationPlan.value.notices.length <= (state.value.notices?.length ?? 0)) return
+  try {
+    state.value = await updateStoredTwin(localActor, current => {
+      const at = now.value
+      const planned = planNotices(restricted.value ? [] : lifeProposals(current, at, zone), current.policy ?? defaultPolicy(),
+        at, zone, current.notices ?? [])
+      return planned.notices.length === (current.notices?.length ?? 0) ? current : { ...current, notices: planned.notices }
+    })
+  } catch (cause) {
+    error.value = storageMessage(cause)
+  }
+}, { flush: 'post' })
+
+async function update(action: (current: LifeTwin, at: string) => LifeTwin, message = '') {
   success.value = ''
   error.value = ''
   try {
-    const current = readTwin(localStorage, localActor)
     const at = new Date().toISOString()
-    const next = action(current, at)
-    saveTwin(localStorage, localActor, next)
-    state.value = next
+    state.value = await updateStoredTwin(localActor, current => action(current, at))
     now.value = at
     success.value = message
     return true
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '无法保存本机生活孪生。'
+    error.value = storageMessage(cause)
     return false
   }
 }
@@ -98,6 +152,7 @@ function update(action: (current: LifeTwin, at: string) => LifeTwin, message = '
 function selectTab(value: keyof typeof tabs) {
   now.value = new Date().toISOString()
   tab.value = value
+  if (value === 'privacy') setPolicyDraft()
   success.value = ''
   error.value = ''
   if (value === 'timeline') evidenceFilter.value = []
@@ -121,21 +176,17 @@ function clearEditor() {
   editing.value = null
 }
 
-function submitEvent() {
-  const value = draft.value
-  const updated = update((current, at) => {
-    const dateTime = (input: string) => {
-      const parsed = new Date(input)
-      if (!Number.isFinite(parsed.getTime()) || localInputTime(parsed.toISOString()) !== input) {
-        throw new Error('请选择当前时区下有效的日期与时间。')
-      }
-      return parsed.toISOString()
-    }
-    const existing = editing.value
+async function submitEvent() {
+  const value = { ...draft.value }
+  const existing = editing.value
+  const scheduled = plan.value
+  const updated = await update((current, at) => {
     const dayOnly = existing?.day !== undefined
+    const start = inputInstant(value.start, dayOnly ? undefined : existing?.occurredAt)
     const event: EventDraft = {
       dimension: value.dimension, kind: value.kind, title: value.title,
-      timezone: zone, start: dateTime(value.start), end: plan.value ? dateTime(value.end) : undefined,
+      timezone: start === existing?.occurredAt && existing ? existing.timezone : zone,
+      start, end: scheduled ? inputInstant(value.end, existing?.endedAt) : undefined,
       minutes: value.minutes === '' ? undefined : Number(value.minutes),
       travelMinutes: value.travel === '' ? undefined : Number(value.travel),
       cents: value.kind === 'expense' ? amountInCents(value.amount) ?? undefined : undefined,
@@ -159,14 +210,14 @@ function showEvidence(ids: string[], domain: Domain | '' = '') {
   void nextTick(() => timelinePanel.value?.focus())
 }
 
-function changeFocus(domain: Domain | null) {
-  if (update(current => ({ ...current, focus: domain }))) {
+async function changeFocus(domain: Domain | null) {
+  if (await update(current => ({ ...current, focus: domain }))) {
     if (domain) dimension.value = domain
   }
 }
 
-function changeConsent(source: Source, enabled: boolean) {
-  if (update(current => setConsent(current, source, enabled), enabled ? '已授权在本机使用该来源。' : '已撤回使用权限。')) {
+async function changeConsent(source: Source, enabled: boolean) {
+  if (await update(current => setConsent(current, source, enabled), enabled ? '已授权在本机使用该来源。' : '已撤回使用权限。')) {
     if (!enabled && source === 'spending_import') { csv.value = ''; preview.value = [] }
     if (!enabled && editing.value?.sourceType === source) clearEditor()
   }
@@ -197,10 +248,11 @@ function readPreview() {
   }
 }
 
-function commitImport() {
+async function commitImport() {
   let added = 0
-  if (update((current, at) => {
-    const next = importSpending(current, preview.value, at)
+  const rows = preview.value.slice()
+  if (await update((current, at) => {
+    const next = importSpending(current, rows, at)
     added = next.events.length - current.events.length
     return next
   })) {
@@ -211,12 +263,52 @@ function commitImport() {
   }
 }
 
-function decide(proposal: (typeof proposals.value)[number], status: 'applied' | 'declined') {
+function decide(proposal: (typeof proposals.value)[number], status: 'applied' | 'declined', preferredTime?: string) {
   update((current, at) => {
     const latest = lifeProposals(current, at, zone).find(item => item.key === proposal.key)
     if (!latest) throw new Error('相关证据已更新，请重新核对方案。')
-    return respondToProposal(current, latest, status, at)
+    if (status === 'declined') return respondToProposal(current, latest, status, at)
+    if (decideIntervention(latest, current.policy ?? defaultPolicy(), at, zone, current.notices ?? [], true)
+      .decision !== 'EXECUTE_AUTHORIZED') throw new Error('当前方案没有可以应用的本机变更。')
+    const checked = preferredTime ? reviseProposal(current, latest, inputInstant(preferredTime), at) : latest
+    return respondToProposal(current, checked, status, at)
   }, status === 'applied' ? '已调整本机时间线，回执保存在干预记录。' : '已记录你的选择。')
+}
+
+const policyDraft = ref({ quietFrom: policy.value.quietFrom, quietUntil: policy.value.quietUntil, dailyBudget: policy.value.dailyBudget })
+function setPolicyDraft() {
+  policyDraft.value = { quietFrom: policy.value.quietFrom, quietUntil: policy.value.quietUntil, dailyBudget: policy.value.dailyBudget }
+}
+
+function savePolicy() {
+  const values = { ...policyDraft.value }
+  void update(current => ({ ...current, policy: { ...(current.policy ?? defaultPolicy()), ...values } }), '已保存提示设置。')
+}
+
+function muteForHour() {
+  void update((current, at) => {
+    const settings = current.policy ?? defaultPolicy()
+    const mutedUntil = settings.mutedUntil && settings.mutedUntil > at ? null : new Date(Date.parse(at) + 3_600_000).toISOString()
+    return { ...current, policy: { ...settings, mutedUntil } }
+  })
+}
+
+function changeDisabled(kind: keyof typeof proposalName, disabled: boolean) {
+  void update(current => {
+    const policy = current.policy ?? defaultPolicy()
+    const next = disabled ? [...new Set([...policy.disabled, kind])] : policy.disabled.filter(item => item !== kind)
+    return { ...current, policy: { ...policy, disabled: next } }
+  }, disabled ? '已停止显示该类建议。' : '已恢复该类建议。')
+}
+
+function saveFeedback(key: string, feedback: Feedback) {
+  void update((current, at) => {
+    const next = recordOutcome(current, key, feedback, at)
+    const kind = current.interventions.find(item => item.key === key)?.kind
+    if (feedback !== 'no_repeat' || !kind) return next
+    const settings = next.policy ?? defaultPolicy()
+    return { ...next, policy: { ...settings, disabled: [...new Set([...settings.disabled, kind])] } }
+  }, '已登记效果。')
 }
 
 function exportData() {
@@ -229,8 +321,8 @@ function exportData() {
   URL.revokeObjectURL(url)
 }
 
-function clearData() {
-  if (update(emptyTwin, '已清除本机生活孪生。')) {
+async function clearData() {
+  if (await update(emptyTwin, '已清除本机生活孪生。')) {
     confirmClear.value = false
     csv.value = ''
     preview.value = []
@@ -243,7 +335,15 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
 </script>
 
 <template>
-  <div class="twin-workbench">
+  <section v-if="loadState !== 'ready'" class="panel twin-box" :aria-busy="loadState === 'loading'">
+    <p v-if="loadState === 'loading'" role="status">正在读取本机记录。</p>
+    <template v-else>
+      <p role="alert">{{ error }}</p>
+      <button class="button twin-start" type="button" @click="load">重新读取</button>
+      <button class="button quiet twin-start" type="button" @click="emit('model')">目标与个人模型</button>
+    </template>
+  </section>
+  <div v-else class="twin-workbench">
     <div class="twin-bar">
       <nav class="twin-tabs" aria-label="生活孪生工作台">
         <button v-for="(label, value) in tabs" :key="value" class="button" type="button"
@@ -314,9 +414,12 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
               @click="update(current => ({ ...current, paused: !current.paused }))">{{ state.paused ? '恢复建议' : '暂停建议' }}</button>
           </header>
           <div v-if="state.paused || restricted || !proposals.length" class="twin-empty">
-            <h3>{{ state.paused || restricted ? '建议已暂停' : '当前无需处理' }}</h3>
+            <h3>{{ state.paused || restricted ? '建议已暂停' : deferReason ? reasonLabel[deferReason] : '当前无需处理' }}</h3>
             <p class="muted">{{ state.paused ? '可以继续登记和查看证据。' : restricted ? '个人准则已限制建议。' :
-              !state.events.length ? '添加真实的生活、支出或计划记录后可查看依据。' : '现有证据暂未触发建议。' }}</p>
+              deferReason ? '已有依据的建议会按你的提示设置适时出现。' :
+              !state.events.length ? '添加真实的生活、支出或计划记录后可查看依据。' :
+              candidates.length ? '提示设置已筛除当前建议。' : '现有证据暂未触发建议。' }}</p>
+            <button v-if="deferReason" class="button quiet" type="button" @click="selectTab('privacy')">查看提示设置</button>
           </div>
           <article v-for="item in proposals" :key="item.key" class="twin-proposal">
             <div class="twin-proposal-heading">
@@ -328,6 +431,12 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
             </div>
             <p>{{ item.why }}</p>
             <p class="muted">{{ item.domains.map(domain => domainNames[domain]).join(' · ') }} · {{ item.uncertainty }}</p>
+            <details v-if="item.history" class="twin-disclosure">
+              <summary>对照依据</summary>
+              <p class="muted">{{ sources[item.history.source] }} · {{ item.history.start }} 至 {{ item.history.end }} ·
+                {{ item.history.days }} 个独立观察日，有效样本 {{ item.history.effective.toFixed(1) }} ·
+                {{ item.history.coverage === null ? '来源覆盖未知' : '覆盖按成功观测窗口计算' }}</p>
+            </details>
             <div class="twin-actions">
               <button v-if="item.revision" class="button primary" type="button" @click="decide(item, 'applied')">
                 调整到 {{ localInputTime(item.revision.start).replace('T', ' ') }}
@@ -337,6 +446,15 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
                 @click="dimension = item.domains[0]; detailPanel?.focus()">查看规律</button>
               <button class="button" type="button" @click="decide(item, 'declined')">保持现状</button>
             </div>
+            <details v-if="item.revision" class="twin-disclosure">
+              <summary>试算其他时间</summary>
+              <form class="twin-budget-form" @submit.prevent="decide(item, 'applied', customTime[item.key])">
+                <label>新的开始时间
+                  <input v-model="customTime[item.key]" type="datetime-local" required>
+                </label>
+                <button class="button" type="submit">核对并调整</button>
+              </form>
+            </details>
           </article>
           <p v-if="plannedSupport" class="muted">调整会写入本机时间线。</p>
         </section>
@@ -377,7 +495,7 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
       <div class="twin-grid">
         <section ref="detailPanel" class="panel twin-box" tabindex="-1" aria-labelledby="twin-detail">
           <header class="twin-box-header">
-            <div><h2 id="twin-detail">维度详情</h2><p class="muted">规律和依据按维度独立查看</p></div>
+            <div><h2 id="twin-detail">维度详情</h2><p class="muted">最近 {{ HISTORY_DAYS }} 天 · {{ MODEL_VERSION }}</p></div>
             <select v-model="dimension" aria-label="查看生活维度">
               <option v-for="[code, label] in dimensions" :key="code" :value="code">{{ label }}</option>
             </select>
@@ -389,12 +507,16 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
             </div>
             <p class="muted">{{ overview.sampleCount ? overview.sampleCount + ' 条获准使用的已发生证据' : '尚无获准使用的已发生证据' }}</p>
             <template v-if="overview.baseline">
-              <p>{{ overview.baseline.title }} · 时长中位数 {{ overview.baseline.medianMinutes }} 分钟</p>
+              <p>{{ overview.baseline.title }}<template v-if="overview.baseline.medianMinutes !== null">
+                · 时长中位数 {{ overview.baseline.medianMinutes }} 分钟</template></p>
               <p class="muted">
-                {{ overview.baseline.start }} 至 {{ overview.baseline.end }} · {{ overview.baseline.samples }} 个有记录日期
-                · 时长绝对偏差中位数 {{ overview.baseline.spreadMinutes }} 分钟
+                {{ sources[overview.baseline.source] }} · {{ overview.baseline.start }} 至 {{ overview.baseline.end }} ·
+                {{ overview.baseline.samples }} 条记录，{{ overview.baseline.independentDays }} 个独立观察日，有效样本 {{ overview.baseline.effective.toFixed(1) }}
+                <template v-if="overview.baseline.spreadMinutes !== null"> · 时长绝对偏差中位数 {{ overview.baseline.spreadMinutes }} 分钟</template>
                 <template v-if="overview.baseline.typicalTime"> · 典型发生时刻 {{ overview.baseline.typicalTime }}</template>
               </p>
+              <p class="muted">{{ overview.baseline.coverage === null ? '这个来源没有连续观测窗口，覆盖率未知。' :
+                '来源覆盖率 ' + Math.round(overview.baseline.coverage * 100) + '%，由成功观测窗口计算。' }}</p>
               <p v-if="overview.baseline.trendMinutes !== null" class="muted">
                 最近三天样本的时长中位数较此前{{ overview.baseline.trendMinutes === 0 ? '持平' :
                   (overview.baseline.trendMinutes > 0 ? '增加 ' : '减少 ') + Math.abs(overview.baseline.trendMinutes) + ' 分钟' }}。
@@ -484,11 +606,12 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
             <h3>{{ item.title }}</h3>
             <p class="muted">{{ localInputTime(item.at).replace('T', ' ') }} · {{ item.receipt }}</p>
             <p class="muted">{{ item.basis }}</p>
-            <div v-if="item.status === 'applied'" class="twin-actions">
-              <button class="button quiet" type="button" :aria-pressed="item.outcome === 'helpful'"
-                @click="update(current => recordOutcome(current, item.key, 'helpful'), '已登记效果。')">有帮助</button>
-              <button class="button quiet" type="button" :aria-pressed="item.outcome === 'not_helpful'"
-                @click="update(current => recordOutcome(current, item.key, 'not_helpful'), '已登记效果。')">没有帮助</button>
+            <div class="twin-actions">
+              <label>反馈<select aria-label="反馈" :value="item.outcome ?? ''"
+                @change="saveFeedback(item.key, changeSelect($event) as Feedback)">
+                <option value="" disabled>选填</option>
+                <option v-for="(label, value) in feedbackLabels" :key="value" :value="value">{{ label }}</option>
+              </select></label>
             </div>
           </li>
         </ul>
@@ -512,6 +635,29 @@ const changeSelect = (event: Event) => (event.target as HTMLSelectElement).value
             <button class="button quiet" type="button" @click="confirmClear = false">取消</button>
           </template>
         </div>
+      </section>
+
+      <section class="panel twin-box" aria-labelledby="twin-policy">
+        <h2 id="twin-policy">提示设置</h2>
+        <form class="twin-form" @submit.prevent="savePolicy">
+          <div class="twin-fields">
+            <label>安静时段开始 <input v-model="policyDraft.quietFrom" type="time" required></label>
+            <label>安静时段结束 <input v-model="policyDraft.quietUntil" type="time" required></label>
+            <label>每日新提示上限 <input v-model.number="policyDraft.dailyBudget" type="number" min="0" max="16" step="1" required></label>
+          </div>
+          <p class="muted">开始和结束时间相同时关闭安静时段。同类新提示的冷却时间为 4 小时。</p>
+          <div class="twin-actions">
+            <button class="button" type="submit">保存提示设置</button>
+            <button class="button" type="button" @click="muteForHour">
+              {{ policy.mutedUntil && policy.mutedUntil > now ? '结束临时静音' : '静音一小时' }}
+            </button>
+          </div>
+        </form>
+        <label v-for="(label, kind) in proposalName" :key="kind" class="twin-check">
+          <input type="checkbox" :checked="!policy.disabled.includes(kind)"
+            @change="changeDisabled(kind, !($event.target as HTMLInputElement).checked)">
+          显示{{ label }}
+        </label>
       </section>
 
       <section class="panel twin-box" aria-labelledby="twin-import">

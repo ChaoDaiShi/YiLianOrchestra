@@ -1,5 +1,8 @@
 import { amountInCents } from './cinema'
 import { readIdentity } from './identity'
+import { clockDifference, clockLabel, effectiveWeight, firstInstantOfDay, knownObservations, MODEL_VERSION,
+  periodFor, routineBaselines, type ObservationCoverage } from './lifeTwinAnalysis'
+import type { Feedback, InterventionSettings, Notice } from './lifeTwinPolicy'
 
 export const dimensions = [
   ['D01', '生活节律'], ['D02', '时间与日程'], ['D03', '日常行为'], ['D04', '学习与知识'],
@@ -52,27 +55,33 @@ export interface LifeEvent {
   knowledge?: KnowledgeState
   sourceType: Source
   sourceReference?: string
-  evidenceKind: 'user_reported' | 'planned' | 'outcome'
+  evidenceKind: 'user_reported' | 'direct_observation' | 'proxy_observation' | 'planned' | 'outcome'
+  confidence?: number
   consentScope: Source
   privacyClass: 'local_private'
-  retentionUntil: null
+  retentionUntil: string | null
   schemaVersion: 1
 }
 
 interface Baseline {
   title: string
   samples: number
-  medianMinutes: number
-  spreadMinutes: number
+  medianMinutes: number | null
+  spreadMinutes: number | null
   typicalTime: string | null
   start: string
   end: string
   trendMinutes: number | null
+  independentDays: number
+  effective: number
+  coverage: number | null
+  source: Source
+  evidenceIds: string[]
 }
 
 export type ProposalKind = 'budget_limit' | 'schedule_overlap' | 'duration_shift' | 'schedule_opportunity'
 type Revision = { id: string; start: string; end: string }
-interface Proposal {
+export interface Proposal {
   key: string
   kind: ProposalKind
   domains: Domain[]
@@ -81,6 +90,7 @@ interface Proposal {
   why: string
   uncertainty: string
   revision?: Revision
+  history?: { start: string; end: string; days: number; effective: number; coverage: number | null; source: Source }
 }
 
 interface Intervention {
@@ -92,7 +102,8 @@ interface Intervention {
   status: 'applied' | 'declined'
   at: string
   receipt: string
-  outcome?: 'helpful' | 'not_helpful'
+  outcome?: Feedback
+  feedbackAt?: string
 }
 
 export interface LifeTwin {
@@ -103,14 +114,16 @@ export interface LifeTwin {
   opportunities: boolean
   consent: Record<Source, boolean>
   monthlyBudget: number | null
+  coverage?: ObservationCoverage[]
+  policy?: InterventionSettings
+  notices?: Notice[]
   events: LifeEvent[]
   interventions: Intervention[]
 }
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 const minute = 60_000
 const day = 1_440 * minute
-const hour = 60 * minute
-const localKey = (actor: string | null) => 'yilian-life-twin-v1:' + (actor ? 'account:' + encodeURIComponent(actor) : 'device')
+export const twinStorageKey = (actor: string | null) => 'yilian-life-twin-v1:' + (actor ? 'account:' + encodeURIComponent(actor) : 'device')
 export const currentZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 export const twinActor = () => readIdentity()?.user_id ?? null
 export const money = (cents: number) => new Intl.NumberFormat('zh-CN', {
@@ -125,7 +138,7 @@ export function emptyTwin(): LifeTwin {
 
 export function readTwin(storage: StoragePort, actor: string | null): LifeTwin {
   try {
-    const state = JSON.parse(storage.getItem(localKey(actor)) ?? 'null') as LifeTwin | null
+    const state = JSON.parse(storage.getItem(twinStorageKey(actor)) ?? 'null') as LifeTwin | null
     return state?.schemaVersion === 1 ? state : emptyTwin()
   } catch {
     return emptyTwin()
@@ -133,7 +146,7 @@ export function readTwin(storage: StoragePort, actor: string | null): LifeTwin {
 }
 
 export function saveTwin(storage: StoragePort, actor: string | null, state: LifeTwin) {
-  storage.setItem(localKey(actor), JSON.stringify(state))
+  storage.setItem(twinStorageKey(actor), JSON.stringify(state))
 }
 
 export function twinExport(state: LifeTwin, at: string) {
@@ -146,7 +159,8 @@ export function twinExport(state: LifeTwin, at: string) {
     evidence_kind: event.evidenceKind, shape: event.shape, ended_at: event.endedAt ?? null,
     value: event.cents === undefined ? event.minutes ?? null : event.cents / 100,
     unit: event.cents === undefined ? (event.minutes === undefined ? null : 'minutes') : 'CNY',
-    label: event.title, category: event.kind === 'expense' ? event.title : null, confidence: 1,
+    label: event.title, category: event.kind === 'expense' || event.kind === 'observation' ? event.title : null,
+    confidence: event.confidence ?? 1,
     consent_scope: event.consentScope, privacy_class: 'private_local',
     retention_until: event.retentionUntil, schema_version: 1,
   }))
@@ -154,10 +168,11 @@ export function twinExport(state: LifeTwin, at: string) {
     if (event.day === undefined && event.travelMinutes === undefined && event.knowledge === undefined) return []
     return [[event.id, { date_only: event.day, travel_minutes: event.travelMinutes, knowledge_status: event.knowledge }]]
   }))
-  return { schema_version: 1, exported_at: at, events, local_event_fields,
+  return { schema_version: 1, model_version: MODEL_VERSION, exported_at: at, events, local_event_fields,
     preferences: { focus: state.focus, goal_id: state.goalId, paused: state.paused,
-      opportunities: state.opportunities, monthly_budget_cents: state.monthlyBudget },
-    consents: state.consent, interventions: state.interventions }
+      opportunities: state.opportunities, monthly_budget_cents: state.monthlyBudget, intervention_policy: state.policy },
+    consents: state.consent, observation_coverage: state.coverage ?? [], interventions: state.interventions,
+    notices: state.notices ?? [] }
 }
 
 export function setConsent(state: LifeTwin, source: Source, enabled: boolean): LifeTwin {
@@ -168,9 +183,9 @@ export function dateInZone(at: string, timezone: string) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, dateStyle: 'short' }).format(new Date(at))
 }
 
-export function timeInZone(at: string, timezone: string) {
+export function timeInZone(at: string, timezone: string, includeSeconds = false) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: timezone, hour: '2-digit', minute: '2-digit',
-    hourCycle: 'h23' }).format(new Date(at))
+    second: includeSeconds ? '2-digit' : undefined, hourCycle: 'h23' }).format(new Date(at))
 }
 
 export function eventDate(event: LifeEvent) {
@@ -253,7 +268,7 @@ export function parseSpendingCsv(text: string, timezone: string): EventDraft[] {
     if (extra !== undefined || !title || cents === null || cents <= 0) {
       throw new Error('请检查第 ' + (index + 2) + ' 行的类别与正数金额。')
     }
-    return { dimension: 'D06', kind: 'expense', title, start: start.toISOString(),
+    return { dimension: 'D06', kind: 'expense', title, start: firstInstantOfDay(date, timezone),
       timezone, day: date, cents }
   })
 }
@@ -278,63 +293,30 @@ function usable(state: LifeTwin) {
   return state.events.filter(event => state.consent[event.consentScope])
 }
 
-function median(values: number[]) {
-  const sorted = [...values].sort((a, b) => a - b)
-  const midpoint = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? sorted[midpoint] : (sorted[midpoint - 1] + sorted[midpoint]) / 2
-}
-
-function durationSeries(events: LifeEvent[], now: string) {
-  const series = new Map<string, Map<string, LifeEvent & { minutes: number }>>()
-  const cutoff = new Date(Date.parse(now) - 42 * day).toISOString()
-  for (const event of events) {
-    if (event.kind !== 'observation' || event.minutes === undefined || event.occurredAt < cutoff || event.occurredAt > now) continue
-    const key = event.title.normalize('NFKC').trim().toLowerCase() + '\u001f' + event.timezone
-    const daily = series.get(key) ?? new Map()
-    const date = eventDate(event)
-    if (!daily.has(date) || daily.get(date)!.occurredAt < event.occurredAt) {
-      daily.set(date, { ...event, minutes: event.minutes })
-    }
-    series.set(key, daily)
-  }
-  return [...series.values()].map(daily => [...daily.values()].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)))
-    .filter(series => series.length >= 3)
-    .sort((a, b) => b.length - a.length || b.at(-1)!.occurredAt.localeCompare(a.at(-1)!.occurredAt))
-}
-
 export function dimensionState(state: LifeTwin, domain: Domain, now: string) {
-  const events = usable(state).filter(event => event.domain === domain && event.evidenceKind !== 'planned' && event.occurredAt <= now)
-  const series = durationSeries(events, now)[0]
-  let baseline: Baseline | null = null
-  let maturity: Maturity = events.length ? 'observation' : 'unknown'
-  if (series) {
-    const durations = series.map(event => event.minutes)
-    const center = median(durations)
-    const clock = series.map(event => {
-      const [hours, minutes] = timeInZone(event.occurredAt, event.timezone).split(':').map(Number)
-      return hours * 60 + minutes
-    })
-    const typicalClock = Math.round(median(clock))
-    const time = new Date(typicalClock * minute).toISOString().slice(11, 16)
-    const learned = series.length >= 10 && Date.parse(series.at(-1)!.occurredAt) - Date.parse(series[0].occurredAt) >= 14 * day
-    const prior = durations.slice(0, -3)
-    const priorMedian = prior.length ? median(prior) : center
-    const priorSpread = prior.length ? median(prior.map(value => Math.abs(value - priorMedian))) : 0
-    const prospective = learned && durations.slice(-3).every(value =>
-      Math.abs(value - priorMedian) <= Math.max(10, priorSpread * 3))
-    maturity = prospective ? 'verified' : 'baseline'
-    baseline = { title: series[0].title, samples: series.length, medianMinutes: center,
-      spreadMinutes: median(durations.map(value => Math.abs(value - center))),
-      typicalTime: Math.max(...clock) - Math.min(...clock) <= 720 ? time : null,
-      start: eventDate(series[0]), end: eventDate(series.at(-1)!),
-      trendMinutes: durations.length >= 6 ? median(durations.slice(-3)) - median(durations.slice(0, -3)) : null }
-  }
+  const events = knownObservations(usable(state).filter(event => event.domain === domain), now)
+  const coverage = state.coverage?.filter(row => state.consent[row.source])
+  const series = routineBaselines(events, now, coverage).filter(row => row.period === 'all')
+    .sort((a, b) => ({ verified_routine: 2, early_baseline: 1, early_observation: 0 }[b.maturity] -
+      { verified_routine: 2, early_baseline: 1, early_observation: 0 }[a.maturity]) ||
+      b.effective - a.effective)[0]
+  const maturity: Maturity = series?.maturity === 'verified_routine' ? 'verified' :
+    series?.maturity === 'early_baseline' ? 'baseline' : events.length ? 'observation' : 'unknown'
+  const baseline: Baseline | null = series ? {
+    title: series.title, samples: series.rawCount, independentDays: series.days, effective: series.effective,
+    coverage: series.coverage.completeness, source: series.source, evidenceIds: series.evidence.map(event => event.id),
+    medianMinutes: series.duration?.median ?? null, spreadMinutes: series.duration?.mad ?? null,
+    typicalTime: clockLabel(series.clock.median), start: series.start, end: series.end,
+    trendMinutes: series.duration?.trend ?? null,
+  } : null
   return { maturity, sampleCount: events.length, baseline }
 }
 
 export function budgetState(state: LifeTwin, now: string, timezone = currentZone()) {
-  const month = dateInZone(now, timezone).slice(0, 7)
-  const events = usable(state).filter(event => event.kind === 'expense' && eventDate(event).startsWith(month))
+  const today = dateInZone(now, timezone)
+  const month = today.slice(0, 7)
+  const events = knownObservations(usable(state), now).filter(event => event.kind === 'expense' &&
+    event.evidenceKind !== 'proxy_observation' && (event.day ?? dateInZone(event.occurredAt, timezone)).startsWith(month))
   const categories = new Map<string, number>()
   let spent = 0
   for (const event of events) {
@@ -347,11 +329,18 @@ export function budgetState(state: LifeTwin, now: string, timezone = currentZone
 
 function budgetProposal(state: LifeTwin, now: string, timezone: string): Proposal[] {
   const budget = budgetState(state, now, timezone)
-  if (budget.remaining === null || budget.remaining > 0 || !budget.events.length) return []
+  if (budget.remaining === null || !budget.events.length) return []
+  const [year, month, today] = dateInZone(now, timezone).split('-').map(Number)
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  const recordedDays = new Set(budget.events.map(row => row.day ?? dateInZone(row.occurredAt, timezone))).size
+  const leading = recordedDays >= 3 && state.monthlyBudget! > 0 &&
+    budget.spent / state.monthlyBudget! - today / daysInMonth >= 0.2
+  if (budget.remaining > 0 && !leading) return []
   const evidenceIds = budget.events.map(event => event.id)
   return [{ key: JSON.stringify(['budget_limit', budget.month, state.monthlyBudget,
     budget.events.map(event => [event.id, event.observedAt])]), kind: 'budget_limit', domains: ['D06'],
-    evidenceIds, title: budget.remaining < 0 ? '本月已记录支出超出预算' : '本月已记录支出达到预算',
+    evidenceIds, title: budget.remaining < 0 ? '本月已记录支出超出预算' :
+      budget.remaining === 0 ? '本月已记录支出达到预算' : '本月已记录支出快于均匀预算进度',
     why: '本月 ' + budget.events.length + ' 笔支出共 ' + money(budget.spent) + '，设定预算为 ' + money(state.monthlyBudget!),
     uncertainty: '按本机已录入的人民币流水计算。账目可能尚未记录完整。' }]
 }
@@ -427,20 +416,32 @@ function scheduleProposals(state: LifeTwin, now: string, timezone: string): Prop
 }
 
 function durationProposals(state: LifeTwin, now: string): Proposal[] {
-  return dimensions.flatMap(([domain]) => durationSeries(usable(state).filter(event => event.domain === domain), now)
-    .flatMap(series => {
-      const latest = series.at(-1)!
-      if (series.length < 4 || Date.parse(now) - Date.parse(latest.occurredAt) > 48 * hour) return []
-      const previous = series.slice(0, -1)
-      const typical = median(previous.map(event => event.minutes))
-      const spread = median(previous.map(event => Math.abs(event.minutes - typical)))
-      if (Math.abs(latest.minutes - typical) < Math.max(15, spread * 3)) return []
-      return [{ key: JSON.stringify(['duration_shift', series.map(event => [event.id, event.observedAt])]),
-        kind: 'duration_shift' as const, domains: [domain], evidenceIds: series.map(event => event.id),
-        title: latest.title + '时长偏离近期记录',
-        why: '最近一次 ' + latest.minutes + ' 分钟；此前 ' + previous.length + ' 个有记录日期的中位时长为 ' + typical + ' 分钟。',
-        uncertainty: '仅比较同名、同一时区的自报时长。缺失的日期未计入，也未推断原因或睡眠。' }]
-    }))
+  const events = usable(state).filter(event => event.kind === 'observation')
+  const quality = state.coverage?.filter(row => state.consent[row.source])
+  return routineBaselines(events, now, quality).filter(row => row.period === 'all').flatMap(series => {
+    const latest = series.evidence.at(-1)!
+    if (Date.parse(now) - Date.parse(latest.occurredAt) > 7 * day || effectiveWeight(latest) < 0.5) return []
+    const history = series.evidence.filter(event => eventDate(event) !== eventDate(latest))
+    const baselines = routineBaselines(history, now, quality)
+    const normal = periodFor(latest).map(period => baselines.find(row => row.period === period))
+      .find(row => row && row.maturity !== 'early_observation')
+    if (!normal) return []
+    const duration = normal.duration
+    const numerical = duration && latest.minutes !== undefined && Math.abs(latest.minutes - duration.median) >
+      Math.max(duration.mad * 4.4478, (duration.q3 - duration.q1) * 1.5, Math.abs(duration.median) * 0.15)
+    const [h, m, s] = timeInZone(latest.occurredAt, latest.timezone, true).split(':').map(Number)
+    const clockDeviation = Math.abs(clockDifference(h * 60 + m + s / 60, normal.clock.median)) > Math.max(normal.clock.mad * 4.4478, 60)
+    if (!numerical && !clockDeviation) return []
+    const evidence = [latest, ...normal.evidence]
+    return [{ key: JSON.stringify([MODEL_VERSION, 'duration_shift', evidence.map(event => [event.id, event.observedAt])]),
+      kind: 'duration_shift' as const, domains: [latest.domain], evidenceIds: evidence.map(event => event.id),
+      title: latest.title + (numerical ? '时长偏离近期记录' : '发生时间偏离近期记录'),
+      why: numerical ? '本次 ' + latest.minutes + ' 分钟，历史中位时长为 ' + normal.duration!.median + ' 分钟。'
+        : '本次发生在 ' + clockLabel(h * 60 + m + s / 60) + '，历史典型时刻为 ' + clockLabel(normal.clock.median) + '。',
+      history: { start: normal.start, end: normal.end, days: normal.days, effective: normal.effective,
+        coverage: normal.coverage.completeness, source: normal.source },
+      uncertainty: '按同来源和同类活动的本地时刻比较。同一观察日仅贡献一次权重。' }]
+  })
 }
 
 export function lifeProposals(state: LifeTwin, now: string, timezone = currentZone()): Proposal[] {
@@ -450,6 +451,20 @@ export function lifeProposals(state: LifeTwin, now: string, timezone = currentZo
     .filter(item => !handled.has(item.key))
     .sort((a, b) => Number(state.focus !== null && b.domains.includes(state.focus)) -
       Number(state.focus !== null && a.domains.includes(state.focus)))
+}
+
+export function reviseProposal(state: LifeTwin, proposal: Proposal, start: string, now: string): Proposal {
+  const original = proposal.revision
+  if (!original) throw new Error('当前方案不支持改期。')
+  const earlier = Date.parse(original.start)
+  const duration = Date.parse(original.end) - earlier
+  const next = Date.parse(start)
+  if (!Number.isFinite(next) || next < Date.parse(now)) throw new Error('请选择尚未开始的时间。')
+  const end = next + duration
+  const overlap = usable(state).find(event => event.evidenceKind === 'planned' && event.id !== original.id &&
+    event.endedAt && next < Date.parse(event.endedAt) && Date.parse(event.occurredAt) - (event.travelMinutes ?? 0) * minute < end)
+  if (overlap) throw new Error('所选时段与「' + overlap.title + '」重叠，请另选时间。')
+  return { ...proposal, revision: { ...original, start: new Date(next).toISOString(), end: new Date(end).toISOString() } }
 }
 
 export function respondToProposal(state: LifeTwin, proposal: Proposal, status: Intervention['status'], at: string): LifeTwin {
@@ -467,6 +482,6 @@ export function respondToProposal(state: LifeTwin, proposal: Proposal, status: I
     basis: proposal.why, evidenceIds: proposal.evidenceIds, status, at, receipt }, ...state.interventions] }
 }
 
-export function recordOutcome(state: LifeTwin, key: string, outcome: NonNullable<Intervention['outcome']>): LifeTwin {
-  return { ...state, interventions: state.interventions.map(item => item.key === key ? { ...item, outcome } : item) }
+export function recordOutcome(state: LifeTwin, key: string, outcome: Feedback, at = new Date().toISOString()): LifeTwin {
+  return { ...state, interventions: state.interventions.map(item => item.key === key ? { ...item, outcome, feedbackAt: at } : item) }
 }

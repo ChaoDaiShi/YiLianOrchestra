@@ -76,7 +76,8 @@ internal class OrchestraSync private constructor(private val context: Context) {
     fun profile(session: Session) = "$endpoint/${session.userId}"
 
     fun lifeTwin(profile: String, session: Session? = null): LifeTwinStore =
-        LifeTwinStore(db, profile, session?.let { active -> { PersonalModelStore(context, this.profile(active)).load() } })
+        LifeTwinStore(db, profile, session?.let { active -> { PersonalModelStore(context, this.profile(active)).load() } },
+            requestAnalysis = { LifeAnalysisCoordinator.request(context, profile) })
 
     fun goals(session: Session) =
         dao.snapshots(profile(session)).map { rows -> rows.map { parseGoal(JSONObject(it.payload)) } }
@@ -139,18 +140,17 @@ internal class OrchestraSync private constructor(private val context: Context) {
             path = "/taskbridge/tasks",
             payload = json("device_id" to deviceId, "filename" to clue.filename,
                 "size_bytes" to (clue.size ?: JSONObject.NULL), "request_id" to requestId).toString(),
+            goalId = lifeEventId,
             createdAt = System.currentTimeMillis(),
         )
         db.withTransaction {
             if (lifeEventId != null) {
                 val owner = lifeTwinProfile(session)
                 val event = db.lifeTwinDao().event(owner, lifeEventId)?.payload?.let(::JSONObject)
-                if (event != null) {
-                    require(event.optString("label") == clue.filename) { "工程线索已更新，请在生活记录中重新核对" }
-                    val run = personalBridgeRun(owner, lifeEventId, requestId, clue.filename, Instant.now())
-                    check(personalCapability(context, run) == "local.life.bridge.lookup@1")
-                    personalRuns.add(run)
-                }
+                require(event?.optString("label") == clue.filename) { "工程线索已更新，请在生活记录中重新核对" }
+                val run = personalBridgeRun(owner, lifeEventId, requestId, clue.filename, Instant.now())
+                check(personalCapability(context, run) == "local.life.bridge.lookup@1")
+                personalRuns.add(run)
             }
             dao.enqueue(command)
         }
@@ -235,8 +235,18 @@ internal class OrchestraSync private constructor(private val context: Context) {
         return goalsSynced && bridgeSynced
     }
 
-    private suspend fun deliverBridge(session: Session, command: PendingCommand): Delivery<BridgeTask> =
-        when (val result = deliverPending { remote.deliver(session, command).toTask() }) {
+    private suspend fun deliverBridge(session: Session, command: PendingCommand): Delivery<BridgeTask> {
+        val sourceChanged = db.withTransaction {
+            val run = personalRuns.find(command.id)
+            val eventId = command.goalId ?: run?.findingId ?: return@withTransaction false
+            val event = db.lifeTwinDao().event(lifeTwinProfile(session), eventId)?.payload?.let(::JSONObject)
+            if (run?.entryId != null || event?.optString("label") == command.label) return@withTransaction false
+            dao.complete(command.id)
+            if (run != null) personalRuns.save(run.copy(status = "BRIDGE_CANCELLED"))
+            true
+        }
+        if (sourceChanged) return Delivery.Rejected(409, "关联的生活记录已变更")
+        return when (val result = deliverPending { remote.deliver(session, command).toTask() }) {
             is Delivery.Applied -> {
                 val task = result.value
                 db.withTransaction {
@@ -255,6 +265,7 @@ internal class OrchestraSync private constructor(private val context: Context) {
             }
             Delivery.Deferred -> result
         }
+    }
 
     private suspend fun deliver(session: Session, command: PendingCommand): Delivery<Goal> {
         return when (val result = deliverPending {

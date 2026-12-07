@@ -18,14 +18,27 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import androidx.work.workDataOf
 import java.time.Instant
-import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+
+internal enum class FabricActionPhase {
+    CREATED, WAITING_APPROVAL, AUTHORIZED, SCHEDULED, DISPATCHED, ACKNOWLEDGED, VERIFIED,
+    FAILED, UNKNOWN, CANCELLED, EXPIRED, PLAN_CHANGED, REVERTED,
+}
+
+internal enum class PersonalFabricReceiptKind {
+    SYSTEM_ACCEPTED, LOCAL_STATE_VERIFIED, BRIDGE_ARTIFACT_VERIFIED,
+}
+
+private val reminderLatenessMillis = TimeUnit.MINUTES.toMillis(5)
 
 @Entity(tableName = "fabric_personal_runs")
 data class PersonalFabricRun(
@@ -50,14 +63,66 @@ data class PersonalFabricRun(
         "BRIDGE_PREVIEW" -> "life.bridge.preview"
         else -> "life.reschedule"
     }
-    val approvalDeadline: Long get() = createdAt + TimeUnit.DAYS.toMillis(1)
+    val approvalDeadline: Long get() = minOf(targetAt, createdAt + TimeUnit.DAYS.toMillis(1))
+
+    internal val phase: FabricActionPhase get() = when (status) {
+        "EXECUTED" -> if (effect == "REMINDER") FabricActionPhase.ACKNOWLEDGED else FabricActionPhase.VERIFIED
+        "CANCELLED" -> if (effect == "RESCHEDULE" && receiptAt != null) FabricActionPhase.REVERTED else FabricActionPhase.CANCELLED
+        "PERMISSION_REQUIRED", "BRIDGE_APPROVAL_REQUIRED" -> FabricActionPhase.WAITING_APPROVAL
+        "BRIDGE_QUEUED" -> FabricActionPhase.SCHEDULED
+        "BRIDGE_LOCATING" -> FabricActionPhase.DISPATCHED
+        else -> FabricActionPhase.valueOf(status.removePrefix("BRIDGE_"))
+    }
+
+    internal val receiptKind: PersonalFabricReceiptKind? get() = if (receiptAt == null) null else when (effect) {
+        "REMINDER" -> PersonalFabricReceiptKind.SYSTEM_ACCEPTED
+        "RESCHEDULE" -> PersonalFabricReceiptKind.LOCAL_STATE_VERIFIED
+        "BRIDGE_PREVIEW" -> PersonalFabricReceiptKind.BRIDGE_ARTIFACT_VERIFIED.takeIf { phase == FabricActionPhase.VERIFIED }
+        else -> null
+    }
+
+    internal val canApprove: Boolean get() = effect != "BRIDGE_PREVIEW" && phase == FabricActionPhase.WAITING_APPROVAL
+    internal val canCancel: Boolean get() = effect != "BRIDGE_PREVIEW" && (
+        canApprove || phase == FabricActionPhase.AUTHORIZED || phase == FabricActionPhase.SCHEDULED)
+    internal val canUndo: Boolean get() = effect == "RESCHEDULE" && phase == FabricActionPhase.VERIFIED
+    internal val canReportOutcome: Boolean get() = receiptKind != null &&
+        phase in setOf(FabricActionPhase.ACKNOWLEDGED, FabricActionPhase.VERIFIED)
+
+    internal fun approvalPhase(now: Long, planBlock: FabricActionPhase?): FabricActionPhase = when {
+        !canApprove -> phase
+        now >= approvalDeadline -> FabricActionPhase.EXPIRED
+        planBlock != null -> planBlock
+        else -> FabricActionPhase.AUTHORIZED
+    }
+
+    internal fun reminderDispatchPhase(
+        now: Long, planBlock: FabricActionPhase?, notificationAllowed: Boolean,
+    ): FabricActionPhase = when {
+        phase !in setOf(FabricActionPhase.AUTHORIZED, FabricActionPhase.SCHEDULED, FabricActionPhase.DISPATCHED) -> phase
+        approvedAt == null -> FabricActionPhase.FAILED
+        approvedAt >= approvalDeadline -> FabricActionPhase.EXPIRED
+        now >= targetAt + reminderLatenessMillis -> FabricActionPhase.EXPIRED
+        planBlock != null -> planBlock
+        !notificationAllowed -> FabricActionPhase.FAILED
+        now < targetAt -> FabricActionPhase.SCHEDULED
+        else -> FabricActionPhase.DISPATCHED
+    }
+
+    internal fun reconcileReminder(observedAt: Long?): PersonalFabricRun =
+        if (phase != FabricActionPhase.DISPATCHED) this
+        else if (observedAt == null) copy(status = FabricActionPhase.UNKNOWN.name)
+        else copy(status = FabricActionPhase.ACKNOWLEDGED.name, receiptAt = observedAt)
 
     internal fun matchesOriginal(entry: AssistantEntry) =
-        entry.id == entryId && entry.title == title && entry.status == "active" &&
+        entry.id == entryId && entry.title == title && entry.status == "active" && entry.type in setOf("agenda", "task") &&
             entry.startAt == originalStart && entry.endAt == originalEnd
 
     internal fun changedEntry(entry: AssistantEntry) =
         entry.copy(startAt = targetAt.asScheduleTime(), endAt = requireNotNull(endAt).asScheduleTime())
+
+    internal fun restoreEntry(entry: AssistantEntry): AssistantEntry? = entry.takeIf {
+        it.id == entryId && it.status == "active" && it.title == title && it.type in setOf("agenda", "task") && changedEntry(it) == it
+    }?.copy(startAt = originalStart, endAt = originalEnd)
 }
 
 private fun Long.asScheduleTime() = Instant.ofEpochMilli(this).atOffset(ZoneOffset.UTC).toString()
@@ -65,7 +130,7 @@ private fun Long.asScheduleTime() = Instant.ofEpochMilli(this).atOffset(ZoneOffs
 internal fun personalReminderRun(
     profile: String, findingId: String, title: String, at: Instant, now: Instant,
 ): PersonalFabricRun {
-    require(!at.isBefore(now.minusSeconds(60))) { "请选择之后的提醒时间" }
+    require(at.toEpochMilli() > now.toEpochMilli()) { "请选择之后的提醒时间" }
     val id = personalRunId(profile, findingId, "REMINDER", at.toString(), title)
     return PersonalFabricRun(id, profile, findingId, "REMINDER", title, at.toEpochMilli(),
         null, null, null, null, now.toEpochMilli())
@@ -75,7 +140,7 @@ internal fun personalRescheduleRun(
     profile: String, findingId: String, entry: AssistantEntry, start: Instant, end: Instant, now: Instant,
 ): PersonalFabricRun {
     require(entry.status == "active" && entry.type in setOf("agenda", "task") &&
-        start >= now && end > start) { "请选择尚未完成的本机计划和有效时段" }
+        start.toEpochMilli() > now.toEpochMilli() && end > start) { "请选择尚未完成的本机计划和有效时段" }
     val id = personalRunId(profile, findingId, "RESCHEDULE", entry.id, entry.startAt.orEmpty(),
         entry.endAt.orEmpty(), start.toString(), end.toString())
     return PersonalFabricRun(id, profile, findingId, "RESCHEDULE", entry.title, start.toEpochMilli(),
@@ -86,11 +151,12 @@ internal fun personalBridgeRun(profile: String, eventId: String, requestId: Stri
     PersonalFabricRun(requestId, profile, eventId, "BRIDGE_PREVIEW", filename, now.toEpochMilli(), null,
         null, null, null, now.toEpochMilli(), "BRIDGE_QUEUED", now.toEpochMilli())
 
-internal fun PersonalFabricRun.bridgeProgress(taskId: String, status: BridgeStatus, at: Instant) = copy(
-    entryId = taskId,
-    status = "BRIDGE_" + status.name,
-    receiptAt = if (status == BridgeStatus.VERIFIED) at.toEpochMilli() else null,
-)
+internal fun PersonalFabricRun.bridgeProgress(taskId: String, status: BridgeStatus, at: Instant): PersonalFabricRun =
+    if (phase == FabricActionPhase.VERIFIED || phase == FabricActionPhase.CANCELLED) this else copy(
+        entryId = taskId,
+        status = "BRIDGE_" + status.name,
+        receiptAt = if (status == BridgeStatus.VERIFIED) at.toEpochMilli() else null,
+    )
 
 private fun personalRunId(vararg fields: String): String =
     UUID.nameUUIDFromBytes(fields.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8)).toString()
@@ -120,8 +186,12 @@ interface PersonalFabricDao {
     suspend fun purge(profile: String)
 
     @Query("""UPDATE fabric_personal_runs SET status = 'CANCELLED' WHERE profile = :profile
-        AND findingId IN (:findings) AND status IN ('WAITING_APPROVAL', 'SCHEDULED', 'PERMISSION_REQUIRED')""")
+        AND findingId IN (:findings) AND status IN ('WAITING_APPROVAL', 'AUTHORIZED', 'SCHEDULED', 'PERMISSION_REQUIRED')""")
     suspend fun invalidate(profile: String, findings: List<String>)
+
+    @Query("""UPDATE fabric_personal_runs SET status = :status WHERE profile = :profile
+        AND findingId = :findingId AND status IN ('WAITING_APPROVAL', 'PERMISSION_REQUIRED')""")
+    suspend fun closeUnapproved(profile: String, findingId: String, status: String)
 }
 
 internal fun createPersonalFabricTable(db: SupportSQLiteDatabase) {
@@ -149,6 +219,7 @@ internal class PersonalFabric(context: Context) {
     private val dao = database.personalFabricDao()
     private val assistant = sync.assistantDao
     private val notifications = app.getSystemService(NotificationManager::class.java)
+    private val workManager get() = WorkManager.getInstance(app)
 
     fun runs(profile: String) = dao.observe(profile)
 
@@ -160,7 +231,7 @@ internal class PersonalFabric(context: Context) {
     ): PersonalFabricRun = propose(personalRescheduleRun(profile, findingId, entry, start, end, Instant.now()))
 
     private suspend fun propose(run: PersonalFabricRun): PersonalFabricRun = database.withTransaction {
-        require(database.lifeTwinDao().record(run.profile, "prediction", run.findingId) != null) {
+        require(isActiveProfile(run.profile) && planBlock(run, approving = true) == null) {
             "方案依据已有变化，请刷新后重新核对"
         }
         personalCapability(app, run)
@@ -168,106 +239,187 @@ internal class PersonalFabric(context: Context) {
         requireNotNull(dao.find(run.id))
     }
 
-    suspend fun approve(run: PersonalFabricRun) {
-        val scheduled = database.withTransaction {
-            val current = dao.find(run.id) ?: return@withTransaction null
-            if (current.profile != run.profile || current.status !in setOf("WAITING_APPROVAL", "PERMISSION_REQUIRED"))
-                return@withTransaction null
+    suspend fun approve(run: PersonalFabricRun) = execution.withLock {
+        val authorized = database.withTransaction {
+            val current = dao.find(run.id)?.takeIf { it.profile == run.profile && it.canApprove }
+                ?: return@withTransaction null
+            if (!isActiveProfile(current.profile)) return@withTransaction null
+            val block = planBlock(current, approving = true)
             val now = System.currentTimeMillis()
-            if (current.status == "WAITING_APPROVAL" && now > current.approvalDeadline) {
-                dao.save(current.copy(status = "PLAN_CHANGED"))
+            val phase = current.approvalPhase(now, block)
+            if (phase != FabricActionPhase.AUTHORIZED) {
+                dao.save(current.copy(status = phase.name))
                 return@withTransaction null
             }
-            val effect = personalCapability(app, current)
-            if (effect == "local.life.reminder@1") {
-                val status = if (notificationAllowed()) "SCHEDULED" else "PERMISSION_REQUIRED"
-                val updated = current.copy(status = status, approvedAt = now)
-                dao.save(updated)
-                return@withTransaction updated.takeIf { status == "SCHEDULED" }
+            when (personalCapability(app, current)) {
+                "local.life.reminder@1" -> {
+                    if (!notificationAllowed()) {
+                        dao.save(current.copy(status = "PERMISSION_REQUIRED", approvedAt = null))
+                        return@withTransaction null
+                    }
+                    current.copy(status = FabricActionPhase.AUTHORIZED.name, approvedAt = now).also { dao.save(it) }
+                }
+                "local.life.reschedule@1" -> {
+                    val entry = current.entryId?.let { assistant.find(it) }
+                    if (entry == null || !current.matchesOriginal(entry)) {
+                        dao.save(current.copy(status = FabricActionPhase.PLAN_CHANGED.name))
+                    } else {
+                        assistant.save(current.changedEntry(entry))
+                        dao.save(current.copy(status = FabricActionPhase.VERIFIED.name, approvedAt = now, receiptAt = now))
+                    }
+                    null
+                }
+                else -> error("不支持的私人审批动作")
             }
-            check(effect == "local.life.reschedule@1")
-            val entry = current.entryId?.let { assistant.find(it) }
-            if (entry == null || !current.matchesOriginal(entry) || current.targetAt < now) {
-                dao.save(current.copy(status = "PLAN_CHANGED"))
-                return@withTransaction null
-            }
-            assistant.save(current.changedEntry(entry))
-            dao.save(current.copy(status = "EXECUTED", approvedAt = now, receiptAt = now))
-            null
         }
-        scheduled?.let(::enqueue)
+        if (authorized != null) enqueue(authorized)
     }
 
-    suspend fun resume(profile: String) {
-        dao.list(profile).filter { it.status == "SCHEDULED" }.forEach(::enqueue)
+    suspend fun resume(profile: String) = execution.withLock {
+        if (!isActiveProfile(profile)) return@withLock
+        val pending = database.withTransaction {
+            dao.list(profile).filter { run ->
+                when {
+                    run.effect == "BRIDGE_PREVIEW" -> false
+                    run.phase == FabricActionPhase.DISPATCHED -> {
+                        reconcile(run)
+                        false
+                    }
+                    run.canApprove && System.currentTimeMillis() >= run.approvalDeadline -> {
+                        dao.save(run.copy(status = FabricActionPhase.EXPIRED.name))
+                        false
+                    }
+                    run.phase in scheduledPhases -> {
+                        val phase = dispatchPhase(run)
+                        if (phase in setOf(FabricActionPhase.SCHEDULED, FabricActionPhase.DISPATCHED)) true
+                        else {
+                            dao.save(run.copy(status = phase.name))
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+        }
+        pending.forEach { enqueue(it) }
     }
 
-    suspend fun cancel(run: PersonalFabricRun) {
+    suspend fun cancel(run: PersonalFabricRun) = execution.withLock {
         val cancelled = database.withTransaction {
-            val current = dao.find(run.id) ?: return@withTransaction false
-            if (current.profile != run.profile || current.status == "CANCELLED") return@withTransaction false
-            if (current.status == "EXECUTED") {
-                if (current.effect != "RESCHEDULE") return@withTransaction false
-                val entry = current.entryId?.let { assistant.find(it) }
-                if (entry == null || entry.status != "active" || entry.title != current.title ||
-                    current.changedEntry(entry) != entry) {
-                    dao.save(current.copy(status = "PLAN_CHANGED"))
+            val current = dao.find(run.id)?.takeIf { it.profile == run.profile } ?: return@withTransaction false
+            if (!isActiveProfile(current.profile)) return@withTransaction false
+            val phase = if (current.canUndo) {
+                val restored = current.entryId?.let { assistant.find(it) }?.let(current::restoreEntry)
+                if (restored == null) {
+                    dao.save(current.copy(status = FabricActionPhase.PLAN_CHANGED.name))
                     return@withTransaction false
                 }
-                assistant.save(entry.copy(startAt = current.originalStart, endAt = current.originalEnd))
+                assistant.save(restored)
+                FabricActionPhase.REVERTED
+            } else {
+                if (!current.canCancel) return@withTransaction false
+                FabricActionPhase.CANCELLED
             }
-            dao.save(current.copy(status = "CANCELLED"))
+            dao.save(current.copy(status = phase.name))
             true
         }
-        if (cancelled) clearWork(run.id)
+        if (cancelled && run.effect == "REMINDER") clearWork(run.id)
     }
 
-    suspend fun purge(profile: String) {
+    suspend fun purge(profile: String) = execution.withLock {
         val runs = database.withTransaction {
             val current = dao.list(profile)
             dao.purge(profile)
             current
         }
-        runs.forEach { clearWork(it.id) }
+        runs.filter { it.effect == "REMINDER" }.forEach { clearWork(it.id) }
     }
 
-    private fun enqueue(run: PersonalFabricRun) {
+    private suspend fun enqueue(run: PersonalFabricRun) {
         val delay = (run.targetAt - System.currentTimeMillis()).coerceAtLeast(0)
         val request = OneTimeWorkRequestBuilder<PersonalFabricReminderWorker>()
             .setInitialDelay(delay, TimeUnit.MILLISECONDS).setInputData(workDataOf("run" to run.id)).build()
-        WorkManager.getInstance(app).enqueueUniqueWork("fabric-personal-${run.id}", ExistingWorkPolicy.KEEP, request)
+        val phase = try {
+            workManager.enqueueUniqueWork("fabric-personal-${run.id}", ExistingWorkPolicy.KEEP, request).await()
+            FabricActionPhase.SCHEDULED
+        } catch (_: IllegalStateException) {
+            FabricActionPhase.FAILED
+        }
+        database.withTransaction {
+            val current = dao.find(run.id) ?: return@withTransaction
+            if (current.phase in scheduledPhases) dao.save(current.copy(status = phase.name))
+        }
     }
 
     private fun clearWork(id: String) {
-        WorkManager.getInstance(app).cancelUniqueWork("fabric-personal-$id")
+        workManager.cancelUniqueWork("fabric-personal-$id")
         notifications.cancel(id, 0)
     }
+
+    private fun isActiveProfile(profile: String) = lifeTwinProfile(sync.sessions.load()) == profile
+
+    private suspend fun planBlock(run: PersonalFabricRun, approving: Boolean) =
+        sync.lifeTwin(run.profile).fabricPlanBlock(run.findingId, approving)
 
     private fun notificationAllowed() = notifications.areNotificationsEnabled() &&
         notifications.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 
-    internal suspend fun postReminder(id: String) = database.withTransaction {
-        val run = dao.find(id) ?: return@withTransaction
-        if (run.status != "SCHEDULED" || run.effect != "REMINDER") return@withTransaction
-        notifications.createNotificationChannel(NotificationChannel(CHANNEL, "生活孪生提醒", NotificationManager.IMPORTANCE_DEFAULT))
-        if (!notificationAllowed()) {
-            dao.save(run.copy(status = "PERMISSION_REQUIRED"))
-            return@withTransaction
-        }
-        val notice = Notification.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("生活孪生提醒").setContentText(run.title).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setOnlyAlertOnce(true).setAutoCancel(true).build()
-        notifications.notify(id, 0, notice)
-        dao.save(run.copy(status = "EXECUTED", receiptAt = System.currentTimeMillis()))
+    private suspend fun dispatchPhase(run: PersonalFabricRun): FabricActionPhase {
+        val block = planBlock(run, approving = false)
+        return run.reminderDispatchPhase(System.currentTimeMillis(), block, notificationAllowed())
     }
 
-    companion object { private const val CHANNEL = "fabric.personal.reminders" }
+    private suspend fun reconcile(run: PersonalFabricRun) {
+        val observed = notifications.activeNotifications.firstOrNull { it.tag == run.id && it.id == 0 }
+        dao.save(run.reconcileReminder(observed?.postTime))
+    }
+
+    internal suspend fun postReminder(id: String): Boolean = execution.withLock {
+        val phase = database.withTransaction {
+            val run = dao.find(id)?.takeIf { it.effect == "REMINDER" && isActiveProfile(it.profile) }
+                ?: return@withTransaction null
+            if (run.phase == FabricActionPhase.DISPATCHED) {
+                reconcile(run)
+                return@withTransaction null
+            }
+            if (run.phase !in scheduledPhases) return@withTransaction null
+            dispatchPhase(run).also { result ->
+                dao.save(run.copy(status = result.name))
+            }
+        }
+        if (phase != FabricActionPhase.DISPATCHED) return@withLock phase != FabricActionPhase.SCHEDULED
+        database.withTransaction {
+            val run = dao.find(id)?.takeIf { it.phase == FabricActionPhase.DISPATCHED } ?: return@withTransaction true
+            val currentPhase = if (isActiveProfile(run.profile)) dispatchPhase(run) else FabricActionPhase.CANCELLED
+            if (currentPhase != FabricActionPhase.DISPATCHED) {
+                dao.save(run.copy(status = currentPhase.name))
+                return@withTransaction currentPhase != FabricActionPhase.SCHEDULED
+            }
+            val completed = try {
+                notifications.createNotificationChannel(NotificationChannel(CHANNEL, "生活孪生提醒", NotificationManager.IMPORTANCE_DEFAULT))
+                val notice = Notification.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_launcher)
+                    .setContentTitle("生活孪生提醒").setContentText(run.title).setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setOnlyAlertOnce(true).setAutoCancel(true).build()
+                notifications.notify(id, 0, notice)
+                run.copy(status = FabricActionPhase.ACKNOWLEDGED.name, receiptAt = System.currentTimeMillis())
+            } catch (_: SecurityException) {
+                run.copy(status = FabricActionPhase.FAILED.name)
+            }
+            dao.save(completed)
+            true
+        }
+    }
+
+    companion object {
+        private const val CHANNEL = "fabric.personal.reminders"
+        private val execution = Mutex()
+        private val scheduledPhases = setOf(FabricActionPhase.AUTHORIZED, FabricActionPhase.SCHEDULED)
+    }
 }
 
 class PersonalFabricReminderWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val id = inputData.getString("run") ?: return Result.failure()
-        PersonalFabric(applicationContext).postReminder(id)
-        return Result.success()
+        return if (PersonalFabric(applicationContext).postReminder(id)) Result.success() else Result.retry()
     }
 }

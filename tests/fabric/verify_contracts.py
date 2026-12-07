@@ -222,6 +222,29 @@ def reject(name, flow, validate):
         raise AssertionError(f"invalid fixture accepted: {name}")
 
 
+def check_action_states():
+    action_check = validator(ROOT / "action-state.schema.json")
+    android_source = ROOT.parents[1] / "android/app/src/main/java/com/yilian/orchestra/PersonalFabric.kt"
+    source = android_source.read_text(encoding="utf-8")
+
+    def enum_values(name):
+        body, = findall(rf"enum class {name}\s*\{{([^}}]+)\}}", source)
+        return {value.strip() for value in body.split(",") if value.strip()}
+
+    properties = action_check.schema["properties"]
+    require(enum_values("FabricActionPhase") == set(properties["phase"]["enum"]), "Android action phases differ")
+    require(enum_values("PersonalFabricReceiptKind") == set(properties["receipt_kind"]["enum"]) - {"DEVICE_OBSERVED"},
+            "Android personal receipt types differ")
+    for phase, receipt in (("ACKNOWLEDGED", "SYSTEM_ACCEPTED"), ("VERIFIED", "LOCAL_STATE_VERIFIED"),
+                           ("VERIFIED", "BRIDGE_ARTIFACT_VERIFIED"), ("VERIFIED", "DEVICE_OBSERVED"),
+                           ("REVERTED", "LOCAL_STATE_VERIFIED"), ("PLAN_CHANGED", "LOCAL_STATE_VERIFIED")):
+        action_check.validate({"phase": phase, "receipt_kind": receipt})
+    reject("system acceptance marked verified", {"phase": "VERIFIED", "receipt_kind": "SYSTEM_ACCEPTED"}, action_check.validate)
+    reject("bridge artifact claimed while scheduled", {"phase": "SCHEDULED", "receipt_kind": "BRIDGE_ARTIFACT_VERIFIED"},
+           action_check.validate)
+    print("PASS shared action states and receipts")
+
+
 def main():
     api_path = ROOT / "api-draft.openapi.json"
     api = load(api_path)
@@ -231,6 +254,7 @@ def main():
     declared = {(method.upper(), path) for path, methods in api["paths"].items() for method in methods}
     require(documented == declared and len(declared) == 17, "SDD and OpenAPI operation lists differ")
     print(f"PASS OpenAPI with {len(declared)} documented operations")
+    check_action_states()
 
     workflow_check = validator(ROOT / "workflow.schema.json")
     wire_check = validator(ROOT / "node-message.schema.json")

@@ -28,6 +28,8 @@ internal fun LifeFeedbackKind.displayName() = when (this) {
     LifeFeedbackKind.NOT_USEFUL -> "本人表示帮助不大"
     LifeFeedbackKind.OUTCOME_CONFIRMED -> "本人确认达成"
     LifeFeedbackKind.OUTCOME_MISSED -> "本人确认未达成"
+    LifeFeedbackKind.BAD_TIMING -> "本人表示时间不合适"
+    LifeFeedbackKind.NOT_APPLICABLE -> "本人表示建议不适用"
 }
 
 @Composable
@@ -35,15 +37,22 @@ internal fun LifeFindingCard(
     finding: LifePrediction,
     allEvents: List<LifeEvent>,
     busy: Boolean,
+    onViewed: () -> Unit,
+    onUnsuitable: (LifeFeedbackKind) -> Unit,
+    stopKind: () -> Unit,
     choose: (LifePredictionOption) -> Unit,
 ) {
     var expanded by remember(finding.id) { mutableStateOf(false) }
     Panel {
         SectionTitle(finding.title)
         Text(finding.explanation)
-        Hint(finding.domains.joinToString(" · ") { it.label } + " · " + finding.sampleCount + " 条样本")
+        Hint(finding.classification.label + " · " +
+            finding.domains.joinToString(" · ") { it.label } + " · " + finding.sampleCount + " 条证据")
         Hint(finding.uncertainty)
-        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起依据与方案" else "查看依据与方案") }
+        TextButton(onClick = {
+            expanded = !expanded
+            if (expanded) onViewed()
+        }) { Text(if (expanded) "收起依据与方案" else "查看依据与方案") }
         if (expanded) {
             Hint(lifeDate(finding.windowStart) + " 至 " + lifeDate(finding.windowEnd) + " · " + finding.modelVersion)
             finding.conditions.forEach { Hint(it) }
@@ -58,6 +67,11 @@ internal fun LifeFindingCard(
                     option.at?.let { Hint(lifeDate(it)) }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { onUnsuitable(LifeFeedbackKind.BAD_TIMING) }, enabled = !busy) { Text("时间不合适") }
+                TextButton(onClick = { onUnsuitable(LifeFeedbackKind.NOT_APPLICABLE) }, enabled = !busy) { Text("不符合情况") }
+            }
+            TextButton(onClick = stopKind, enabled = !busy) { Text("停用此类建议") }
         }
     }
 }
@@ -102,7 +116,9 @@ internal fun LifeBaselineCard(baseline: RoutineBaseline) {
     Panel {
         SectionTitle(baseline.maturity.label)
         Hint(baseline.eventType.displayLifeType() + " · " + baseline.group + " · " + baseline.sampleCount + " 条样本")
-        Hint("覆盖 " + baseline.observedDays + " / " + baseline.windowDays + " 天 · " + baseline.uncertainty)
+        Hint("独立观察 " + baseline.observedDays + " 天 · 有效权重 " + number(baseline.effectiveSamples))
+        if (baseline.coverageKnown) Hint("成功观测覆盖 " + number(baseline.completeness * 100) + "%")
+        Hint(baseline.uncertainty)
         baseline.typicalMinute?.median?.toInt()?.let { total ->
             Hint("典型开始时间 " + String.format(Locale.SIMPLIFIED_CHINESE, "%02d:%02d", total / 60, total % 60))
         }
@@ -175,40 +191,48 @@ internal fun LifeRunCard(
         Hint(effect + " · " +
             lifeDate(Instant.ofEpochMilli(run.targetAt)))
         run.endAt?.let { Hint("结束 " + lifeDate(Instant.ofEpochMilli(it))) }
-        Hint(when (run.status) {
-            "WAITING_APPROVAL" -> "等待本人批准"
-            "SCHEDULED" -> "交由系统调度，实际发送时间由系统决定"
-            "EXECUTED" -> "操作已执行"
-            "CANCELLED" -> "已取消"
-            "REVERTED" -> "已撤销"
+        val bridgeLabel = BridgeStatus.entries.firstOrNull { "BRIDGE_" + it.name == run.status }?.label
+        Hint(bridgeLabel ?: when (run.status) {
             "PERMISSION_REQUIRED" -> "等待通知授权"
-            "PLAN_CHANGED" -> "原计划有变动，需重新核对"
-            "EXPIRED" -> "批准期限已到"
             "BRIDGE_QUEUED" -> "查找已在本机排队"
-            else -> BridgeStatus.entries.firstOrNull { "BRIDGE_" + it.name == run.status }?.label ?: run.status
-        })
-        run.receiptAt?.let {
-            val receipt = when (run.effect) {
-                "REMINDER" -> "系统通知调用回执"
-                "BRIDGE_PREVIEW" -> "涟桥已验证 PNG 回执"
-                else -> "计划写入回执"
+            else -> when (run.phase) {
+                FabricActionPhase.CREATED -> "已创建"
+                FabricActionPhase.WAITING_APPROVAL -> "等待本人批准"
+                FabricActionPhase.AUTHORIZED -> "已授权"
+                FabricActionPhase.SCHEDULED -> "交由系统调度，实际发送时间由系统决定"
+                FabricActionPhase.DISPATCHED -> "已提交系统，等待核对"
+                FabricActionPhase.ACKNOWLEDGED -> "系统已接受通知请求"
+                FabricActionPhase.VERIFIED -> "本机计划已写入并核对"
+                FabricActionPhase.CANCELLED -> "已取消"
+                FabricActionPhase.REVERTED -> "已撤销"
+                FabricActionPhase.PLAN_CHANGED -> "原计划或依据有变动，需重新核对"
+                FabricActionPhase.EXPIRED -> "操作时段已过期"
+                FabricActionPhase.FAILED -> "无法完成操作，请核对设备和权限"
+                FabricActionPhase.UNKNOWN -> "结果待核对"
             }
-            Hint("$receipt " + lifeDate(Instant.ofEpochMilli(it)))
+        })
+        val receipt = when (run.receiptKind) {
+            PersonalFabricReceiptKind.SYSTEM_ACCEPTED -> "系统已接受通知"
+            PersonalFabricReceiptKind.BRIDGE_ARTIFACT_VERIFIED -> "涟桥已验证 PNG 回执"
+            PersonalFabricReceiptKind.LOCAL_STATE_VERIFIED -> "本机计划写入回执"
+            null -> null
         }
-        if (run.status in setOf("WAITING_APPROVAL", "SCHEDULED", "PERMISSION_REQUIRED") ||
-            run.status == "EXECUTED" && run.effect == "RESCHEDULE"
-        ) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (receipt != null && run.receiptAt != null)
+            Hint("$receipt " + lifeDate(Instant.ofEpochMilli(run.receiptAt)))
+        if (run.canApprove || run.canCancel || run.canUndo) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (run.status == "PERMISSION_REQUIRED") TextButton(onClick = askPermission, enabled = !busy) { Text("开启通知") }
-            if (run.status in setOf("WAITING_APPROVAL", "PERMISSION_REQUIRED")) {
+            if (run.canApprove) {
                 Button(onClick = approve, enabled = !busy) { Text("核对并批准") }
             }
-            TextButton(onClick = cancel, enabled = !busy) { Text(if (run.status == "EXECUTED") "撤销改期" else "取消") }
+            if (run.canCancel || run.canUndo) TextButton(onClick = cancel, enabled = !busy) {
+                Text(if (run.canUndo) "撤销改期" else "取消")
+            }
         }
     }
 }
 
 internal fun runCanReportOutcome(runs: List<PersonalFabricRun>, finding: LifePrediction): Boolean =
-    runs.any { it.findingId == finding.id && it.status == "EXECUTED" }
+    runs.any { it.findingId == finding.id && it.canReportOutcome }
 
 @Composable
 internal fun LifeModuleLinks(open: (LifeDestination) -> Unit) {

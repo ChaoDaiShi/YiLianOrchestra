@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { request } from './api'
 import { readIdentity } from './identity'
-import { readTwin, recordKnowledge, removeEvent, saveTwin, twinActor } from './lifeTwin'
+import { recordKnowledge, removeEvent, twinActor } from './lifeTwin'
+import { updateStoredTwin } from './lifeTwinStore'
 
 const emit = defineEmits<{ back: [] }>()
 defineProps<{ twinBack?: boolean }>()
@@ -81,24 +82,24 @@ const exercise = computed(() => selected.value?.interactive_spec)
 const studyItem = computed(() => selected.value ? `${selected.value.id}@${selected.value.version.revision}` : '')
 const studyStatus = computed(() => study.value[studyItem.value] ?? 'unknown')
 
-function setStudy(status: StudyStatus) {
+async function setStudy(status: StudyStatus) {
   if (!studyItem.value || !selected.value) return
   study.value[studyItem.value] = status
   localStorage.setItem(studyKey, JSON.stringify(study.value))
   twinNotice.value = ''
-  const actor = twinActor()
-  let current = readTwin(localStorage, actor)
-  if (!current.consent.learning_feedback) return
+  const item = selected.value
+  const reference = studyItem.value
+  const at = new Date().toISOString()
   try {
-    if (status === 'unknown') {
+    await updateStoredTwin(twinActor(), current => {
+      if (!current.consent.learning_feedback) return current
+      if (status !== 'unknown') return recordKnowledge(current, reference, item.title, status, at)
       for (const event of current.events.filter(event =>
-        event.sourceType === 'learning_feedback' && event.sourceReference === studyItem.value)) {
+        event.sourceType === 'learning_feedback' && event.sourceReference === reference)) {
         current = removeEvent(current, event.id)
       }
-      saveTwin(localStorage, actor, current)
-    } else {
-      saveTwin(localStorage, actor, recordKnowledge(current, studyItem.value, selected.value.title, status, new Date().toISOString()))
-    }
+      return current
+    })
   } catch {
     twinNotice.value = '当前浏览器未能更新生活孪生中的学习反馈。'
   }
