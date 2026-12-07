@@ -4,6 +4,11 @@ services:
       FABRIC_AMAP_KEY_FILE: /run/secrets/fabric_amap
     secrets:
       - fabric_amap
+  worker:
+    environment:
+      FABRIC_AMAP_KEY_FILE: /run/secrets/fabric_amap
+    secrets:
+      - fabric_amap
 secrets:
   fabric_amap:
     file: ../.local/amap.key

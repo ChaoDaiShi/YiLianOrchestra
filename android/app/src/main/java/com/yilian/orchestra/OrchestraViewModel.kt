@@ -37,6 +37,20 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
     val state = mutableState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            sync.sessions.state.collect { session ->
+                mutableState.update { previous ->
+                    if (previous.session?.userId == session?.userId) previous.copy(session = session)
+                    else previous.copy(
+                        session = session,
+                        detail = null,
+                        goals = emptyList(),
+                        commands = emptyList(),
+                        message = if (session == null) SESSION_EXPIRED_MESSAGE else previous.message,
+                    )
+                }
+            }
+        }
         viewModelScope.launch { local.drafts().collect { drafts -> mutableState.update { it.copy(drafts = drafts) } } }
         viewModelScope.launch {
             local.schedule().collect { schedule -> mutableState.update { it.copy(busyWindow = schedule?.window) } }
@@ -61,13 +75,9 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun assistantSession(session: Session) {
-        mutableState.update { it.copy(session = session) }
-    }
-
-    internal fun adoptTaskBridgeSession(session: Session) {
+    internal fun adoptSession(session: Session) {
         val switched = state.value.session?.userId != session.userId
-        sync.sessions.save(session)
+        if (sync.sessions.load() != session) sync.sessions.save(session)
         mutableState.update {
             if (switched) it.copy(session = session, detail = null, goals = emptyList(), commands = emptyList())
             else it.copy(session = session)
@@ -86,12 +96,6 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearMessage() = mutableState.update { it.copy(message = null) }
-
-    fun startSession(name: String) = perform {
-        val session = sync.startSession(name.trim())
-        mutableState.update { it.copy(session = session) }
-        sync.refresh(session, null)
-    }
 
     fun refresh() = perform {
         val session = session()
@@ -226,13 +230,12 @@ class OrchestraViewModel(app: Application) : AndroidViewModel(app) {
                 action()
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: AccountAccessError) {
+                inform(error.message)
             } catch (error: ApiException) {
-                if (error.status == 401) {
-                    expireSession()
-                }
                 inform(
                     when (error.status) {
-                        401 -> "协作身份已失效，请重新设置。"
+                        401 -> error.detail.ifBlank { "凭据未获认可，请打开账号登录。" }
                         404 -> "找不到该目标，或邀请信息有误。"
                         else -> error.detail.ifBlank { "协作服务暂时不可用。" }
                     },

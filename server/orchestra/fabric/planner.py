@@ -72,7 +72,7 @@ def model_choice(url, model, intent, templates):
     return ident, inputs
 
 
-def suggest(intent, catalog):
+def suggest(intent, catalog, meter_model):
     templates = {}
     for (ident, version), document in sorted(catalog.items()):
         if document["authority"] == "shared" and ident != "travel.routes":
@@ -82,6 +82,7 @@ def suggest(intent, catalog):
     url, model = environ.get("FABRIC_OLLAMA_URL"), environ.get("FABRIC_OLLAMA_MODEL")
     source = "rules"
     if url and model:
+        meter_model()
         try:
             ident, proposed = model_choice(url, model, intent, templates)
             source = "model"

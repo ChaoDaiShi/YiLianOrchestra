@@ -67,7 +67,7 @@ interface FabricDao {
 internal class FabricDevice(private val context: Context) {
     private val app = context.applicationContext
     private val sync = OrchestraSync.get(app)
-    private val api = GoalApi(BuildConfig.API_URL)
+    private val api = sync.remote
     private val prefs = app.getSharedPreferences("fabric-device", Context.MODE_PRIVATE)
     internal val dao = sync.fabricDao
 
@@ -126,6 +126,11 @@ internal class FabricDevice(private val context: Context) {
         WorkManager.getInstance(app).enqueueUniqueWork("fabric-receipts-$profile", ExistingWorkPolicy.APPEND_OR_REPLACE, task)
     }
 
+    suspend fun resume(session: Session) {
+        val profile = sync.profile(session)
+        if (dao.waiting(profile).isNotEmpty()) schedule(profile)
+    }
+
     suspend fun flush(session: Session): Boolean = lock.withLock {
         for (row in dao.waiting(sync.profile(session))) {
             when (deliverPending { send(session, row) }) {
@@ -171,6 +176,11 @@ class FabricReceiptWorker(context: Context, parameters: WorkerParameters) : Coro
         val sync = OrchestraSync.get(applicationContext)
         val session = sync.sessions.load() ?: return Result.success()
         if (sync.profile(session) != inputData.getString("profile")) return Result.success()
-        return if (FabricDevice(applicationContext).flush(session)) Result.success() else Result.retry()
+        if (!sync.workerAllows(session)) return Result.success()
+        return try {
+            if (FabricDevice(applicationContext).flush(session)) Result.success() else Result.retry()
+        } catch (_: AccountAccessError) {
+            Result.success()
+        }
     }
 }

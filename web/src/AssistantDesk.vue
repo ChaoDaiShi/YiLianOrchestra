@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, ApiError, request, type Goal, type Session } from './api'
+import { authorizedFetch, readIdentity, responseData, saveIdentity } from './identity'
 import CinemaDecision from './CinemaDecision.vue'
 import type { CinemaCatalog } from './cinema'
 
@@ -16,8 +17,7 @@ type Invitation = { goal:Goal; schedule:Values; started?:boolean }
 type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string }
 type Run = { run_id:string; title:string; state:string; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
 type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase; cinema?:CinemaCatalog }
-const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[] }>()
-const sessionKey = 'yilian-orchestra-participant'
+const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; account:[] }>()
 function load<T>(key:string, fallback:T):T {
   const item = localStorage.getItem('yilian-assistant-'+key)
   try { return item ? JSON.parse(item) as T : fallback } catch { return fallback }
@@ -60,17 +60,12 @@ const uid = () => globalThis.crypto.randomUUID()
 function append(role:Message['role'], text:string, rest:Partial<Message> = {}) {
   history.value.push({id:uid(), role, text, ...rest})
 }
-function actor():Session|null {
-  try { return JSON.parse(sessionStorage.getItem(sessionKey) ?? localStorage.getItem(sessionKey) ?? 'null') as Session|null }
-  catch { return null }
-}
+const actor = readIdentity
 async function ensureActor() {
   const current = actor()
   if (current) return current
   const added = await api.createSession('助手用户')
-  sessionStorage.setItem(sessionKey, JSON.stringify(added))
-  localStorage.setItem(sessionKey, JSON.stringify(added))
-  return added
+  return saveIdentity(added)
 }
 function dateLine(value?:string) {
   if (!value) return ''
@@ -115,7 +110,10 @@ async function send(value = writing.value, useModel = false) {
   writing.value = ''
   await work(async () => {
     append('user', text)
-    const out = await request<Turn>('/assistant/turn',undefined,{text,draft:draft.value,now:now(),buffer:buffer.value,use_model:useModel})
+    const out = await responseData<Turn>(await authorizedFetch('/assistant/turn', {
+      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, draft: draft.value, now: now(), buffer: buffer.value, use_model: useModel }),
+    }, actor()))
     clearCards()
     draft.value=out.draft
     if (!out.draft) editing.value=null
@@ -317,6 +315,7 @@ function keydown(event:KeyboardEvent) {
         <button class="assistant-detail" type="button" @click="emit('taskbridge')">涟桥</button>
         <button class="assistant-detail" type="button" @click="emit('socialmirror')">言涟</button>
         <button class="assistant-detail" type="button" @click="emit('lifemodel')">个人模型</button>
+        <button class="assistant-detail" type="button" @click="emit('account')">账号</button>
         <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>
       </nav>
     </header>

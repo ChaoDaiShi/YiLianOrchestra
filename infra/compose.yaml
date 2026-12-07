@@ -1,4 +1,5 @@
 name: yilian-orchestra
+x-database-url: &database-url postgresql+psycopg://orchestra:orchestra-local@db:5432/orchestra
 services:
   db:
     image: postgres:17-alpine
@@ -15,15 +16,24 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+  migrate:
+    image: yilian-orchestra-api
+    command: ["/app/.venv/bin/python", "-m", "orchestra.migrations", "upgrade"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
   api:
     build:
       context: ..
       dockerfile: server/Dockerfile
     image: yilian-orchestra-api
     environment:
-      DATABASE_URL: postgresql+psycopg://orchestra:orchestra-local@db:5432/orchestra
+      DATABASE_URL: *database-url
       FABRIC_OLLAMA_URL: ${FABRIC_OLLAMA_URL:-}
       FABRIC_OLLAMA_MODEL: ${FABRIC_OLLAMA_MODEL:-}
+      ORCHESTRA_MODEL_DAILY_LIMIT: ${ORCHESTRA_MODEL_DAILY_LIMIT:-30}
       LIFEATLAS_LIBRARY_DB: /data/lifeatlas/library.sqlite3
       YINGLEXING_APP_ID: ${YINGLEXING_APP_ID:-}
       YINGLEXING_APP_SECRET: ${YINGLEXING_APP_SECRET:-}
@@ -32,8 +42,8 @@ services:
     ports:
       - "127.0.0.1:${ORCHESTRA_API_PORT:-8174}:8174"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8174/health', timeout=2).read()"]
       interval: 2s
@@ -44,7 +54,7 @@ services:
     command: ["/app/.venv/bin/python", "-m", "orchestra.fabric.worker"]
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+psycopg://orchestra:orchestra-local@db:5432/orchestra
+      DATABASE_URL: *database-url
     depends_on:
       api:
         condition: service_healthy

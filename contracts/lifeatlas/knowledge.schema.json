@@ -16,7 +16,11 @@
             "cinema",
             "traffic",
             "digital",
-            "public_service"
+            "public_service",
+            "home_life",
+            "learning_work",
+            "social",
+            "health"
           ],
           "title": "Topic",
           "type": "string"

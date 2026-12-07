@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -12,7 +13,33 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Session(val userId: String, val displayName: String, val token: String)
+data class Session(
+    val userId: String,
+    val displayName: String,
+    val token: String,
+    val sessionId: String? = null,
+    val expiresAt: Instant? = null,
+    val refreshToken: String? = null,
+    val refreshExpiresAt: Instant? = null,
+) {
+    val isAccount: Boolean get() = sessionId != null
+}
+
+internal data class AccountLogin(val session: Session, val recoveryCode: String?)
+internal const val SESSION_EXPIRED_MESSAGE = "协作会话已失效，请打开账号重新登录。"
+internal sealed class AccountAccessError(message: String) : IOException(message)
+internal class SessionExpired : AccountAccessError(SESSION_EXPIRED_MESSAGE)
+internal class SignInRequired : AccountAccessError("请打开账号登录后使用云端协作。")
+
+internal fun parseSession(value: JSONObject) = Session(
+    value.getString("user_id"),
+    value.getString("display_name"),
+    value.getString("token"),
+    value.optionalString("session_id"),
+    value.optionalString("expires_at")?.let(Instant::parse),
+    value.optionalString("refresh_token"),
+    value.optionalString("refresh_expires_at")?.let(Instant::parse),
+)
 
 enum class GoalStatus(val label: String) {
     CREATED("待提案"),
@@ -53,13 +80,40 @@ data class Goal(
 
 class ApiException(val status: Int, val detail: String) : IOException(detail)
 
-class GoalApi(private val endpoint: String) {
+class GoalApi(
+    private val endpoint: String,
+    private val credential: suspend (Session) -> Session = { it },
+    private val unauthorized: (Session) -> Unit = {},
+) {
     private data class PendingPost(val path: String, val body: String, val key: String)
     private var pendingPost: PendingPost? = null
 
     suspend fun createSession(displayName: String): Session {
         val response = post("/sessions", null, json("display_name" to displayName))
-        return Session(response.getString("user_id"), response.getString("display_name"), response.getString("token"))
+        return parseSession(response)
+    }
+
+    internal suspend fun allowTrial(): Boolean =
+        publicGet("/accounts/config").getBoolean("legacy_sessions_enabled")
+
+    internal suspend fun accountLogin(action: String, body: JSONObject, trial: Session? = null): AccountLogin {
+        val result = JSONObject(request("/accounts/$action", trial, body.toString(),
+            UUID.randomUUID().toString(), accountEntry = true))
+        return AccountLogin(parseSession(result), result.optionalString("recovery_code"))
+    }
+
+    internal suspend fun renew(refreshToken: String): Session = parseSession(
+        JSONObject(request("/accounts/refresh", null, json("refresh_token" to refreshToken).toString(),
+            UUID.randomUUID().toString())),
+    )
+
+    internal suspend fun revokeAccountSession(session: Session, id: String) {
+        request("/accounts/sessions/$id", session, method = "DELETE")
+    }
+
+    internal suspend fun removeAccount(session: Session, password: String) {
+        request("/accounts/me", session, json("password" to password, "confirm" to true).toString(),
+            UUID.randomUUID().toString(), method = "DELETE", accountEntry = true)
     }
 
     suspend fun snapshots(session: Session): List<JSONObject> =
@@ -71,12 +125,14 @@ class GoalApi(private val endpoint: String) {
     suspend fun deliver(session: Session, command: PendingCommand): JSONObject =
         JSONObject(request(command.path, session, command.payload, command.id))
 
-    internal suspend fun assistantTurn(body: JSONObject): JSONObject = JSONObject(request("/assistant/turn", null, body.toString(), UUID.randomUUID().toString()))
+    internal suspend fun assistantTurn(body: JSONObject, session: Session?): JSONObject =
+        JSONObject(request("/assistant/turn", session, body.toString(), UUID.randomUUID().toString()))
 
-    internal suspend fun publicGet(path: String): JSONObject = JSONObject(request(path, null))
+    internal suspend fun publicGet(path: String, session: Session? = null): JSONObject =
+        JSONObject(request(path, session))
 
-    internal suspend fun socialMirrorSuggestions(draft: String, goal: String): JSONObject =
-        post("/socialmirror/suggestions", null, json("draft" to draft, "goal" to goal, "consent" to true))
+    internal suspend fun socialMirrorSuggestions(draft: String, goal: String, session: Session?): JSONObject =
+        post("/socialmirror/suggestions", session, json("draft" to draft, "goal" to goal, "consent" to true))
 
     internal suspend fun fabricGet(session: Session, path: String): String = request(path, session)
     internal suspend fun fabricPost(session: Session, path: String, body: JSONObject, key: String): String =
@@ -84,7 +140,7 @@ class GoalApi(private val endpoint: String) {
 
     internal suspend fun pairTaskBridgeAccount(code: String): Session {
         val response = post("/taskbridge/account/pair", null, json("code" to code))
-        return Session(response.getString("user_id"), response.getString("display_name"), response.getString("token"))
+        return parseSession(response)
     }
 
     internal suspend fun taskBridgeArtifact(session: Session, id: String): ByteArray =
@@ -98,7 +154,11 @@ class GoalApi(private val endpoint: String) {
         session: Session?,
         body: String? = null,
         commandId: String? = null,
-    ): String = exchange(path, session, body, commandId) { it.bufferedReader(Charsets.UTF_8).readText() }
+        method: String = if (body == null) "GET" else "POST",
+        accountEntry: Boolean = false,
+    ): String = exchange(path, session, body, commandId, method = method, accountEntry = accountEntry) {
+        it.bufferedReader(Charsets.UTF_8).readText()
+    }
 
     private suspend fun <T> exchange(
         path: String,
@@ -106,19 +166,22 @@ class GoalApi(private val endpoint: String) {
         body: String? = null,
         commandId: String? = null,
         accept: String = "application/json",
+        method: String = if (body == null) "GET" else "POST",
+        accountEntry: Boolean = false,
         read: (InputStream) -> T,
-    ): T =
-        withContext(Dispatchers.IO) {
+    ): T {
+        val signed = session?.let { credential(it) }
+        return withContext(Dispatchers.IO) {
             if (endpoint.isBlank()) throw IOException("当前安装包未配置协作服务地址。")
             val connection = URI.create("${endpoint.trimEnd('/')}/v1$path").toURL().openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 12_000
                 connection.setRequestProperty("Accept", accept)
-                session?.let { connection.setRequestProperty("Authorization", "Bearer ${it.token}") }
+                connection.requestMethod = method
+                signed?.let { connection.setRequestProperty("Authorization", "Bearer ${it.token}") }
                 if (body != null) {
                     val key = commandId ?: sessionRequestKey(path, body)
-                    connection.requestMethod = "POST"
                     connection.setRequestProperty("Idempotency-Key", key)
                     connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     connection.doOutput = true
@@ -133,12 +196,21 @@ class GoalApi(private val endpoint: String) {
                     if (body != null && commandId == null && status in 400..499) pendingPost = null
                     val response = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     val detail = response?.let { runCatching { JSONObject(it).opt("detail") as? String }.getOrNull() }
+                    if (status == 401 && signed != null && !accountEntry) {
+                        if (!signed.isAccount) throw SignInRequired()
+                        unauthorized(signed)
+                        throw SessionExpired()
+                    }
+                    if (status == 401 && signed == null && path in setOf("/assistant/turn", "/socialmirror/suggestions")) {
+                        throw SignInRequired()
+                    }
                     throw ApiException(status, detail.orEmpty())
                 }
             } finally {
                 connection.disconnect()
             }
         }
+    }
 
     private fun sessionRequestKey(path: String, body: String): String {
         val current = pendingPost?.takeIf { it.path == path && it.body == body }

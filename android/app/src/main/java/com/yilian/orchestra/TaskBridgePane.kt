@@ -67,21 +67,19 @@ internal fun TaskBridgePane(
     sessionBusy: Boolean,
     share: TaskBridgeShare?,
     consumeShare: () -> Unit,
-    createSession: (String) -> Unit,
+    openAccount: () -> Unit,
     adoptSession: (Session) -> Unit,
-    expireSession: () -> Unit,
     submitLookup: (Session, String, BlendClue) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
-    val api = remember { TaskBridgeApi(GoalApi(BuildConfig.API_URL)) }
     val sync = remember(context) { OrchestraSync.get(context) }
+    val api = remember(sync) { TaskBridgeApi(sync.remote) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     var filename by rememberSaveable { mutableStateOf("") }
     var sizeText by rememberSaveable { mutableStateOf("") }
     var clueError by rememberSaveable { mutableStateOf<String?>(null) }
-    var displayName by rememberSaveable { mutableStateOf("") }
     var accountCode by rememberSaveable { mutableStateOf("") }
     var confirmSwitch by rememberSaveable { mutableStateOf(false) }
     var selectedDevice by rememberSaveable(session?.userId) { mutableStateOf<String?>(null) }
@@ -107,10 +105,6 @@ internal fun TaskBridgePane(
     val device = devices.firstOrNull { it.id == selectedDevice && !it.revoked }
 
     fun report(error: Exception): String {
-        if (error is ApiException && error.status == 401 && session != null) {
-            expireSession()
-            return "协作身份已失效。请接续另一端或设置身份。"
-        }
         return error.message?.takeIf { it.isNotBlank() } ?: "操作暂未完成，请刷新后重试。"
     }
 
@@ -205,11 +199,7 @@ internal fun TaskBridgePane(
                 }
                 accountPairing?.let { BridgeCode(it, "在另一端输入此码以接续当前身份", "复制接续码") }
                 if (session == null) {
-                    OutlinedTextField(displayName, { displayName = it }, Modifier.fillMaxWidth(),
-                        label = { Text("新协作身份名称") }, singleLine = true)
-                    Button(enabled = !sessionBusy && !working && displayName.isNotBlank(), onClick = {
-                        createSession(displayName)
-                    }) { Text("建立协作身份") }
+                    Button(enabled = !sessionBusy && !working, onClick = openAccount) { Text("打开账号") }
                 }
             }
         }

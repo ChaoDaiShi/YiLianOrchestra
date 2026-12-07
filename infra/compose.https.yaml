@@ -1,8 +1,30 @@
+x-database-url: &database-url postgresql+psycopg://orchestra:${ORCHESTRA_DB_PASSWORD:?Set ORCHESTRA_DB_PASSWORD in the private production env file}@db:5432/orchestra
 services:
+  db:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${ORCHESTRA_DB_PASSWORD:?Set ORCHESTRA_DB_PASSWORD in the private production env file}
+    ports: !reset []
+  migrate:
+    environment:
+      DATABASE_URL: *database-url
+  api:
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: *database-url
+      ORCHESTRA_MODE: production
+      ORCHESTRA_MODEL_DAILY_LIMIT: ${ORCHESTRA_MODEL_DAILY_LIMIT:-30}
+      FORWARDED_ALLOW_IPS: "*"
+    ports: !reset []
+  worker:
+    environment:
+      DATABASE_URL: *database-url
+      ORCHESTRA_MODE: production
   web:
+    restart: unless-stopped
     environment:
       ORCHESTRA_PUBLIC_HOST: ${ORCHESTRA_PUBLIC_HOST:?Set ORCHESTRA_PUBLIC_HOST to the configured public DNS name}
-    ports:
+    ports: !override
       - "80:80"
       - "443:443"
     volumes:

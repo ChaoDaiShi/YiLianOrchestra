@@ -7,7 +7,7 @@
 | 参数 | 含义 |
 | --- | --- |
 | `query` | 在标题、条目 ID、关键词和公开正文中搜索。标题命中优先于关键词和正文。 |
-| `topic` | `cinema` 影院、`traffic` 交通、`digital` 数字生活、`public_service` 公共服务。 |
+| `topic` | `cinema` 影院、`traffic` 交通、`digital` 数字生活、`public_service` 公共服务、`home_life` 居家生活与安全、`learning_work` 学习与工作、`social` 社交沟通、`health` 健康生活常识。 |
 | `region` | `CN` 为中国大陆，并包含 `global` 资料。下级地区代码同时匹配上级地区与全球资料。只查全球时传 `global`。 |
 
 正文含一句话解释 `summary`、`details`、`applies_when`、分步 `steps`、示例问答 `examples` 和可选练习 `interactive_spec`。当前练习使用 `single_choice`，`answer` 是从零开始的选项索引。
@@ -36,7 +36,21 @@ uv run --locked python -m orchestra.lifeatlas_registry withdraw traffic.pedestri
 
 编辑新条目和修订版使用 `draft --file <条目.json> --reason <修改说明>`。文件应为[种子文件](../../server/orchestra/lifeatlas_seeds.json)中单条对象的结构，修订号须高于同条目的已登记或随包发布版本。`history <id>` 显示版本列表，`inspect <id> <revision>` 显示保存的正文与状态。新版本发布时原已发布版本自动废止。维护者也可直接用 `deprecate <id> <revision> --reason <原因>` 或 `withdraw <id> <revision> --reason <原因>` 停用随包发布版本。公开查询不会退回到旧的已废止版本。
 
-随服务交付的低风险条目带官方来源核验记录，`reviewer` 为 `null`。高风险交通法规种子带已核验的官方出处，按 PID 保留为待人工审校状态。来源改变、无法核验或复核结论变化时，维护者可使已发布版本废止或撤回，复核到期由查询自动处理。
+随服务交付的低风险条目带官方来源核验记录，`reviewer` 为 `null`。高风险交通、居家消防和用药安全种子带已核验的官方出处，按 PID 保留为待人工审校状态。来源改变、无法核验或复核结论变化时，维护者可使已发布版本废止或撤回，复核到期由查询自动处理。[生活常识来源种子](../../server/orchestra/lifeatlas_daily_seeds.json)
+
+## 纠错与处理结果
+
+使用应用账号 Bearer 令牌访问 `GET /v1/lifeatlas/knowledge/{knowledge_id}/corrections`，返回当前账号对该条目提交的 `items`。`POST` 至同一路径提交纠错，请求头需带 `Idempotency-Key`。请求体填写实际阅读的 `revision`、`category`、`description` 及选填 `source_url`。`category` 为 `fact`、`source`、`scope` 或 `other`，说明为 1 至 1000 字符。相同账号使用同一请求标识及内容得到原纠错，改变内容返回 `409`。
+
+记录含 `id`、`knowledge_id`、提交字段、`status` 与 `submitted_at`。维护者处理后可读 `reviewer`、`reviewed_at`、`decision_reason` 和关联的 `resolution_revision`。纠错及处理说明仅作者与维护者可见。通过 Web 条目详情的「纠错与处理结果」可提交和查询，公共目录保持匿名可读。
+
+维护者使用同一个 `LIFEATLAS_LIBRARY_DB` 查看待办。核实后走既有 `draft`、`submit`、`approve`、`publish` 编辑流程，或对已发布条目执行 `withdraw` 或 `deprecate`。采纳纠错时登记实际发布的新版本，或已撤回、废止的原版本。未采纳时登记核查原因。
+
+```powershell
+uv run --locked python -m orchestra.lifeatlas_registry corrections --status pending
+uv run --locked python -m orchestra.lifeatlas_registry decide-correction $CorrectionId resolved --reviewer $ReviewName --reason $ReviewNotes --revision $ReleasedRevision
+uv run --locked python -m orchestra.lifeatlas_registry decide-correction $CorrectionId dismissed --reviewer $ReviewName --reason $ReviewNotes
+```
 
 ## 影院决策兼容接口
 

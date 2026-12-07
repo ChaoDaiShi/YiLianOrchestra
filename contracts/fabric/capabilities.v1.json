@@ -149,6 +149,7 @@
       "risk": "L0",
       "effect": "read",
       "grant": null,
+      "deprecated": true,
       "inputs": {
         "origin": {
           "type": "reference",
@@ -172,6 +173,20 @@
           "type": "object",
           "visibility": "shared"
         }
+      }
+    },
+    "cloud.travel.driving_route@1": {
+      "placement": "cloud",
+      "targets": ["cloud"],
+      "risk": "L0",
+      "effect": "read",
+      "grant": null,
+      "inputs": {
+        "origin": { "type": "reference", "visibility": "shared" },
+        "destination": { "type": "reference", "visibility": "shared" }
+      },
+      "outputs": {
+        "route": { "type": "object", "visibility": "shared" }
       }
     },
     "cloud.mobility.departure_time@1": {
@@ -290,7 +305,8 @@
         "receipt_ref": {
           "type": "reference",
           "visibility": "shared"
-        }
+        },
+        "kind": { "type": "text", "visibility": "shared" }
       }
     },
     "cloud.receipt.record@1": {
@@ -311,7 +327,8 @@
         "evidence_ref": {
           "type": "reference",
           "visibility": "shared"
-        }
+        },
+        "kind": { "type": "text", "visibility": "shared" }
       }
     },
     "cloud.travel.itinerary@1": {

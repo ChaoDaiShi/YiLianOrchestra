@@ -8,6 +8,7 @@ from . import capabilities
 
 TERMINAL = {"SUCCEEDED", "FAILED", "UNKNOWN", "SKIPPED", "CANCELLED"}
 INACTIVE = {"FAILED", "UNKNOWN", "SKIPPED", "CANCELLED"}
+LEGACY_DEPARTURE_DETAIL = "旧版出发提醒已停用。请用新版明确填写最晚到达时间、路程用时和缓冲时间。"
 
 
 class FabricError(ValueError):
@@ -76,6 +77,10 @@ def logical_key(run, node, subject, inputs):
     return digest([run["run_id"], node["id"], run["nodes"][node["id"]]["node_epoch"], subject, node["capability"], inputs])
 
 
+def legacy_departure(graph):
+    return graph["id"] == "mobility.departure" and graph["definition_version"] == 1
+
+
 def pending(run, node, actor, device, now):
     item = run["nodes"][node["id"]]
     if run["state"] in {"PAUSED", "CANCELLED", "REPAIR_PENDING"} or item.get("expires_at", "") <= iso(now):
@@ -83,6 +88,8 @@ def pending(run, node, actor, device, now):
     if item["status"] not in {"DISPATCHED", "ACKNOWLEDGED"} or actor not in item["subjects"]:
         return None
     old = item.get("dispatches", {}).get(actor)
+    if legacy_departure(run["graph"]) and not old:
+        return None
     if old and old["device_id"] != device:
         return None
     if actor in item.get("answers", {}):
@@ -135,6 +142,11 @@ def step(run, node, registry, definitions, now, incoming):
             return True
         item["status"] = "READY"
         record(run, "NODE_READY", node_id=ident)
+    if legacy_departure(run["graph"]) and (ident == "wait_time" or
+            ident == "remind" and status != "ACKNOWLEDGED"):
+        item.update(status="FAILED", detail=LEGACY_DEPARTURE_DETAIL)
+        record(run, "LEGACY_DEPARTURE_RETIRED", node_id=ident)
+        return True
     if kind == "branch":
         value = resolve(node["select"], run)
         outcome = next((case["name"] for case in node["cases"] if case["equals"] == value), node["default_case"])

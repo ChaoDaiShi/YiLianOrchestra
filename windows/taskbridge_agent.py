@@ -5,7 +5,9 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -18,10 +20,12 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
 
-from taskbridge import CommandError, find_candidates, render_preview
+from taskbridge import CommandError, find_candidates, render_preview, timeout_seconds
+from taskbridge_credentials import protect_token, unprotect_token
 
 
 ARTIFACT_LIMIT = 20 * 1024 * 1024
+AGENT_VERSION = "0.1.0"
 HEARTBEAT_INTERVAL = 15
 LEASE_SECONDS = 120
 MAX_DELIVERY_DELAY = 60
@@ -79,6 +83,32 @@ def save_json(path, payload):
     pending.replace(path)
 
 
+def load_agent_config(path):
+    config = load_json(path)
+    if "token" in config:
+        config["token_dpapi"] = protect_token(config.pop("token"))
+        save_json(path, config)
+    return config, unprotect_token(config["token_dpapi"])
+
+
+def discover_capabilities(blender):
+    version = None
+    try:
+        result = subprocess.run([blender, "--version"], capture_output=True, text=True,
+                                check=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    else:
+        match = re.search(r"^Blender (\d+\.\d+\.\d+)", result.stdout, re.MULTILINE)
+        if match:
+            version = match.group(1)
+    actions = ["blend.lookup"]
+    if version:
+        actions.append("blend.render.preview")
+    return {"platform": "windows", "agent_version": AGENT_VERSION,
+            "blender_version": version, "actions": actions}
+
+
 @contextmanager
 def agent_lock(config_path):
     import msvcrt
@@ -99,11 +129,12 @@ def task_endpoint(job):
 
 
 class Agent:
-    def __init__(self, api, directory, blender, outbox):
+    def __init__(self, api, directory, blender, outbox, *, render_timeout=None):
         self.api = api
         self.directory = directory
         self.blender = blender
         self.outbox = outbox
+        self.render_timeout = render_timeout
         self.deliveries = {}
 
     def record_path(self, job):
@@ -193,7 +224,7 @@ class Agent:
         try:
             selected = job["selected"]
             preview = render_preview(self.directory, Path(selected["path"]), job["frame"], self.blender,
-                                     expected=selected, cancelled=cancelled)
+                                     expected=selected, cancelled=cancelled, timeout=self.render_timeout)
             if preview["status"] != "succeeded":
                 log(f"{job['id']} {preview['detail']}")
                 raise CommandError(preview["code"], f"Blender 退出码 {preview['exit_code']}，没有可核验的预览。")
@@ -214,6 +245,7 @@ class Agent:
                 "ARTIFACT_TOO_LARGE": str(error),
                 "ARTIFACT_CHANGED": str(error),
                 "BLENDER_FAILED": str(error),
+                "BLENDER_TIMEOUT": str(error),
                 "PNG_UNVERIFIED": str(error),
             }
             payload["error"] = f"{error.code}：{details.get(error.code, 'Windows 无法完成预览。')}"
@@ -263,11 +295,13 @@ class Agent:
 
     def run(self, poll_interval, once):
         self.recover()
+        claim = {"capabilities": discover_capabilities(self.blender)}
         while True:
             try:
                 self.deliver_pending()
                 request_started = time.monotonic()
-                job = self.api.post("/worker/claim", {})["job"]
+                job = self.api.post("/worker/claim", claim)["job"]
+                claim = {}
                 if job and self.handle_job(job, request_started):
                     self.deliver_pending()
             except ApiError as error:
@@ -290,14 +324,17 @@ def pair_device(arguments):
     blender = shutil.which(arguments.blender)
     if blender is None:
         raise ValueError("找不到 Blender 可执行文件，请通过 --blender 指定。")
-    device = Client(arguments.api_url).post("/devices/pair", {"code": arguments.code, "name": arguments.name})
+    device = Client(arguments.api_url).post("/devices/pair", {
+        "code": arguments.code, "name": arguments.name, "capabilities": discover_capabilities(blender),
+    })
     save_json(arguments.config, {
         "api_url": arguments.api_url,
         "device_id": device["id"],
         "name": device["name"],
-        "token": device["token"],
+        "token_dpapi": protect_token(device["token"]),
         "directory": str(directory),
         "blender": str(Path(blender).resolve()),
+        "render_timeout": arguments.render_timeout,
     })
     print(json.dumps({"id": device["id"], "name": device["name"], "config": str(arguments.config)}))
 
@@ -311,11 +348,13 @@ def main():
     pair.add_argument("--name", required=True)
     pair.add_argument("--directory", type=Path, required=True)
     pair.add_argument("--blender", default="blender")
+    pair.add_argument("--render-timeout", type=timeout_seconds, metavar="SECONDS", help="保存预览超时时长。")
     pair.add_argument("--config", type=Path, default=default_config())
     run = commands.add_parser("run", help="保持在线，领取任务并提交回执。")
     run.add_argument("--config", type=Path, default=default_config())
     run.add_argument("--poll-interval", type=int, choices=range(1, 61), default=3, metavar="SECONDS")
     run.add_argument("--once", action="store_true", help="检查并处理一个任务后退出。")
+    run.add_argument("--render-timeout", type=timeout_seconds, metavar="SECONDS", help="覆盖此轮预览超时时长。")
     arguments = parser.parse_args()
 
     try:
@@ -323,10 +362,11 @@ def main():
             if arguments.command == "pair":
                 pair_device(arguments)
             else:
-                config = load_json(arguments.config)
+                config, token = load_agent_config(arguments.config)
                 outbox = arguments.config.with_suffix(".outbox") / str(UUID(config["device_id"]))
-                agent = Agent(Client(config["api_url"], config["token"]), Path(config["directory"]),
-                              config["blender"], outbox)
+                agent = Agent(Client(config["api_url"], token), Path(config["directory"]),
+                              config["blender"], outbox,
+                              render_timeout=arguments.render_timeout or config.get("render_timeout"))
                 log(f"{config['name']} 已启动，正在查询任务。")
                 agent.run(arguments.poll_interval, arguments.once)
     except KeyboardInterrupt:

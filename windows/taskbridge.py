@@ -8,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 
@@ -85,22 +86,33 @@ def png_dimensions(path):
     return (width, height) if width and height else None
 
 
-def run_blender(launch, cancelled):
+def run_blender(launch, cancelled, timeout=None):
+    deadline = monotonic() + timeout if timeout is not None else None
     with subprocess.Popen(launch, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           encoding="utf-8", errors="replace") as process:
         while True:
+            remaining = deadline - monotonic() if deadline is not None else None
             if cancelled is not None and cancelled.is_set():
+                failure = CommandError("LEASE_LOST", "任务租约已失效，已停止 Blender。")
+            elif remaining is not None and remaining <= 0:
+                failure = CommandError("BLENDER_TIMEOUT", f"Blender 预览超出 {timeout:g} 秒，已停止。")
+            else:
+                failure = None
+            if failure:
                 process.kill()
                 process.communicate()
-                raise CommandError("LEASE_LOST", "任务租约已失效，已停止 Blender。")
+                raise failure
+            wait = remaining
+            if cancelled is not None:
+                wait = min(0.5, remaining) if remaining is not None else 0.5
             try:
-                stdout, stderr = process.communicate(timeout=0.5 if cancelled is not None else None)
+                stdout, stderr = process.communicate(timeout=wait)
                 return process.returncode, stdout, stderr
             except subprocess.TimeoutExpired:
                 continue
 
 
-def render_preview(root, relative, frame, blender, *, expected=None, cancelled=None):
+def render_preview(root, relative, frame, blender, *, expected=None, cancelled=None, timeout=None):
     scene = selected_file(root, relative)
     if frame < 0:
         raise CommandError("INVALID_FRAME", "请输入非负整数帧号。")
@@ -121,7 +133,7 @@ def render_preview(root, relative, frame, blender, *, expected=None, cancelled=N
             "--use-extension", "1", "--render-frame", str(frame),
         ]
         try:
-            exit_code, stdout, stderr = run_blender(launch, cancelled)
+            exit_code, stdout, stderr = run_blender(launch, cancelled, timeout)
         except OSError as error:
             raise CommandError("BLENDER_START_FAILED", str(error)) from error
 
@@ -145,6 +157,13 @@ def render_preview(root, relative, frame, blender, *, expected=None, cancelled=N
         return {**receipt, "status": "succeeded", "output": artifact}
 
 
+def timeout_seconds(value):
+    seconds = int(value)
+    if seconds < 1:
+        raise argparse.ArgumentTypeError("超时必须为正整数秒数。")
+    return seconds
+
+
 def main():
     parser = argparse.ArgumentParser(description="在授权目录中查找 Blender 工程并原位渲染预览。")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -156,6 +175,7 @@ def main():
     render.add_argument("--file", type=Path, required=True)
     render.add_argument("--frame", type=int, required=True)
     render.add_argument("--blender", default="blender", help="Blender 可执行文件路径，默认从 PATH 查找。")
+    render.add_argument("--timeout", type=timeout_seconds, metavar="SECONDS", help="设置本次预览超时。")
     arguments = parser.parse_args()
 
     try:
@@ -165,7 +185,7 @@ def main():
         if arguments.command == "find":
             result = find_candidates(root, arguments.name)
         else:
-            result = render_preview(root, arguments.file, arguments.frame, arguments.blender)
+            result = render_preview(root, arguments.file, arguments.frame, arguments.blender, timeout=arguments.timeout)
     except CommandError as error:
         result = {"status": "failed", "code": error.code, "detail": str(error)}
     except OSError as error:

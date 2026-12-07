@@ -1,0 +1,7 @@
+// Only CI uses this init script to record the versions used by Android tests and the APK.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.dependencyLocking.lockAllConfigurations()
+        project.buildscript.configurations.classpath.resolutionStrategy.activateDependencyLocking()
+    }
+}

@@ -11,7 +11,14 @@
 | [persistence-design.sql](persistence-design.sql) | PostgreSQL 15 张表的设计草案 |
 | [examples](examples/) | 可运行的版本化工作流定义、路线子流程与设备消息验证数据 |
 
-新建出发提醒使用 `mobility.departure@2`。创建者明确提供最晚到达时间、预计路程分钟和预留缓冲，设备在计算出的出发时点接收提醒。已有运行继续使用创建时的定义版本。
+新建出发提醒使用 `mobility.departure@2`。创建者明确提供最晚到达时间、预计路程分钟和预留缓冲，设备在计算出的出发时点接收提醒。`mobility.departure@1` 保留历史记录和已确认派发的回执入口，停止启动及派发提醒。
+
+`spending.compare@2`、`travel.weekend@2` 和 `travel.routes@2` 使用 `cloud.travel.driving_route@1` 查询道路路线。起终点使用已明确共享的详细地址或 `纬度,经度`（高德 GCJ-02），服务端配置 `FABRIC_AMAP_KEY` 或 `FABRIC_AMAP_KEY_FILE` 后请求高德地图。
+
+- `route.status=available` 时提供 `mode`、`provider`、`source`、`fetched_at`、`distance_meters`、`distance_km`、`duration_min`、`basis` 和 `navigation`。预计车程基于查询时返回的规划路线。
+- `route.status=unavailable` 时提供 `reason`。消费仍按已提交的价格比较，行程标为待补路线。
+
+应用内的共同确认使用 `INTERNAL_CONFIRMATION`，人工履约记录使用 `USER_REPORTED` 并引用对应信号。提醒完成要求当前派发的 `DEVICE_OBSERVED`，结果事件记录对应的证据类别和标识。
 
 ## 定义与依赖
 

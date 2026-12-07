@@ -124,7 +124,11 @@ private fun OrchestraApp(
     var page by rememberSaveable { mutableStateOf("助手") }
     var beforeFeature by rememberSaveable { mutableStateOf("助手") }
     var mirrorDraft by remember { mutableStateOf<String?>(null) }
-    val featureOpen = page == "知涟" || page == "言涟" || page == "影院场次"
+    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号")
+    fun openAccount() {
+        beforeFeature = page
+        page = "账号"
+    }
     val pages = rememberSaveableStateHolder()
     val messages = remember { SnackbarHostState() }
     LaunchedEffect(state.message) { state.message?.let { messages.showSnackbar(it); model.clearMessage() } }
@@ -167,6 +171,7 @@ private fun OrchestraApp(
                     if (detail == null && !featureOpen) {
                         TextButton(onClick = { beforeFeature = page; page = "知涟" }) { Text("知涟") }
                         TextButton(onClick = { beforeFeature = page; page = "言涟" }) { Text("言涟") }
+                        TextButton(onClick = ::openAccount) { Text("账号") }
                     }
                 },
             )
@@ -197,13 +202,13 @@ private fun OrchestraApp(
                 page == "本机" -> LocalSchedule(state, model)
                 page == "涟桥" -> pages.SaveableStateProvider("task-bridge") {
                     TaskBridgePane(state.session, state.busy, taskBridgeShare,
-                        consumeTaskBridgeShare, model::startSession, model::adoptTaskBridgeSession,
-                        model::expireSession, model::queueTaskBridgeLookup)
+                        consumeTaskBridgeShare, ::openAccount, model::adoptSession, model::queueTaskBridgeLookup)
                 }
+                page == "账号" -> AccountPane(state.session, model)
                 page == "知涟" -> pages.SaveableStateProvider("knowledge") { LifeAtlasPane() }
                 page == "言涟" -> SocialMirrorPane(mirrorDraft) { mirrorDraft = null }
                 page == "影院场次" -> pages.SaveableStateProvider("cinema-live") { CinemaLivePane() }
-                else -> GoalsHome(state, model)
+                else -> GoalsHome(state, model, ::openAccount)
             }
         }
     }

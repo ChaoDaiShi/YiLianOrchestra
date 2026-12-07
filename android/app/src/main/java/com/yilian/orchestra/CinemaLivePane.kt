@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -44,7 +45,8 @@ private fun JSONObject.timestamp(key: String): OffsetDateTime? =
 
 @Composable
 internal fun CinemaLivePane() {
-    val api = remember { GoalApi(BuildConfig.API_URL) }
+    val context = LocalContext.current
+    val sync = remember(context) { OrchestraSync.get(context) }
     val scope = rememberCoroutineScope()
     var city by rememberSaveable { mutableStateOf("") }
     var film by rememberSaveable { mutableStateOf("") }
@@ -62,9 +64,14 @@ internal fun CinemaLivePane() {
         error = ""
         scope.launch {
             try {
-                apply(CinemaSnapshot(api.publicGet(path)))
+                val session = sync.sessions.load()?.takeIf(Session::isAccount)
+                apply(CinemaSnapshot(sync.remote.publicGet(path, session)))
             } catch (error: CancellationException) {
                 throw error
+            } catch (expired: SessionExpired) {
+                error = expired.message.orEmpty()
+            } catch (failure: ApiException) {
+                error = failure.detail.ifBlank { "暂时无法查询影院数据。" }
             } catch (_: Exception) {
                 error = "暂时无法查询影院数据。"
             } finally {

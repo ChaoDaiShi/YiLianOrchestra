@@ -11,7 +11,6 @@ import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import java.util.UUID
 import java.time.OffsetDateTime
 import kotlinx.coroutines.flow.Flow
 
@@ -32,7 +31,6 @@ data class PrivateSchedule(
     val window: TimeWindow
         get() = TimeWindow(OffsetDateTime.parse(startAt), OffsetDateTime.parse(endAt))
 }
-
 @Dao
 interface PrivateDao {
     @Query("SELECT * FROM private_drafts ORDER BY savedAt DESC")
@@ -98,28 +96,5 @@ abstract class PrivateDatabase : RoomDatabase() {
                     }
                 })
                 .build()
-    }
-}
-
-class SessionStore(context: Context, endpoint: String) {
-    private val storeName = if (endpoint == "http://10.0.2.2:8174") "orchestra-session"
-    else "orchestra-session-${UUID.nameUUIDFromBytes(endpoint.toByteArray(Charsets.UTF_8))}"
-    private val settings = context.getSharedPreferences(storeName, Context.MODE_PRIVATE)
-
-    fun load(): Session? {
-        val token = settings.getString("token", null) ?: return null
-        val id = settings.getString("user_id", null) ?: return null
-        val name = settings.getString("display_name", null) ?: return null
-        return Session(id, name, token)
-    }
-
-    fun clear() { settings.edit().clear().apply() }
-
-    fun save(session: Session) {
-        settings.edit()
-            .putString("user_id", session.userId)
-            .putString("display_name", session.displayName)
-            .putString("token", session.token)
-            .apply()
     }
 }

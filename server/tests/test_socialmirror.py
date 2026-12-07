@@ -1,9 +1,9 @@
 import json
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from orchestra import socialmirror
+from orchestra.api import create_app
 
 
 ENDPOINT = '/v1/socialmirror/suggestions'
@@ -11,23 +11,21 @@ DRAFT = '安排得太急了，我今天交不了。'
 GOAL = '讲清时间限制，减少误会'
 
 
-def client():
-    app = FastAPI()
-    app.include_router(socialmirror.router)
-    return TestClient(app)
+def client(tmp_path):
+    return TestClient(create_app(f"sqlite:///{tmp_path / 'mirror.db'}"))
 
 
-def test_requires_this_drafts_confirmation_before_calling_model(monkeypatch):
+def test_requires_this_drafts_confirmation_before_calling_model(monkeypatch, tmp_path):
     def unexpected(*args, **kwargs):
         raise AssertionError('模型不应收到未经确认的草稿')
 
     monkeypatch.setattr(socialmirror, 'complete_json', unexpected)
-    with client() as api:
+    with client(tmp_path) as api:
         result = api.post(ENDPOINT, json={'draft': DRAFT, 'goal': GOAL})
     assert result.status_code == 403
 
 
-def test_model_rewrites_keep_original_and_expose_two_distinct_styles(monkeypatch):
+def test_model_rewrites_keep_original_and_expose_two_distinct_styles(monkeypatch, tmp_path):
     def complete(prompt, content, *, max_tokens):
         assert '不能代用户作承诺' in prompt
         assert json.loads(content) == {'draft': DRAFT, 'goal': GOAL}
@@ -38,7 +36,7 @@ def test_model_rewrites_keep_original_and_expose_two_distinct_styles(monkeypatch
         }
 
     monkeypatch.setattr(socialmirror, 'complete_json', complete)
-    with client() as api:
+    with client(tmp_path) as api:
         response = api.post(ENDPOINT, json={'draft': DRAFT, 'goal': GOAL, 'consent': True})
     assert response.status_code == 200
     answer = response.json()
@@ -47,8 +45,8 @@ def test_model_rewrites_keep_original_and_expose_two_distinct_styles(monkeypatch
     assert all('sent' not in option for option in answer['suggestions'])
 
 
-def test_missing_model_or_partial_result_preserves_original(monkeypatch):
-    with client() as api:
+def test_missing_model_or_partial_result_preserves_original(monkeypatch, tmp_path):
+    with client(tmp_path) as api:
         for completion in (
             None,
             {'clear_firm': '建议一'},

@@ -11,6 +11,8 @@ internal sealed interface Delivery<out T> {
 
 internal suspend fun <T> deliverPending(post: suspend () -> T): Delivery<T> = try {
     Delivery.Applied(post())
+} catch (error: AccountAccessError) {
+    throw error
 } catch (error: ApiException) {
     if (error.status in 400..499 && error.status !in setOf(408, 425, 429)) {
         Delivery.Rejected(error.status, error.detail)

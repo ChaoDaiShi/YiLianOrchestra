@@ -40,7 +40,8 @@ private data class MirrorResult(val suggestions: List<MirrorSuggestion>, val mes
 internal fun SocialMirrorPane(sharedDraft: String?, consumeDraft: () -> Unit) {
     val context = LocalContext.current
     val settings = remember(context) { context.getSharedPreferences("socialmirror", Context.MODE_PRIVATE) }
-    val api = remember { GoalApi(BuildConfig.API_URL) }
+    val sync = remember(context) { OrchestraSync.get(context) }
+    val api = sync.remote
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf(settings.getBoolean("enabled", false)) }
     var goal by remember { mutableStateOf(settings.getString("goal", "").orEmpty()) }
@@ -68,7 +69,7 @@ internal fun SocialMirrorPane(sharedDraft: String?, consumeDraft: () -> Unit) {
         notice = ""
         scope.launch {
             try {
-                val response = api.socialMirrorSuggestions(draft, goal.trim())
+                val response = api.socialMirrorSuggestions(draft, goal.trim(), sync.sessions.load())
                 val suggestions = response.getJSONArray("suggestions")
                 val rows = List(suggestions.length()) { index ->
                     val suggestion = suggestions.getJSONObject(index)
@@ -78,6 +79,8 @@ internal fun SocialMirrorPane(sharedDraft: String?, consumeDraft: () -> Unit) {
                 result = MirrorResult(rows, if (response.isNull("message")) null else response.getString("message"))
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: AccountAccessError) {
+                notice = error.message.orEmpty()
             } catch (_: Exception) {
                 notice = "暂时无法取得建议。你仍可编辑或复制原文。"
             } finally {

@@ -8,13 +8,20 @@ from datetime import date, datetime, timezone
 from os import environ
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import ValidationError
 
-from .lifeatlas_models import KnowledgeSeed, KnowledgeVersion, SOURCE_CHECK_REASON
+from .lifeatlas_models import (
+    CorrectionStatus, CorrectionSubmission, KnowledgeCorrection, KnowledgeSeed, KnowledgeVersion, SOURCE_CHECK_REASON,
+)
 
 
 class ReviewError(ValueError):
+    pass
+
+
+class CorrectionConflict(ReviewError):
     pass
 
 
@@ -25,6 +32,10 @@ def library_path() -> Path:
 
 def version(row: sqlite3.Row) -> KnowledgeVersion:
     return KnowledgeVersion.model_validate(dict(row))
+
+
+def correction(row: sqlite3.Row) -> KnowledgeCorrection:
+    return KnowledgeCorrection.model_validate({field: row[field] for field in KnowledgeCorrection.model_fields})
 
 
 class KnowledgeRegistry:
@@ -147,6 +158,79 @@ class KnowledgeRegistry:
             return baseline, self.baseline_version(baseline)
         raise ReviewError(f'没有找到 {id} 的第 {revision} 版。')
 
+    def report(self, id: str, actor_id: str, command_key: str, body: CorrectionSubmission) -> KnowledgeCorrection:
+        with self.connection(write=True) as db:
+            db.execute('''CREATE TABLE IF NOT EXISTS corrections (
+                id TEXT PRIMARY KEY,
+                knowledge_id TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                command_key TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                category TEXT NOT NULL,
+                description TEXT NOT NULL,
+                source_url TEXT,
+                status TEXT NOT NULL,
+                submitted_at TEXT NOT NULL,
+                reviewed_at TEXT,
+                reviewer TEXT,
+                decision_reason TEXT,
+                resolution_revision INTEGER,
+                UNIQUE (actor_id, command_key)
+            )''')
+            existing = db.execute('SELECT * FROM corrections WHERE actor_id = ? AND command_key = ?',
+                                  (actor_id, command_key)).fetchone()
+            values = body.model_dump(mode='json')
+            if existing is not None:
+                if existing['knowledge_id'] != id or any(existing[field] != value for field, value in values.items()):
+                    raise CorrectionConflict('此请求标识已用于另一条纠错。')
+                return correction(existing)
+            entry = KnowledgeCorrection(id=str(uuid4()), knowledge_id=id, status='pending',
+                                        submitted_at=datetime.now(timezone.utc), **values)
+            db.execute('''INSERT INTO corrections
+                (id, knowledge_id, actor_id, command_key, revision, category, description, source_url, status, submitted_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                (entry.id, id, actor_id, command_key, entry.revision, entry.category, entry.description,
+                 values['source_url'], entry.status, entry.submitted_at.isoformat()))
+            return entry
+
+    def corrections(self, *, knowledge_id=None, actor_id=None, status: CorrectionStatus | None = None):
+        if not self.path.exists():
+            return []
+        with self.connection() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='corrections'").fetchone():
+                return []
+            rows = db.execute('''SELECT * FROM corrections
+                WHERE (? IS NULL OR knowledge_id = ?) AND (? IS NULL OR actor_id = ?) AND (? IS NULL OR status = ?)
+                ORDER BY submitted_at DESC, id DESC''',
+                (knowledge_id, knowledge_id, actor_id, actor_id, status, status)).fetchall()
+        return [correction(row) for row in rows]
+
+    def decide_correction(self, id: str, decision: Literal['resolved', 'dismissed'], *,
+                          reviewer: str, reason: str, revision: int | None) -> KnowledgeCorrection:
+        if not reviewer.strip() or not reason.strip():
+            raise ReviewError('请登记实际处理人和处理说明。')
+        if not self.path.exists():
+            raise ReviewError('没有找到待处理纠错。')
+        with self.connection(write=True) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='corrections'").fetchone():
+                raise ReviewError('没有找到待处理纠错。')
+            row = db.execute("SELECT * FROM corrections WHERE id = ? AND status = 'pending'", (id,)).fetchone()
+            if row is None:
+                raise ReviewError('没有找到待处理纠错。')
+            if decision == 'resolved':
+                edition = db.execute('SELECT status FROM revisions WHERE id = ? AND revision = ?',
+                                     (row['knowledge_id'], revision)).fetchone()
+                if edition is None or revision < row['revision'] or edition['status'] in ('draft', 'in_review') or (
+                    revision == row['revision'] and edition['status'] == 'published'
+                ):
+                    raise ReviewError('采纳纠错需填写实际发布的新版本，或已经废止或撤回的原版本。')
+            elif decision != 'dismissed' or revision is not None:
+                raise ReviewError('未采纳的纠错只登记处理说明。')
+            db.execute('''UPDATE corrections SET status = ?, reviewer = ?, decision_reason = ?,
+                reviewed_at = ?, resolution_revision = ? WHERE id = ?''',
+                (decision, reviewer.strip(), reason.strip(), datetime.now(timezone.utc).isoformat(), revision, id))
+            return correction(db.execute('SELECT * FROM corrections WHERE id = ?', (id,)).fetchone())
+
     @staticmethod
     def baseline_version(claim: KnowledgeSeed) -> KnowledgeVersion:
         return KnowledgeVersion(revision=claim.revision, status='published', change_reason=SOURCE_CHECK_REASON)
@@ -172,11 +256,29 @@ def main():
             action.add_argument('--reviewer', required=True)
         if command in ('approve', 'deprecate', 'withdraw'):
             action.add_argument('--reason', required=True)
+    corrections = commands.add_parser('corrections')
+    corrections.add_argument('--status', choices=('pending', 'resolved', 'dismissed'))
+    corrections.add_argument('--knowledge-id')
+    decision = commands.add_parser('decide-correction')
+    decision.add_argument('id')
+    decision.add_argument('status', choices=('resolved', 'dismissed'))
+    decision.add_argument('--reviewer', required=True)
+    decision.add_argument('--reason', required=True)
+    decision.add_argument('--revision', type=int)
 
     arguments = parser.parse_args()
     seeds = {item.id: item for item in seed_knowledge()}
     registry = KnowledgeRegistry(arguments.database, baselines=tuple(seeds.values()))
     try:
+        if arguments.command == 'corrections':
+            reports = registry.corrections(knowledge_id=arguments.knowledge_id, status=arguments.status)
+            print(json.dumps([item.model_dump(mode='json') for item in reports], ensure_ascii=False, indent=2))
+            return
+        if arguments.command == 'decide-correction':
+            report = registry.decide_correction(arguments.id, arguments.status, reviewer=arguments.reviewer,
+                                                reason=arguments.reason, revision=arguments.revision)
+            print(report.model_dump_json(indent=2))
+            return
         if arguments.command == 'draft':
             claim = (KnowledgeSeed.model_validate_json(arguments.file.read_bytes())
                      if arguments.file else seeds.get(arguments.seed))

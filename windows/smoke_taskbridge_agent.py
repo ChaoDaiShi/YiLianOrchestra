@@ -85,17 +85,37 @@ def smoke(options, temporary):
         with urlopen(Request(base + path, data, headers), timeout=5) as response:
             return response.read() if binary else json.load(response)
 
-    database = "sqlite:///" + (temporary / "taskbridge-sample.db").as_posix()
+    database = options.database_url or "sqlite:///" + (temporary / "taskbridge-sample.db").as_posix()
+    server_env = {**os.environ, "DATABASE_URL": database,
+                  "ORCHESTRA_MODE": "production" if options.production else "development"}
+    python = str(options.server_python.resolve())
+    if options.production:
+        subprocess.run([python, "-m", "orchestra.migrations", "upgrade"],
+                       cwd=SERVER, env=server_env, check=True, capture_output=True, timeout=30)
     server_log = temporary / "server.log"
-    server_command = [str(options.server_python.resolve()), "-B", "-X", "utf8", "-m", "uvicorn",
+    server_command = [python, "-B", "-X", "utf8", "-m", "uvicorn",
                       "orchestra.api:create_app", "--factory", "--host", "127.0.0.1", "--port", str(options.port)]
-    with process(server_command, server_log, cwd=SERVER, env={**os.environ, "DATABASE_URL": database}) as service:
+    with process(server_command, server_log, cwd=SERVER, env=server_env) as service:
         server_observer = (service, server_log)
         wait_for(lambda: request("/health"), "service did not start", [server_observer])
-        owner = request("/v1/sessions", {"display_name": "TaskBridge smoke"})["token"]
+        if options.production:
+            account = {"handle": "smoke_" + uuid4().hex, "password": "TaskBridge-smoke-2026"}
+            registered = request("/v1/accounts/register", {**account, "display_name": "TaskBridge smoke"})
+            signed_in = request("/v1/accounts/login", {**account, "device_name": "TaskBridge smoke"})
+            assert registered["user_id"] == signed_in["user_id"]
+            owner = signed_in["token"]
+        else:
+            owner = request("/v1/sessions", {"display_name": "TaskBridge smoke"})["token"]
         pairing = request(API + "/pairings", {}, owner)
-        agent = [sys.executable, "-B", "-X", "utf8", str(WINDOWS / "taskbridge_agent.py")]
-        config = temporary / "agent.json"
+        installed = temporary / "TaskBridge install"
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(WINDOWS / "Install-TaskBridge.ps1"), "-InstallDirectory", str(installed),
+             "-Python", sys.executable],
+            check=True, capture_output=True, timeout=20,
+        )
+        agent = [sys.executable, "-B", "-X", "utf8", str(installed / "taskbridge_agent.py")]
+        config = installed / "agent.json"
         paired = subprocess.run(
             [*agent, "pair", "--api-url", base, "--code", pairing["code"], "--name", "Windows smoke",
              "--directory", str(authorized), "--blender", options.blender, "--config", str(config)],
@@ -103,6 +123,13 @@ def smoke(options, temporary):
         )
         device = json.loads(paired.stdout)
         assert "token" not in device
+        configuration = json.loads(config.read_text(encoding="utf-8"))
+        assert "token" not in configuration and configuration["token_dpapi"], configuration.keys()
+        devices = request(API + "/devices", token=owner)
+        detected = next(item["capabilities"] for item in devices if item["id"] == device["id"])
+        version = subprocess.check_output([options.blender, "--version"], encoding="utf-8", timeout=10).split()[1]
+        assert detected["blender_version"] == version, detected
+        assert detected["actions"] == ["blend.lookup", "blend.render.preview"], detected
         task = request(API + "/tasks", {"device_id": device["id"], "filename": source.name,
                                         "size_bytes": source.stat().st_size, "request_id": str(uuid4())}, owner)
         route = API + "/tasks/" + task["id"]
@@ -141,8 +168,9 @@ def smoke(options, temporary):
         assert image.startswith(b"\x89PNG\r\n\x1a\n")
         phases = {event["status"] for event in verified["events"]}
         assert {"APPROVAL_REQUIRED", "AUTHORIZED", "ACKNOWLEDGED", "VERIFIED"}.issubset(phases), phases
-        print(f"PASS paired agent, two same-name candidates, explicit approval, restarted Windows agent, "
-              f"Blender frame 7, downloaded 32x24 PNG SHA-256 {digest}")
+        mode = "production account" if options.production else "development session"
+        print(f"PASS {mode}, installed Windows agent, DPAPI pairing, Blender {version} capabilities, "
+              f"two candidates, approval, restart, frame 7 and 32x24 PNG SHA-256 {digest}")
 
 
 def main():
@@ -150,6 +178,9 @@ def main():
     parser.add_argument("--blender", default="blender")
     parser.add_argument("--server-python", type=Path, default=SERVER / ".venv" / "Scripts" / "python.exe")
     parser.add_argument("--port", type=int, default=8178)
+    parser.add_argument("--production", action="store_true", help="Exercise registration and sign-in in production mode.")
+    parser.add_argument("--database-url", default=os.getenv("TEST_TASKBRIDGE_DATABASE_URL"),
+                        help="Isolated test database URL. Defaults to a temporary SQLite database.")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="taskbridge-smoke-") as temporary:
         smoke(options, Path(temporary))

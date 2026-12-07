@@ -7,12 +7,15 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from . import goals, schemas
-from .storage import Base, User, execute_once, session_secret
+from . import accounts, goals, schemas
+from .migrations import require_current_revision, upgrade_database
+from .storage import User, execute_once, session_secret
 
 
 def get_db(request: Request):
@@ -25,14 +28,41 @@ IdempotencyKey = Annotated[str, Header(min_length=1, max_length=255)]
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))]
 
 
-def current_user(db: Database, auth: Bearer) -> User:
-    user = None
-    if auth is not None:
-        token_hash = sha256(auth.credentials.encode()).hexdigest()
-        user = db.scalar(select(User).where(User.token_hash == token_hash))
+def find_actor(db: Session, auth: HTTPAuthorizationCredentials | None, production: bool) -> User | None:
+    if auth is None or len(auth.credentials) > 256:
+        return None
+    grant = accounts.resolve_grant(db, auth.credentials)
+    if grant is not None:
+        return db.get(User, grant.user_id)
+    return None if production else accounts.trial_user(db, auth.credentials)
+
+
+def current_user(db: Database, auth: Bearer, request: Request) -> User:
+    user = find_actor(db, auth, request.app.state.production)
     if user is None:
-        raise HTTPException(401, "请提供有效的访问令牌", headers={"WWW-Authenticate": "Bearer"})
+        raise accounts.denied()
+    if request.app.state.production:
+        accounts.use_quota(db, user.id, "api", 180, 60)
     return user
+
+
+def optional_feature_user(db: Database, auth: Bearer, request: Request) -> User | None:
+    if auth is None and not request.app.state.production:
+        return None
+    return current_user(db, auth, request)
+
+
+def meter_model(db: Session, actor: User | None, action: str) -> None:
+    if actor is None:
+        return
+    try:
+        accounts.use_quota(db, actor.id, "model", accounts.model_limit(), 86400)
+    except HTTPException as error:
+        accounts.audit(db, action, "rate_limited", actor.id)
+        db.commit()
+        raise error
+    accounts.audit(db, action, "accepted", actor.id)
+    db.commit()
 
 
 @dataclass(frozen=True)
@@ -53,6 +83,7 @@ async def get_command_request(request: Request, idempotency_key: IdempotencyKey)
 
 
 Actor = Annotated[User, Depends(current_user)]
+FeatureActor = Annotated[User | None, Depends(optional_feature_user)]
 Command = Annotated[CommandRequest, Depends(get_command_request)]
 
 
@@ -72,12 +103,19 @@ def change(
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
+    mode = environ.get("ORCHESTRA_MODE", "development").strip().lower()
+    if mode not in {"development", "production"}:
+        raise ValueError("ORCHESTRA_MODE 需设为 development 或 production")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine = create_engine(database_url or environ["DATABASE_URL"], pool_pre_ping=True)
         app.state.session_factory = sessionmaker(engine, expire_on_commit=False)
         try:
-            Base.metadata.create_all(engine)
+            if mode == "production" and database_url is None:
+                require_current_revision(engine)
+            else:
+                upgrade_database(engine)
             with app.state.session_factory.begin() as db:
                 app.state.session_secret = session_secret(db)
             yield
@@ -85,6 +123,12 @@ def create_app(database_url: str | None = None) -> FastAPI:
             engine.dispose()
 
     app = FastAPI(title="YiLian ORCHESTRA", version="0.7.1", lifespan=lifespan)
+    app.state.production = mode == "production"
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, error: RequestValidationError):
+        detail = [{key: item[key] for key in ("loc", "type", "msg")} for item in error.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.get("/health")
     def health():
@@ -92,6 +136,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @app.post("/v1/sessions", status_code=201, response_model=schemas.SessionView)
     def create_session(body: schemas.CreateSession, db: Database, request: Request, command: Command):
+        if request.app.state.production:
+            raise HTTPException(403, "正式环境请注册或登录账号")
         secret = request.app.state.session_secret
 
         def create():
@@ -145,8 +191,14 @@ def create_app(database_url: str | None = None) -> FastAPI:
     from .assistant import TurnRequest, turn
 
     @app.post("/v1/assistant/turn")
-    def assistant_turn(body: TurnRequest):
-        return turn(body.text, body.draft, body.now, body.buffer, body.use_model)
+    def assistant_turn(body: TurnRequest, db: Database, actor: FeatureActor):
+        if body.use_model:
+            meter_model(db, actor, "assistant.model")
+        response = turn(body.text, body.draft, body.now, body.buffer, body.use_model)
+        if actor is not None and body.use_model:
+            accounts.audit(db, "assistant.model", "available" if response.get("source") == "deepseek" else "no_model_result", actor.id)
+            db.commit()
+        return response
 
     from .fabric.engine import FabricError
     from .fabric.routes import error_handler, router
@@ -157,6 +209,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
     from .order_routes import router as orders_router
     from .taskbridge_routes import router as taskbridge_router
     from .socialmirror import router as socialmirror_router
+    from .account_routes import router as account_router
+    from .capability_hub import router as capability_hub_router
 
     app.include_router(router)
     app.include_router(orders_router)
@@ -164,4 +218,6 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(cinema_live_router)
     app.include_router(taskbridge_router)
     app.include_router(socialmirror_router)
+    app.include_router(account_router)
+    app.include_router(capability_hub_router)
     return app

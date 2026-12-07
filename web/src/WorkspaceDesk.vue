@@ -4,15 +4,12 @@ import { ApiError, api, type Goal, type Session } from './api'
 import { statusLabel } from './presentation'
 import GoalDetail from './GoalDetail.vue'
 import FabricDesk from './FabricDesk.vue'
+import { accountRequest, clearIdentity, readIdentity, saveIdentity } from './identity'
 const fabricOpen = ref(false)
+const emit = defineEmits<{ account: [] }>()
 
-const sessionKey = 'yilian-orchestra-participant'
-const saved = sessionStorage.getItem(sessionKey) ?? localStorage.getItem(sessionKey)
-const session = ref<Session | null>(saved ? JSON.parse(saved) : null)
-if (session.value && saved) {
-  sessionStorage.setItem(sessionKey, saved)
-  if (!localStorage.getItem(sessionKey)) localStorage.setItem(sessionKey, saved)
-}
+const session = ref(readIdentity())
+const legacyEnabled = ref(false)
 const displayName = ref('')
 const goalId = ref('')
 const inviteCode = ref('')
@@ -24,11 +21,7 @@ const message = ref('')
 const errorMessage = ref('')
 
 function endSession() {
-  const remembered = localStorage.getItem(sessionKey)
-  if (remembered && JSON.parse(remembered)?.user_id === session.value?.user_id) {
-    localStorage.setItem(sessionKey, 'null')
-  }
-  sessionStorage.setItem(sessionKey, 'null')
+  clearIdentity()
   session.value = null
   fabricOpen.value = false
   goals.value = []
@@ -92,10 +85,7 @@ function startSession() {
   if (!name) return
   return run('建立会话', async () => {
     const identity = await api.createSession(name)
-    const profile = JSON.stringify(identity)
-    sessionStorage.setItem(sessionKey, profile)
-    localStorage.setItem(sessionKey, profile)
-    session.value = identity
+    session.value = saveIdentity(identity)
     await loadGoals(identity)
   })
 }
@@ -145,7 +135,12 @@ function updateCandidate(candidateId: string, acceptable?: boolean) {
   })
 }
 
-onMounted(refresh)
+onMounted(() => {
+  void accountRequest<{ legacy_sessions_enabled: boolean }>('/config', 'GET')
+    .then(config => { legacyEnabled.value = config.legacy_sessions_enabled })
+    .catch(() => {})
+  void refresh()
+})
 </script>
 
 <template>
@@ -160,7 +155,9 @@ onMounted(refresh)
         <span class="avatar" aria-hidden="true">{{ Array.from(session.display_name)[0] }}</span>
         <span class="session-name">{{ session.display_name }}</span>
         <button type="button" class="button quiet" @click="fabricOpen = !fabricOpen">{{ fabricOpen ? '活动协作' : '工作流' }}</button>
-        <button class="button quiet" type="button" :disabled="busy" @click="endSession">退出</button>
+        <button class="button quiet" type="button" :disabled="busy" @click="session.session_id ? emit('account') : endSession()">
+          {{ session.session_id ? '账号与会话' : '退出' }}
+        </button>
       </div>
     </div>
   </header>
@@ -168,11 +165,12 @@ onMounted(refresh)
   <main v-if="!session" class="sign-in">
     <section class="panel welcome">
       <h1>加入活动协作</h1>
-      <p class="muted">填写显示名称，使用发起人提供的目标 ID 和邀请码加入活动。活动成员可以看到你的显示名称。此浏览器会记住你的临时身份。</p>
-      <form class="fields" @submit.prevent="startSession">
+      <p class="muted">登录后，使用发起人提供的目标 ID 和邀请码加入活动。</p>
+      <button type="button" class="button primary" @click="emit('account')">登录或注册账号</button>
+      <form v-if="legacyEnabled" class="fields" @submit.prevent="startSession">
         <label for="display-name">显示名称</label>
         <input id="display-name" v-model.trim="displayName" name="display-name" autocomplete="nickname" required>
-        <button class="button primary" :disabled="busy || !displayName">{{ busy ? '正在进入…' : '进入协作' }}</button>
+        <button class="button" :disabled="busy || !displayName">{{ busy ? '正在进入…' : '以开发临时身份进入' }}</button>
       </form>
       <p v-if="errorMessage" class="notice error" role="alert">{{ errorMessage }}</p>
     </section>

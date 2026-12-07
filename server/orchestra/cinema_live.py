@@ -15,6 +15,9 @@ from urllib.request import Request, urlopen
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
+from . import accounts
+from .api import Database, FeatureActor
+
 
 API_URL = "https://api.yinglexing.com/openapi/"
 DOCS_URL = "https://yinglexing.com/web/open/"
@@ -201,15 +204,21 @@ def live_response(endpoint, inputs, validity, selector):
 
 
 @router.get("/cinemas", response_model=LiveResponse[Cinema])
-def cinemas(city: Annotated[str, Query(min_length=1, max_length=40)]):
+def cinemas(city: Annotated[str, Query(min_length=1, max_length=40)], db: Database, actor: FeatureActor):
+    if actor is not None:
+        accounts.use_quota(db, actor.id, "cinema.live", 60, 3600)
     return live_response("getCinemaList", {}, DIRECTORY_VALIDITY, lambda snapshot: select_cinemas(snapshot, city))
 
 
 @router.get("/showtimes", response_model=LiveResponse[Showtime])
 def showtimes(
     cinema_id: Annotated[str, Query(pattern=r"^[0-9]{1,24}$")],
+    db: Database,
+    actor: FeatureActor,
     film: Annotated[str, Query(max_length=120)] = "",
 ):
+    if actor is not None:
+        accounts.use_quota(db, actor.id, "cinema.live", 60, 3600)
     result = live_response("getPlanList", {"standard_id": cinema_id}, SHOWTIME_VALIDITY,
                            lambda snapshot: select_showtimes(snapshot, cinema_id, film))
     if result["items"]:

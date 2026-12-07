@@ -1,4 +1,4 @@
-"""Persistent timer worker. The API creates the schema before this service starts."""
+"""Persistent timer worker. The migration job prepares the database before API startup."""
 import logging
 from os import environ
 from time import sleep

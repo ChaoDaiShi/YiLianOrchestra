@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from ..api import Actor, Command, Database
+from ..api import Actor, Command, Database, meter_model
 from ..goals import role_for
 from ..storage import Goal, Participant, execute_once
 from . import engine, planner, repair, storage
@@ -131,7 +131,7 @@ class Suggestion(Body):
 
 @router.post("/workflow-drafts")
 def suggest(body: Suggestion, db: Database, actor: Actor):
-    return planner.suggest(body.intent, storage.catalog(db))
+    return planner.suggest(body.intent, storage.catalog(db), lambda: meter_model(db, actor, "fabric.draft"))
 
 
 @router.get("/workflow-definitions")
@@ -163,6 +163,8 @@ def start(body: Start, db: Database, actor: Actor, command: Command):
         graph = definitions.get((body.definition.id, body.definition.version))
         if graph is None or graph["authority"] != "shared":
             raise engine.FabricError("INVALID_DEFINITION", "请选用已发布的共享模板", 422)
+        if engine.legacy_departure(graph):
+            raise engine.FabricError("RETIRED_DEFINITION", engine.LEGACY_DEPARTURE_DETAIL, 422)
         storage.validate_ports(graph["inputs"], body.inputs)
         state = engine.make_run(graph, body.inputs, actor.id, [p.user_id for p in goal.participants], goal.id)
         engine.advance(state, storage.registry(), definitions)
@@ -347,7 +349,8 @@ def inbox(device_id: UUID, db: Database, actor: Actor, after: After = 0, limit: 
     device = device_for(db, device_id, actor)
     rows = db.scalars(select(storage.Run).join(Participant, Participant.goal_id == storage.Run.goal_id)
                       .where(Participant.user_id == actor.id).order_by(storage.Run.id))
-    pending = [value for row in rows for _, value in collect_dispatches(row.payload, device, actor)]
+    pending = [value for row in rows if not engine.legacy_departure(row.payload["graph"])
+               for _, value in collect_dispatches(row.payload, device, actor)]
     return {"dispatches": pending[after:after+limit], "next_after": after + min(limit, len(pending[after:]))}
 
 
@@ -422,12 +425,20 @@ def result(device_id: UUID, dispatch_id: UUID, message: dict, db: Database, acto
             raise engine.FabricError("ACK_REQUIRED", "请先确认接收派发")
         if message["status"] == "succeeded":
             storage.validate_ports(storage.registry()[node["capability"]]["outputs"], message["outputs"])
+            evidence_kinds = {}
             for ref in message["evidence_refs"]:
                 row = db.get(storage.Evidence, ref)
                 if not row or row.dispatch_id != str(dispatch_id) or row.payload["execution_key"] != dispatch["execution_key"]:
                     raise engine.FabricError("INVALID_EVIDENCE", "需要当前派发的执行回执", 422)
+                evidence_kinds[ref] = row.payload["kind"]
+            if node["capability"] == "local.notice.remind@1":
+                observations = {ref for ref, kind in evidence_kinds.items() if kind == "DEVICE_OBSERVED"}
+                ref = message["outputs"]["receipt_ref"]
+                if not observations or ref not in observations | {dispatch["execution_key"]}:
+                    raise engine.FabricError("INVALID_EVIDENCE", "提醒成功回执需要当前派发的设备执行记录", 422)
             engine.record(state, "NODE_RESULT_RECORDED", node_id=node["id"],
-                          execution_key=dispatch["execution_key"], evidence_refs=message["evidence_refs"], status="succeeded")
+                          execution_key=dispatch["execution_key"], evidence_refs=message["evidence_refs"],
+                          evidence_kinds=evidence_kinds, status="succeeded")
             engine.device_answer(state, node, actor.id, message["outputs"])
         else:
             item.update(status="UNKNOWN" if message["status"] == "unknown" else "FAILED", detail=message["error_code"])

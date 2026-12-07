@@ -8,11 +8,13 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, TypeAdapter
 
+from .api import Actor, Command
 from .lifeatlas_models import (
+    CorrectionList, CorrectionSubmission, KnowledgeCorrection,
     KnowledgeCard, KnowledgeCatalog, KnowledgeExample, KnowledgeExercise,
     KnowledgeSeed, KnowledgeStep, KnowledgeVersion, SOURCE_CHECK_REASON, SourceRef, Topic,
 )
-from .lifeatlas_registry import KnowledgeRegistry, library_path
+from .lifeatlas_registry import CorrectionConflict, KnowledgeRegistry, ReviewError, library_path
 
 
 class KnowledgeClaim(BaseModel):
@@ -88,7 +90,9 @@ def cinema_seed(option: CinemaOption) -> KnowledgeSeed:
 
 
 _SEEDS = tuple(cinema_seed(option) for option in _CINEMA) + tuple(
-    TypeAdapter(list[KnowledgeSeed]).validate_json(Path(__file__).with_name("lifeatlas_seeds.json").read_bytes())
+    claim
+    for file in ("lifeatlas_seeds.json", "lifeatlas_daily_seeds.json")
+    for claim in TypeAdapter(list[KnowledgeSeed]).validate_json(Path(__file__).with_name(file).read_bytes())
 )
 _FORMAT = re.compile(r"普通厅|IMAX|杜比|Dolby|Atmos|全景声|影厅|影院|电影票", re.I)
 _QUESTION = re.compile(r"比较|对比|区别|差别|差异|不同|为什么|是什么|哪个好|怎么选|选哪|值不值|值得|溢价|划算|一样吗")
@@ -113,7 +117,7 @@ def knowledge_entries() -> dict[str, tuple[KnowledgeSeed, KnowledgeVersion]]:
         claim.id: (claim, KnowledgeVersion(
             revision=claim.revision,
             status="published" if claim.risk == "low" else "in_review",
-            change_reason=SOURCE_CHECK_REASON if claim.risk == "low" else "官方来源已核验，等待人工交通安全审校",
+            change_reason=SOURCE_CHECK_REASON if claim.risk == "low" else "官方来源已核验，等待相关领域人工审校",
         ))
         for claim in _SEEDS
     }
@@ -185,6 +189,31 @@ def get_knowledge(knowledge_id: str) -> KnowledgeCard:
     if entry is None:
         raise HTTPException(status_code=404, detail="未找到知涟条目。")
     return knowledge_card(*entry, today=utc_today())
+
+
+@router.get("/knowledge/{knowledge_id}/corrections", response_model=CorrectionList)
+def own_corrections(knowledge_id: str, actor: Actor) -> CorrectionList:
+    get_knowledge(knowledge_id)
+    return CorrectionList(items=KnowledgeRegistry(library_path()).corrections(knowledge_id=knowledge_id, actor_id=actor.id))
+
+
+@router.post("/knowledge/{knowledge_id}/corrections", status_code=201, response_model=KnowledgeCorrection)
+def report_correction(knowledge_id: str, body: CorrectionSubmission, actor: Actor, command: Command) -> KnowledgeCorrection:
+    card = get_knowledge(knowledge_id)
+    registry = KnowledgeRegistry(library_path())
+    if body.revision != card.version.revision and not any(
+        seed.id == knowledge_id and seed.revision == body.revision for seed in seed_knowledge()
+    ):
+        try:
+            _, version = registry.inspect(knowledge_id, body.revision)
+        except ReviewError as error:
+            raise HTTPException(409, "找不到该条目的公开版本，请刷新后再提交。") from error
+        if version.status in {"draft", "in_review"}:
+            raise HTTPException(409, "找不到该条目的公开版本，请刷新后再提交。")
+    try:
+        return registry.report(knowledge_id, actor.id, command.key, body)
+    except CorrectionConflict as error:
+        raise HTTPException(409, str(error)) from error
 
 
 def cinema_catalog(today: date) -> CinemaCatalog:

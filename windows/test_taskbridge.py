@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from taskbridge import CommandError, run_blender
+
 
 CLI = Path(__file__).with_name("taskbridge.py")
 
@@ -49,6 +51,11 @@ class TaskBridgeTests(unittest.TestCase):
             )
             self.assertEqual(response.returncode, 1, response.stderr)
             self.assertEqual(json.loads(response.stdout)["code"], "OUTSIDE_DIRECTORY")
+
+    def test_configured_timeout_stops_a_running_process(self):
+        with self.assertRaises(CommandError) as error:
+            run_blender([sys.executable, "-c", "import time; time.sleep(10)"], None, timeout=0.2)
+        self.assertEqual(error.exception.code, "BLENDER_TIMEOUT")
 
 
 if __name__ == "__main__":

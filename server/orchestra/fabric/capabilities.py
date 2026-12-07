@@ -1,9 +1,10 @@
-"""Built-in capabilities use explicit input and label local estimates."""
+"""Built-in capabilities for shared workflows."""
 from datetime import datetime, timedelta
 from json import loads
-from math import asin, cos, radians, sin, sqrt
+from re import fullmatch
 from uuid import NAMESPACE_URL, uuid5
 
+from .. import traffic
 from ..assistant import submitted_offers
 
 def offer_context(intent):
@@ -19,24 +20,29 @@ def offer_context(intent):
     return {"intent": parsed.get("title", "消费比较"), "offers": parsed.get("offers", [])}
 
 
-def coordinates(reference):
-    lat, lon = map(float, reference.split(","))
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        raise ValueError("地点使用有效的经纬度坐标")
-    return radians(lat), radians(lon)
+def route_location(place):
+    # Fabric coordinates historically use latitude first. AMap takes longitude first.
+    coordinate = fullmatch(r"\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\s*", place)
+    if not coordinate:
+        return place.strip()
+    latitude, longitude = map(float, coordinate.groups())
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        raise traffic.TrafficUnavailable("路线坐标需按纬度、经度填写。")
+    return f"{longitude:.6f},{latitude:.6f}"
 
 
-def route(args, now):
-    a, b = coordinates(args["origin"])
-    c, d = coordinates(args["destination"])
-    delta = sin((c - a) / 2) ** 2 + cos(a) * cos(c) * sin((d - b) / 2) ** 2
-    km = 12742 * asin(min(1, sqrt(delta)))
-    estimate = max(1, round(km / 25 * 60))
+def driving_route(args):
+    try:
+        result = traffic.driving(route_location(args["origin"]), route_location(args["destination"]))
+    except traffic.TrafficUnavailable as error:
+        return {"status": "unavailable", "reason": str(error)}
+    except (OSError, ValueError):
+        return {"status": "unavailable", "reason": "高德地图暂未返回可用的驾车路线。"}
     return {
-        "feasible": True,
-        "depart_at": (now + timedelta(minutes=1)).isoformat(),
-        "route": {"distance_km": round(km, 2), "duration_min": estimate,
-                  "basis": "坐标直线估算，按 25 km/h 换算"},
+        "status": "available", "mode": "driving", "provider": result["provider"], "source": result["source"],
+        "fetched_at": result["fetched_at"], "distance_meters": result["distance_meters"],
+        "distance_km": result["distance_meters"] / 1000, "duration_min": result["minutes"],
+        "basis": "高德驾车路径规划，时长为查询时估算", "navigation": result["navigation"],
     }
 
 
@@ -56,7 +62,9 @@ def invoke(capability, args, run, now):
             raise ValueError("候选金额不能为负数")
         return {"offers": candidates}
     if capability == "cloud.travel.estimate@1":
-        return route(args, now)
+        raise ValueError("旧版路线估算已停用，请使用新版工作流查询道路路线。")
+    if capability == "cloud.travel.driving_route@1":
+        return {"route": driving_route(args)}
     if capability == "cloud.mobility.departure_time@1":
         journey, buffer = args["journey_min"], args["buffer_min"]
         if journey <= 0 or buffer < 0:
@@ -77,11 +85,17 @@ def invoke(capability, args, run, now):
         return {"candidate_ref": receipt(run, "candidate", start.isoformat()),
                 "proposed_start": start.isoformat(), "proposed_end": (start + timedelta(minutes=args["duration_min"])).isoformat()}
     if capability == "cloud.shared.confirm@1":
-        return {"receipt_ref": receipt(run, "confirmed", args["candidate_ref"])}
+        return {"receipt_ref": receipt(run, "confirmed", args["candidate_ref"]), "kind": "INTERNAL_CONFIRMATION"}
     if capability == "cloud.receipt.record@1":
-        return {"evidence_ref": receipt(run, "user-reported", args["report_ref"])}
+        report = next((signal for signal in run["signals"] if signal["kind"] == "activity.completed"
+                       and signal["signal_id"] == args["report_ref"]), None)
+        if report is None:
+            raise ValueError("缺少已登记的人工履约报告。")
+        return {"evidence_ref": report["signal_id"], "kind": "USER_REPORTED"}
     if capability == "cloud.summary.record@1":
         return {"summary": args["note"]}
     if capability == "cloud.travel.itinerary@1":
-        return {"itinerary": {"route": args["route"], "budget_minor": args["budget_minor"], "state": "行程草案"}}
+        route = args["route"]
+        state = "待补路线" if route.get("status") == "unavailable" else "行程草案"
+        return {"itinerary": {"route": route, "budget_minor": args["budget_minor"], "state": state}}
     raise ValueError("该能力没有云端适配器")

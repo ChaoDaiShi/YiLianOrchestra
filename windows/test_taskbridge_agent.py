@@ -1,5 +1,8 @@
 import hashlib
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -9,7 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from taskbridge import CommandError, render_preview
-from taskbridge_agent import Agent, ApiError, save_json
+from taskbridge_agent import Agent, ApiError, discover_capabilities, load_agent_config, save_json
 
 
 class AgentTests(unittest.TestCase):
@@ -128,6 +131,41 @@ class AgentTests(unittest.TestCase):
             result = agent.with_heartbeat(self.job, work, time.monotonic())
         self.assertIsNone(result)
         self.assertTrue(stopped.is_set())
+
+    @unittest.skipUnless(os.name == "nt", "Windows DPAPI")
+    def test_legacy_plaintext_token_migrates_to_current_user_dpapi(self):
+        config = self.root / "agent.json"
+        save_json(config, {"device_id": self.job["id"], "token": "synthetic-device-token"})
+        settings, token = load_agent_config(config)
+        self.assertEqual(token, "synthetic-device-token")
+        self.assertEqual(settings["device_id"], self.job["id"])
+        self.assertNotIn("token", settings)
+        self.assertIn("token_dpapi", settings)
+        self.assertNotIn(token, config.read_text(encoding="utf-8"))
+        self.assertEqual(load_agent_config(config), (settings, token))
+
+    def test_blender_discovery_queries_the_executable_and_reports_only_version(self):
+        with patch("taskbridge_agent.subprocess.run") as probe:
+            probe.return_value.stdout = "Blender 4.5.3\n  build branch: blender-v4.5-release\n"
+            capabilities = discover_capabilities("example/blender.exe")
+        self.assertEqual(probe.call_args.args[0], ["example/blender.exe", "--version"])
+        self.assertEqual(capabilities["blender_version"], "4.5.3")
+        self.assertEqual(capabilities["actions"], ["blend.lookup", "blend.render.preview"])
+        unavailable = discover_capabilities(str(self.root / "missing-blender.exe"))
+        self.assertIsNone(unavailable["blender_version"])
+        self.assertEqual(unavailable["actions"], ["blend.lookup"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows installation")
+    def test_installer_dry_run_leaves_destination_uncreated(self):
+        installer = Path(__file__).with_name("Install-TaskBridge.ps1")
+        destination = self.root / "Install TaskBridge"
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer),
+                                 "-InstallDirectory", str(destination), "-Python", sys.executable,
+                                 "-StartAtLogon", "-DryRun"], capture_output=True, text=True,
+                                errors="replace", timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("YiLian-Orchestra-TaskBridge", result.stdout)
+        self.assertFalse(destination.exists())
 
 
 if __name__ == "__main__":

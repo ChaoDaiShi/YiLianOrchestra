@@ -72,6 +72,31 @@ def locate(client, owner, worker, task):
     return job, route, entries[0]
 
 
+def test_device_capabilities_update_through_pairing_and_claim(tmp_path):
+    database = f"sqlite:///{tmp_path / 'capabilities.db'}"
+    capabilities = {"platform": "windows", "agent_version": "0.1.0", "blender_version": "4.5.3",
+                    "actions": ["blend.lookup", "blend.render.preview"]}
+    with TestClient(create_app(database)) as client:
+        owner = auth(account(client, "操作者")["token"])
+        code = client.post(API + "/pairings", json={}, headers=owner).json()["code"]
+        response = client.post(API + "/devices/pair", json={
+            "code": code, "name": "Windows", "capabilities": capabilities,
+        })
+        assert response.status_code == 201, response.text
+        registration = response.json()
+        assert client.get(API + "/devices", headers=owner).json()[0]["capabilities"] == capabilities
+
+        report = {**capabilities, "blender_version": None, "actions": ["blend.lookup"]}
+        endpoint = API + "/worker/claim"
+        assert client.post(endpoint, json={"capabilities": report}, headers=owner).status_code == 401
+        worker = auth(registration["token"])
+        assert client.post(endpoint, json={"capabilities": report}, headers=worker).json() == {"job": None}
+        assert client.post(endpoint, headers=worker).json() == {"job": None}
+
+    with TestClient(create_app(database)) as client:
+        assert client.get(API + "/devices", headers=owner).json()[0]["capabilities"] == report
+
+
 def test_private_approval_and_verified_artifact_survive_restart(tmp_path):
     database = environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'taskbridge.db'}"
     with TestClient(create_app(database)) as client:

@@ -1,0 +1,485 @@
+[
+  {
+    "id": "home.waste.signs",
+    "title": "查看生活垃圾分类标志",
+    "topic": "home_life",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-07",
+    "summary": "先读投放容器上的类别文字，再核对当地分类目录。",
+    "details": "住房城乡建设部发布的生活垃圾分类标志包含类别文字和图形。居家投放时，用文字和图形确认容器类别。碰到归类有疑问的物品，查小区所在地主管部门的投放目录。",
+    "applies_when": "适用于中国大陆日常生活垃圾的分类学习。物品归类按所在地现行目录核对。",
+    "keywords": [
+      "垃圾分类",
+      "投放",
+      "分类标志",
+      "厨余垃圾",
+      "可回收物"
+    ],
+    "sources": [
+      {
+        "publisher": "住房城乡建设部（湖北省住房城乡建设厅转载）",
+        "url": "https://zjt.hubei.gov.cn/bmdt/ztzl/ljfl/gzdt/202006/t20200622_2397963.shtml",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "《生活垃圾分类标志》标准发布说明"
+      }
+    ],
+    "steps": [
+      {
+        "title": "读类别",
+        "description": "找到容器上的中文类别和图形。"
+      },
+      {
+        "title": "查当地目录",
+        "description": "对照当地主管部门公布的分类目录核对存疑物品。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "搬到新社区，某个垃圾桶的颜色和原来不同，首先看什么？",
+        "answer": "先用当前容器的类别文字和图形识别，再按所在地目录确认要投放的物品。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "搬到新社区，某个垃圾桶的颜色和原来不同，首先看什么？",
+      "choices": [
+        "容器的类别文字和图形",
+        "只按原社区的垃圾桶颜色"
+      ],
+      "answer": 0,
+      "explanation": "先用当前容器的类别文字和图形识别，再按所在地目录确认要投放的物品。"
+    }
+  },
+  {
+    "id": "home.smoke-alarm.role",
+    "title": "家庭消防器材与火灾探测报警器",
+    "topic": "home_life",
+    "region": "CN-ZJ",
+    "risk": "high",
+    "revision": 1,
+    "review_due": "2027-03-07",
+    "summary": "浙江省消防条例将独立式火灾探测报警器列入鼓励居民家庭配备的器材。",
+    "details": "浙江省消防条例第十六条将独立式火灾探测报警器和灭火器等列作家庭可配备的不同器材。消防器材的配置和使用由属地专业人员核对。",
+    "applies_when": "适用于浙江省家庭消防器材的法规阅读。具体房屋的消防配置、安装和处置需要属地专业指导。",
+    "keywords": [
+      "家庭消防",
+      "烟感",
+      "火灾探测报警器",
+      "消防器材"
+    ],
+    "sources": [
+      {
+        "publisher": "浙江省人民代表大会常务委员会（浙江省消防救援总队发布）",
+        "url": "https://zj.119.gov.cn/art/2021/12/6/art_1229462592_1560.html",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "《浙江省消防条例》第十六条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "核对适用地区",
+        "description": "确认阅读的是浙江省消防条例。"
+      },
+      {
+        "title": "区分设备角色",
+        "description": "按器材名称区分探测报警和灭火设备。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "浙江省消防条例列出的火灾探测报警器与灭火器是同一类设备吗？",
+        "answer": "条例将火灾探测报警器和灭火器分别列出，阅读时要区分它们的角色。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "浙江省消防条例列出的火灾探测报警器与灭火器是同一类设备吗？",
+      "choices": [
+        "是同一类设备",
+        "是用途不同的器材"
+      ],
+      "answer": 1,
+      "explanation": "条例将火灾探测报警器和灭火器分别列出，阅读时要区分它们的角色。"
+    }
+  },
+  {
+    "id": "learning.spaced-review",
+    "title": "把复习分到不同时间",
+    "topic": "learning_work",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-07",
+    "summary": "把首次学习与后续复习分开，给关键内容安排一次延后回顾。",
+    "details": "美国教育科学研究院的学习实践指南建议隔一段时间再次接触核心概念。复习可用回顾、小测或作业，间隔根据材料、进度和需要记住多久来安排。",
+    "applies_when": "适用于需要长期记住的课程和自学材料，尤其是平时不会自动反复用到的内容。",
+    "keywords": [
+      "间隔复习",
+      "复习计划",
+      "记忆",
+      "学习",
+      "回顾"
+    ],
+    "sources": [
+      {
+        "publisher": "美国教育科学研究院 What Works Clearinghouse",
+        "url": "https://ies.ed.gov/ncee/WWC/PracticeGuide/1/Published",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "学习实践指南第 1 条，分散安排学习时间"
+      }
+    ],
+    "steps": [
+      {
+        "title": "圈出要点",
+        "description": "写下希望长期记住的概念或题型。"
+      },
+      {
+        "title": "安排回顾",
+        "description": "在首次学习后留出间隔，将回顾或小测排进日程。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "期末几周后才需要回忆本周学的概念，哪种安排更符合建议？",
+        "answer": "间隔复习保留一次延后的再接触，可用小测检查关键概念。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "期末几周后才需要回忆本周学的概念，哪种安排更符合建议？",
+      "choices": [
+        "本周学习，隔一段时间做一次回顾",
+        "本周一次读完，取消后续回顾"
+      ],
+      "answer": 0,
+      "explanation": "间隔复习保留一次延后的再接触，可用小测检查关键概念。"
+    }
+  },
+  {
+    "id": "learning.worked-example",
+    "title": "交替看示例与独立练习",
+    "topic": "learning_work",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-07",
+    "summary": "学习新解法时，把阅读已解示例和独立完成类似问题交替安排。",
+    "details": "美国教育科学研究院的学习实践指南建议在学习新过程时交替使用带解法的示例和独立练习。随着熟练度增加，可以逐步增加独立完成问题的机会。",
+    "applies_when": "适用于有可核对步骤或答案的课程题目、软件操作和工作技能训练。",
+    "keywords": [
+      "示范",
+      "工作学习",
+      "例题",
+      "独立练习",
+      "技能训练"
+    ],
+    "sources": [
+      {
+        "publisher": "美国教育科学研究院 What Works Clearinghouse",
+        "url": "https://ies.ed.gov/ncee/WWC/PracticeGuide/1/Published",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "学习实践指南第 2 条，交替使用示例解答和练习"
+      }
+    ],
+    "steps": [
+      {
+        "title": "理解示例",
+        "description": "先读一个已完成的示例，找到每一步的目的。"
+      },
+      {
+        "title": "独立做题",
+        "description": "合上示例完成类似任务，再核对卡住的步骤。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "第一次学习表格汇总，哪种安排有独立操作的机会？",
+        "answer": "交替安排让学习者既看懂已解示例，也有机会调用自己的理解完成任务。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "第一次学习表格汇总，哪种安排有独立操作的机会？",
+      "choices": [
+        "连续看完全部示范后结束学习",
+        "看完一个示范，再自己做一份类似数据"
+      ],
+      "answer": 1,
+      "explanation": "交替安排让学习者既看懂已解示例，也有机会调用自己的理解完成任务。"
+    }
+  },
+  {
+    "id": "social.check-back",
+    "title": "复述关键信息并请对方确认",
+    "topic": "social",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-07",
+    "summary": "约定容易听错时，接收者复述关键细节，发送者确认或更正。",
+    "details": "AHRQ 在团队沟通资料中介绍了复述核对。将做法用于日常协调时，可以只复述人、时间和地点等关键细节，由原发送者明确核对。",
+    "applies_when": "这里的示例用于日常邀约、活动分工和小组协作。",
+    "keywords": [
+      "复述",
+      "确认",
+      "社交沟通",
+      "约定时间",
+      "分工"
+    ],
+    "sources": [
+      {
+        "publisher": "美国医疗保健研究与质量局 AHRQ",
+        "url": "https://www.ahrq.gov/teamstepps-program/curriculum/communication/tools/checkback.html",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "TeamSTEPPS 的 Check-Back 沟通工具，产品示例为日常情境改写"
+      }
+    ],
+    "steps": [
+      {
+        "title": "复述细节",
+        "description": "用简短的话复述刚约定的时间和地点。"
+      },
+      {
+        "title": "等确认",
+        "description": "请发起者确认，有出入则更新约定。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "只听清了集合在周六，地点可能是东门也可能是南门，接下来怎么说？",
+        "answer": "复述让发送者能发现误解并更正，收到了消息之后还要确认双方理解一致。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "只听清了集合在周六，地点可能是东门也可能是南门，接下来怎么说？",
+      "choices": [
+        "复述听到的地点，请对方明确确认",
+        "只回一句收到，然后按猜测行动"
+      ],
+      "answer": 0,
+      "explanation": "复述让发送者能发现误解并更正，收到了消息之后还要确认双方理解一致。"
+    }
+  },
+  {
+    "id": "social.main-message",
+    "title": "把通知的主要信息写在开头",
+    "topic": "social",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-07",
+    "summary": "先写收件人最需要知道的变化，再写需要他完成的动作。",
+    "details": "美国疾控中心的清晰沟通指引建议先确定受众、沟通目的和一条主要信息，并尽早陈述要点。应用到日常通知时，可把时间、地点或动作变化放在开头，随后补充背景。",
+    "applies_when": "适用于有明确受众的群消息、活动变更和工作交接。",
+    "keywords": [
+      "群消息",
+      "通知",
+      "清晰表达",
+      "交接",
+      "主要信息"
+    ],
+    "sources": [
+      {
+        "publisher": "美国疾病控制与预防中心 CDC",
+        "url": "https://www.cdc.gov/ccindex/tool/how-to-use.html",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "Clear Communication Index 的 Main Message and Call to Action"
+      }
+    ],
+    "steps": [
+      {
+        "title": "写清变化",
+        "description": "将最重要的事项写在第一句。"
+      },
+      {
+        "title": "写清动作",
+        "description": "需要回复时交代回复内容和截止时间。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "讨论会换到了星期三，群通知哪种开头更清楚？",
+        "answer": "第一句直接写变化和动作，读者可以先理解要点，再查看背景。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "讨论会换到了星期三，群通知哪种开头更清楚？",
+      "choices": [
+        "这几天安排过几次会议，下面介绍改动过程。",
+        "讨论会改到周三，请大家确认是否到场。"
+      ],
+      "answer": 1,
+      "explanation": "第一句直接写变化和动作，读者可以先理解要点，再查看背景。"
+    }
+  },
+  {
+    "id": "health.activity-everyday",
+    "title": "哪些日常活动算身体活动",
+    "topic": "health",
+    "region": "global",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-07",
+    "summary": "步行、骑车出行和日常家务都可能计入身体活动。",
+    "details": "世界卫生组织将身体活动定义为由骨骼肌产生、需要消耗能量的身体移动。活动可以发生在出行、工作、家务和休闲中。",
+    "applies_when": "用于理解身体活动的范围。个人运动强度与安排应结合健康情况和专业建议。",
+    "keywords": [
+      "身体活动",
+      "步行",
+      "骑车",
+      "日常活动",
+      "运动"
+    ],
+    "sources": [
+      {
+        "publisher": "世界卫生组织 WHO",
+        "url": "https://www.who.int/news-room/fact-sheets/detail/physical-activity",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "Physical activity 事实清单中关于定义及活动场景的段落"
+      }
+    ],
+    "steps": [
+      {
+        "title": "回想一天",
+        "description": "分别记录出行、家务和休闲中带来身体移动的活动。"
+      },
+      {
+        "title": "识别活动",
+        "description": "把步行等日常移动归入身体活动。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "从家步行到车站，这段路是否属于身体活动？",
+        "answer": "身体活动涵盖出行时的移动，步行属于世界卫生组织列举的常见活动。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "从家步行到车站，这段路是否属于身体活动？",
+      "choices": [
+        "属于身体活动",
+        "只有专门训练才属于身体活动"
+      ],
+      "answer": 0,
+      "explanation": "身体活动涵盖出行时的移动，步行属于世界卫生组织列举的常见活动。"
+    }
+  },
+  {
+    "id": "health.sleep-routine",
+    "title": "给睡眠和休息安排规律时间",
+    "topic": "health",
+    "region": "CN",
+    "risk": "low",
+    "revision": 1,
+    "review_due": "2027-06-07",
+    "summary": "在普通日常作息中，为起床、休息和睡眠保留规律的时间。",
+    "details": "国家卫生健康委的健康素养释义建议保持较规律的作息、保证充足睡眠，并说明睡眠时长存在个体差异。整理作息时可先观察自己的工作、学习与休息安排。",
+    "applies_when": "用于一般成人的作息常识学习。持续睡眠问题需要向医疗专业人员咨询。",
+    "keywords": [
+      "睡眠",
+      "规律作息",
+      "劳逸结合",
+      "休息"
+    ],
+    "sources": [
+      {
+        "publisher": "国家卫生健康委员会",
+        "url": "https://www.nhc.gov.cn/xcs/c100123/202404/c30d31cb877749ce94ce23d2c55ad973/files/1733220375762_77083.pdf#page=33",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "《中国公民健康素养——基本知识与技能释义》第 39 条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "看时间分布",
+        "description": "观察工作、学习、休息和入睡时间。"
+      },
+      {
+        "title": "留出休息",
+        "description": "安排能够经常做到的休息和睡眠时段。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "想建立规律作息，最适合从哪件事开始？",
+        "answer": "指南强调作息规律和充足睡眠，同时承认所需睡眠时长有个体差异。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "想建立规律作息，最适合从哪件事开始？",
+      "choices": [
+        "只找一条所有人通用的精确睡眠时长",
+        "检查每天睡眠和休息时间，安排可持续的时间段"
+      ],
+      "answer": 1,
+      "explanation": "指南强调作息规律和充足睡眠，同时承认所需睡眠时长有个体差异。"
+    }
+  },
+  {
+    "id": "health.medication.prescriber",
+    "title": "抗菌药物与专业用药指导",
+    "topic": "health",
+    "region": "CN",
+    "risk": "high",
+    "revision": 1,
+    "review_due": "2027-03-07",
+    "summary": "抗菌药物的使用需要专业医疗人员结合情况判断。",
+    "details": "国家卫生健康委的健康素养释义介绍了规范使用抗微生物药物的要求，强调在医生指导下使用。日常学习时，先分清卫生常识和个人用药决定。",
+    "applies_when": "仅用于中国大陆的用药知识学习。个人用药决定需由具备资质的专业人员指导。",
+    "keywords": [
+      "用药安全",
+      "抗菌药物",
+      "抗生素",
+      "专业用药指导"
+    ],
+    "sources": [
+      {
+        "publisher": "国家卫生健康委员会",
+        "url": "https://www.nhc.gov.cn/xcs/c100123/202404/c30d31cb877749ce94ce23d2c55ad973/files/1733220375762_77083.pdf#page=37",
+        "accessed_at": "2026-12-07",
+        "license": "链接和自行释义，原文权利归发布方",
+        "validity": "《中国公民健康素养——基本知识与技能释义》第 43 条"
+      }
+    ],
+    "steps": [
+      {
+        "title": "辨认知识范围",
+        "description": "确认所查资料是一般用药常识。"
+      },
+      {
+        "title": "确认专业指导",
+        "description": "具体用药问题交给医生判断。"
+      }
+    ],
+    "examples": [
+      {
+        "question": "朋友曾使用过一种抗菌药物，能据此为自己决定用药吗？",
+        "answer": "卫生常识可以帮助理解用药原则，个人决定需要专业人员结合具体情况指导。"
+      }
+    ],
+    "interactive_spec": {
+      "kind": "single_choice",
+      "question": "朋友曾使用过一种抗菌药物，能据此为自己决定用药吗？",
+      "choices": [
+        "需由专业医疗人员结合自身情况判断",
+        "照搬朋友的选择"
+      ],
+      "answer": 0,
+      "explanation": "卫生常识可以帮助理解用药原则，个人决定需要专业人员结合具体情况指导。"
+    }
+  }
+]

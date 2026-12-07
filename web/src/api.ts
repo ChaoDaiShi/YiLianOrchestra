@@ -1,10 +1,7 @@
-export type GoalStatus = 'CREATED' | 'PROPOSED' | 'APPROVED' | 'REPLANNING' | 'COMPLETED'
+import { ApiError, authorizedFetch, type Session } from './identity'
+export { ApiError, type Session } from './identity'
 
-export interface Session {
-  user_id: string
-  display_name: string
-  token: string
-}
+export type GoalStatus = 'CREATED' | 'PROPOSED' | 'APPROVED' | 'REPLANNING' | 'COMPLETED'
 
 export interface Participant {
   id: string
@@ -38,12 +35,6 @@ export interface Goal {
   receipt: { candidate_id: string; note: string; recorded_at: string; actor_id: string } | null
 }
 
-export class ApiError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message)
-  }
-}
-
 const pendingCommands = new Map<string, string>()
 
 function commandKey(command: string): string {
@@ -62,13 +53,12 @@ export async function request<T>(path: string, actor?: Session, body?: object): 
   const serialized = body ? JSON.stringify(body) : undefined
   const command = serialized ? JSON.stringify([method, path, serialized, actor?.user_id]) : undefined
 
-  if (actor) headers.set('Authorization', 'Bearer ' + actor.token)
   if (command) {
     headers.set('Content-Type', 'application/json')
     headers.set('Idempotency-Key', commandKey(command))
   }
 
-  const response = await fetch('/v1' + path, { method, headers, body: serialized })
+  const response = await authorizedFetch(path, { method, headers, body: serialized }, actor)
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
     if (command && response.status >= 400 && response.status < 500 && response.status !== 408) {

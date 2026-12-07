@@ -1,6 +1,7 @@
 import json
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 import jsonschema
 import pytest
@@ -8,9 +9,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from orchestra import lifeatlas
+from orchestra.api import create_app
 
 
-TODAY = date(2026, 12, 6)
+TODAY = date(2026, 12, 7)
 ENDPOINT = '/v1/lifeatlas/knowledge'
 
 
@@ -31,13 +33,82 @@ def test_seed_directory_and_filters(client):
     schema = Path(__file__).resolve().parents[2] / 'contracts/lifeatlas/knowledge.schema.json'
     jsonschema.validate(body, json.loads(schema.read_text(encoding='utf-8')))
     assert 15 <= len(body['items']) <= 30
-    assert set(item['topic'] for item in body['items']) == {'cinema', 'traffic', 'digital', 'public_service'}
+    assert set(item['topic'] for item in body['items']) == {
+        'cinema', 'traffic', 'digital', 'public_service', 'home_life', 'learning_work', 'social', 'health',
+    }
     assert all(item['sources'] for item in body['items'])
 
     response = client.get(ENDPOINT, params={'query': '密码', 'topic': 'digital', 'region': 'CN'})
     items = response.json()['items']
     assert items and all(item['topic'] == 'digital' and item['region'] in {'CN', 'global'} for item in items)
     assert client.get(ENDPOINT, params={'topic': 'public_service', 'region': 'US'}).json()['items'] == []
+
+
+def test_new_topics_have_actionable_low_risk_knowledge_and_unreviewed_high_risk_metadata(client):
+    for topic in ('home_life', 'learning_work', 'social', 'health'):
+        response = client.get(ENDPOINT, params={'topic': topic, 'region': 'CN'})
+        assert response.status_code == 200
+        available = [card for card in response.json()['items'] if card['availability'] == 'available']
+        assert available and all(card['risk'] == 'low' and card['applies_when'] and card['sources'] for card in available)
+
+    for knowledge_id in ('home.smoke-alarm.role', 'health.medication.prescriber'):
+        card = client.get(f'{ENDPOINT}/{knowledge_id}').json()
+        assert card['risk'] == 'high' and card['availability'] == 'needs_review'
+        assert card['version']['status'] == 'in_review' and card['version']['reviewer'] is None
+        assert card['sources'] and card['details'] is None and card['steps'] == []
+
+
+def test_user_correction_is_versioned_private_and_disposed_by_maintainer(tmp_path, monkeypatch, capsys):
+    from orchestra.lifeatlas_registry import KnowledgeRegistry, ReviewError, main
+
+    library = tmp_path / 'lifeatlas.db'
+    monkeypatch.setenv('LIFEATLAS_LIBRARY_DB', str(library))
+    monkeypatch.setattr(lifeatlas, 'utc_today', lambda: TODAY)
+    article_id = 'learning.spaced-review'
+    api = create_app(f'sqlite:///{tmp_path / "accounts.db"}')
+    with TestClient(api) as client:
+        def identity(name):
+            session = client.post('/v1/sessions', json={'display_name': name}, headers={'Idempotency-Key': str(uuid4())})
+            return {'Authorization': 'Bearer ' + session.json()['token']}
+
+        author, stranger = identity('纠错提交者'), identity('其他读者')
+        path = f'{ENDPOINT}/{article_id}/corrections'
+        payload = {'revision': 1, 'category': 'scope', 'description': '建议补充材料自动重复出现时的适用边界。'}
+        headers = {**author, 'Idempotency-Key': str(uuid4())}
+        assert client.post(path, json=payload, headers={'Idempotency-Key': str(uuid4())}).status_code in {401, 403}
+        assert client.get(path, headers=author).json() == {'items': []}
+        submitted = client.post(path, json=payload, headers=headers)
+        assert submitted.status_code == 201, submitted.text
+        correction = submitted.json()
+        assert correction['knowledge_id'] == article_id and correction['revision'] == 1 and correction['status'] == 'pending'
+        assert client.post(path, json=payload, headers=headers).json() == correction
+        assert client.post(path, json={**payload, 'description': '不同的说明'}, headers=headers).status_code == 409
+        assert client.get(path, headers=stranger).json() == {'items': []}
+        assert client.post(path, json={**payload, 'revision': 99},
+                           headers={**author, 'Idempotency-Key': str(uuid4())}).status_code == 409
+        assert 'corrections' not in client.get(f'{ENDPOINT}/{article_id}').json()
+
+        monkeypatch.setattr('sys.argv', ['lifeatlas_registry', 'corrections', '--status', 'pending'])
+        main()
+        assert json.loads(capsys.readouterr().out)[0]['id'] == correction['id']
+
+        # A successful correction records the replacement that actually passed editorial review.
+        registry = KnowledgeRegistry(library, baselines=lifeatlas.seed_knowledge())
+        article, _ = registry.inspect(article_id, 1)
+        replacement = article.model_copy(update={'revision': 2, 'applies_when': '适用于资料未被日常学习反复覆盖时。'})
+        registry.add(replacement, '补充适用边界')
+        registry.submit(article_id, 2)
+        with pytest.raises(ReviewError):
+            registry.decide_correction(correction['id'], 'resolved', reviewer='fixture-reviewer', reason='尚未发布', revision=2)
+        registry.approve(article_id, 2, reviewer='fixture-reviewer', change_reason='按教育指南复核')
+        registry.publish(article_id, 2, today=TODAY)
+        monkeypatch.setattr('sys.argv', ['lifeatlas_registry', 'decide-correction', correction['id'], 'resolved',
+                                       '--reviewer', 'fixture-reviewer', '--reason', '第2版补充适用边界', '--revision', '2'])
+        main()
+        decision = json.loads(capsys.readouterr().out)
+        assert decision['status'] == 'resolved' and decision['resolution_revision'] == 2
+        assert client.get(path, headers=author).json()['items'][0]['decision_reason'] == '第2版补充适用边界'
+        assert client.get(f'{ENDPOINT}/{article_id}').json()['version']['revision'] == 2
 
 
 def test_unreviewed_traffic_rule_exposes_metadata_without_teaching(client):

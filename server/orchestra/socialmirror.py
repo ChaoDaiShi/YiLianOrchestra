@@ -6,6 +6,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StrictBool
 
+from . import accounts
+from .api import Database, FeatureActor, meter_model
 from .deepseek import complete_json
 
 
@@ -52,18 +54,22 @@ def parse_suggestions(completion: dict | None) -> list[Suggestion]:
 
 
 @router.post('/suggestions', response_model=Suggestions)
-def suggestions(request: SuggestionRequest) -> Suggestions:
+def suggestions(request: SuggestionRequest, db: Database, actor: FeatureActor) -> Suggestions:
     if not request.consent:
         raise HTTPException(status_code=403, detail='请先确认将本次草稿与目标发给 DeepSeek。')
     if not request.draft.strip() or not request.goal.strip():
         raise HTTPException(status_code=422, detail='请填写草稿和本次改善目标。')
 
+    meter_model(db, actor, "socialmirror.model")
     payload = dumps({'draft': request.draft, 'goal': request.goal}, ensure_ascii=False)
     completion = complete_json(SYSTEM_PROMPT, payload, max_tokens=2600)
+    parsed = parse_suggestions(completion)
+    if actor is not None:
+        accounts.audit(db, "socialmirror.model", "available" if parsed else "no_model_result", actor.id)
+        db.commit()
     if completion is None:
         return Suggestions(original=request.draft, status='unavailable',
                            message='DeepSeek 当前不可用。你仍可编辑或复制原文。')
-    parsed = parse_suggestions(completion)
     if not parsed:
         return Suggestions(original=request.draft, status='unavailable',
                            message='DeepSeek 当前未返回完整建议。你仍可编辑或复制原文。')

@@ -6,10 +6,10 @@ from io import BytesIO
 from urllib.parse import parse_qs
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from orchestra import cinema_live
+from orchestra.api import create_app
 
 
 NOW = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
@@ -36,13 +36,11 @@ class Response(BytesIO):
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     monkeypatch.setenv("YINGLEXING_APP_ID", "unit-partner")
     monkeypatch.setenv("YINGLEXING_APP_SECRET", "unit-test-only")
     monkeypatch.setattr(cinema_live, "now", lambda: NOW)
-    app = FastAPI()
-    app.include_router(cinema_live.router)
-    with TestClient(app) as client:
+    with TestClient(create_app(f"sqlite:///{tmp_path / 'cinema.db'}")) as client:
         yield client
 
 

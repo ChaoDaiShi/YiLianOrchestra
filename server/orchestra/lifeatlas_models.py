@@ -1,10 +1,10 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, HttpUrl, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
 
 
-Topic = Literal['cinema', 'traffic', 'digital', 'public_service']
+Topic = Literal['cinema', 'traffic', 'digital', 'public_service', 'home_life', 'learning_work', 'social', 'health']
 Risk = Literal['low', 'high']
 VersionStatus = Literal['draft', 'in_review', 'published', 'deprecated', 'withdrawn']
 Availability = Literal['available', 'needs_review']
@@ -89,3 +89,30 @@ class KnowledgeCard(BaseModel):
 
 class KnowledgeCatalog(BaseModel):
     items: list[KnowledgeCard]
+
+
+CorrectionStatus = Literal['pending', 'resolved', 'dismissed']
+
+
+class CorrectionSubmission(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    revision: int = Field(ge=1)
+    category: Literal['fact', 'source', 'scope', 'other']
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    source_url: HttpUrl | None = None
+
+
+class KnowledgeCorrection(CorrectionSubmission):
+    id: str
+    knowledge_id: str
+    status: CorrectionStatus
+    submitted_at: datetime
+    reviewed_at: datetime | None = None
+    reviewer: str | None = None
+    decision_reason: str | None = None
+    resolution_revision: int | None = None
+
+
+class CorrectionList(BaseModel):
+    items: list[KnowledgeCorrection]

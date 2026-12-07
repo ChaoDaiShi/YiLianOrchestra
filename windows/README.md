@@ -2,6 +2,18 @@
 
 在项目根目录运行。需要 Python 3.11 或更新版本，以及能在本机命令行运行的 Blender。
 
+## 安装到 Windows 用户目录
+
+在 PowerShell 中使用当前 Windows 用户安装。可先预览安装目录和登录任务，再执行文件安装。
+
+```powershell
+$agentHome = Join-Path $env:LOCALAPPDATA 'YiLianOrchestra/TaskBridge'
+./windows/Install-TaskBridge.ps1 -InstallDirectory $agentHome -StartAtLogon -DryRun
+./windows/Install-TaskBridge.ps1 -InstallDirectory $agentHome
+```
+
+安装后可用 `python "$agentHome/taskbridge_agent.py"` 执行下节的 `pair` 和 `run`。选择其他安装目录时，将 `--config` 指定为该目录下的 `agent.json`。配对成功后，如需随当前 Windows 用户登录启动，再运行安装脚本并加上 `-StartAtLogon` 来注册 `YiLian-Orchestra-TaskBridge` 登录计划任务。
+
 ## 配对和启动
 
 先在已登录的涟桥界面生成一次性配对码。在 Windows 上指定要授权搜索的根目录和 Blender 可执行文件。
@@ -13,11 +25,15 @@ python windows/taskbridge_agent.py pair --api-url 'https://你的服务地址' `
 python windows/taskbridge_agent.py run
 ```
 
-配对配置保存在 `%LOCALAPPDATA%/YiLianOrchestra/TaskBridge/agent.json` 中，包含设备凭据。可通过 `--config` 指定配置路径。常驻时代理定期向服务确认在线状态，断网时继续轮询。使用 `Ctrl+C` 停止后，再次运行 `run` 即可恢复已完成结果的提交。用同一配置同时运行一台代理。`run --once` 可用于检查并处理一个任务。
+配对配置保存在 `%LOCALAPPDATA%/YiLianOrchestra/TaskBridge/agent.json` 中。设备令牌由当前 Windows 用户的 DPAPI 加密，旧配置首次启动时就地转换。更换 Windows 用户或电脑时重新配对。可通过 `--config` 指定配置路径。
+
+配对及每次启动时，代理查询 Blender 可执行文件的真实版本，向服务登记版本及查找、渲染预览能力。常驻时代理定期续报在线状态，断网时继续轮询。使用 `Ctrl+C` 停止后，再次运行 `run` 即可恢复已完成结果的提交。用同一配置同时运行一台代理。`run --once` 可用于检查并处理一个任务。
 
 查找任务只回传候选相对路径、大小和 SHA-256。用户在涟桥界面选择源工程和帧号并批准后，代理领取渲染任务，等待服务端确认接收，再验证所选源文件的大小和哈希。原始 `.blend` 保存在 Windows，生成的 PNG 和执行回执会回传。PNG 上限为 20 MiB，超限时本机仍保留预览。
 
 查找和渲染期间每 15 秒续租。租约失效时停止 Blender，依服务端状态处理。已完成的候选或结果写到配置旁的 `.outbox` 目录，临时失败时按最长 60 秒的间隔重试，恢复后补交。已确认、执行结果未知的任务不会在重启时重跑。对网络服务使用 HTTPS，Windows 本机环回联调可使用 HTTP。
+
+可在配对时传入 `--render-timeout 秒数` 保存任务渲染时限，或在 `run` 时覆盖。超时后代理停止本次 Blender 进程并提交 `BLENDER_TIMEOUT` 失败回执。单次本机预览使用 `render --timeout 秒数`。
 
 ## 本机查找和预览
 

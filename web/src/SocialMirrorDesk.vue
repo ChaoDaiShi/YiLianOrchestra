@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { authorizedFetch, readIdentity } from './identity'
 
 const emit = defineEmits<{ back: [] }>()
 const styles = { clear_firm: '清晰坚定', collaborative: '协作沟通' } as const
@@ -48,11 +49,12 @@ async function generate() {
   error.value = ''
   clipboardStatus.value = ''
   try {
-    const response = await fetch('/v1/socialmirror/suggestions', {
+    const response = await authorizedFetch('/socialmirror/suggestions', {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(requestBody),
-    })
+    }, readIdentity())
     if (!response.ok) {
       const failure = await response.json().catch(() => null)
       throw new Error(typeof failure?.detail === 'string' ? failure.detail : '暂时无法生成建议。你仍可编辑或复制原文。')

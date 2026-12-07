@@ -36,7 +36,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel) {
+internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel, openAccount: () -> Unit) {
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var draftId by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedDraft = state.drafts.firstOrNull { it.id == draftId }
@@ -51,7 +51,7 @@ internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel) {
                     modifier = Modifier.weight(1f),
                 ) { Text("写下目标") }
                 OutlinedButton(
-                    onClick = { dialog = if (state.session == null) "session" else "join" },
+                    onClick = { if (state.session == null) openAccount() else dialog = "join" },
                     enabled = !state.busy,
                     modifier = Modifier.weight(1f),
                 ) { Text("加入协作") }
@@ -70,8 +70,8 @@ internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel) {
         if (state.session == null) {
             item {
                 Panel {
-                    Hint("创建临时协作身份后，可以发布共享目标或接受邀请。")
-                    OutlinedButton(onClick = { dialog = "session" }, enabled = !state.busy) { Text("设置协作身份") }
+                    Hint("登录后可发布共享目标或接受邀请。")
+                    OutlinedButton(onClick = openAccount, enabled = !state.busy) { Text("打开账号") }
                 }
             }
         } else if (state.goals.isEmpty()) {
@@ -110,7 +110,7 @@ internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel) {
                         TextButton(
                             onClick = {
                                 draftId = draft.id
-                                dialog = if (state.session == null) "session-share" else "share"
+                                if (state.session == null) openAccount() else dialog = "share"
                             },
                             enabled = !state.busy && state.commands.none { it.draftId == draft.id },
                         ) { Text("分享目标") }
@@ -135,20 +135,6 @@ internal fun GoalsHome(state: OrchestraState, model: OrchestraViewModel) {
         ) { original ->
             model.saveDraft(original, selectedDraft)
             dialog = null
-        }
-        "session", "session-share" -> {
-            val forShare = dialog == "session-share"
-            EntryDialog(
-                title = "设置协作身份",
-                body = "参与者可以看到这个昵称。",
-                label = "协作昵称",
-                confirmLabel = "创建身份",
-                close = { dialog = null },
-                enabled = !state.busy,
-            ) { name ->
-                model.startSession(name)
-                dialog = if (forShare) "share" else null
-            }
         }
         "share" -> selectedDraft?.let { draft ->
             EntryDialog(

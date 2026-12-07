@@ -1,10 +1,25 @@
+buildscript {
+    dependencies {
+        constraints {
+            // Fix vulnerable transitive dependencies on the AGP build classpath.
+            classpath 'com.google.guava:guava:33.7.2-jre'
+            classpath 'org.apache.commons:commons-lang3:3.18.0'
+            classpath 'org.bitbucket.b_c:jose4j:0.9.6'
+            classpath 'org.bouncycastle:bcpkix-jdk18on:1.87'
+            classpath 'org.bouncycastle:bcprov-jdk18on:1.87'
+            classpath 'org.jdom:jdom2:2.0.6.1'
+        }
+    }
+}
+
 plugins {
     id 'com.android.application' version '9.5.3'
-    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
-    id 'com.google.devtools.ksp' version '2.3.9'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.4.21'
+    id 'com.google.devtools.ksp' version '2.3.15'
 }
 
 def orchestraApiUrl = providers.gradleProperty('orchestraApiUrl')
+def localSherpaAar = rootProject.file('../.local/sensevoice/sherpa-onnx-static-link-onnxruntime-2.0.3.aar')
 
 android {
     namespace = 'com.yilian.orchestra'
@@ -39,6 +54,10 @@ android {
 }
 
 dependencies {
+    constraints {
+        // Room's annotation processor also resolves Guava on the host JVM.
+        ksp 'com.google.guava:guava:33.7.2-jre'
+    }
     implementation platform('androidx.compose:compose-bom:2025.10.01')
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.foundation:foundation'
@@ -49,6 +68,9 @@ dependencies {
     implementation 'androidx.work:work-runtime-ktx:2.11.2'
     implementation 'androidx.room:room-runtime:2.8.4'
     implementation 'androidx.room:room-ktx:2.8.4'
+    implementation(localSherpaAar.isFile()
+        ? files(localSherpaAar)
+        : 'com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:2.0.3@aar')
     ksp 'androidx.room:room-compiler:2.8.4'
     testImplementation 'junit:junit:4.13.2'
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { request } from './api'
+import { readIdentity } from './identity'
 import { amountInCents, type CinemaFormat, type ImportedCinemaQuote } from './cinema'
 
 type Cinema = { cinema_id: string; name: string; city: string; address: string | null }
@@ -53,7 +54,7 @@ async function findCinemas() {
   schedules.value = null
   selected.value = null
   await load(async () => {
-    cinemas.value = await request<Live<Cinema>>('/cinema-live/cinemas?' + new URLSearchParams({ city: city.value.trim() }))
+    cinemas.value = await request<Live<Cinema>>('/cinema-live/cinemas?' + new URLSearchParams({ city: city.value.trim() }), readIdentity() ?? undefined)
   })
 }
 
@@ -62,7 +63,7 @@ async function findShowtimes() {
   selected.value = null
   await load(async () => {
     schedules.value = await request<Live<Showtime>>('/cinema-live/showtimes?' +
-      new URLSearchParams({ cinema_id: cinemaId.value, film: film.value.trim() }))
+      new URLSearchParams({ cinema_id: cinemaId.value, film: film.value.trim() }), readIdentity() ?? undefined)
   })
 }
 

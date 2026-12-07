@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, request, type Session } from './api'
+import { accountRequest, authorizedFetch, readIdentity, saveIdentity } from './identity'
 
 type Device = { id: string; name: string; online: boolean; revoked: boolean; last_seen_at: string }
 type Evidence = { path: string; size_bytes: number; sha256: string }
@@ -15,9 +16,8 @@ type Task = {
 }
 type Pairing = { code: string; expires_at: string }
 
-const emit = defineEmits<{ back: [] }>()
+const emit = defineEmits<{ back: []; account: [] }>()
 const route = '/taskbridge'
-const sessionKey = 'yilian-orchestra-participant'
 const statuses: Record<Status, string> = {
   CREATED: '等待电脑接收', LOCATING: '正在查找', APPROVAL_REQUIRED: '待确认工程与帧号',
   AUTHORIZED: '已批准，等待派发', DISPATCHED: '已派发，等待电脑确认', ACKNOWLEDGED: '电脑正在渲染',
@@ -27,15 +27,8 @@ const cancellable = new Set<Status>(['CREATED', 'LOCATING', 'APPROVAL_REQUIRED',
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' })
 const number = new Intl.NumberFormat('zh-CN')
 
-function storedSession(): Session | null {
-  try {
-    return JSON.parse(sessionStorage.getItem(sessionKey) ?? localStorage.getItem(sessionKey) ?? 'null') as Session | null
-  } catch {
-    return null
-  }
-}
-
-const session = ref(storedSession())
+const session = ref(readIdentity())
+const legacyEnabled = ref(false)
 const displayName = ref('')
 const accountCode = ref('')
 const confirmSwitch = ref(false)
@@ -64,9 +57,7 @@ const status = (value: Status) => statuses[value]
 const deviceName = (id: string) => devices.value.find(device => device.id === id)?.name ?? 'Windows 设备'
 
 function saveSession(value: Session) {
-  session.value = value
-  sessionStorage.setItem(sessionKey, JSON.stringify(value))
-  localStorage.setItem(sessionKey, JSON.stringify(value))
+  session.value = saveIdentity(value)
   pairing.value = null
   taskId.value = ''
   tasks.value = []
@@ -205,9 +196,7 @@ async function openPreview(item: Task) {
   const account = session.value
   if (!account || !item.receipt) return
   await action(async () => {
-    const response = await fetch('/v1' + route + '/tasks/' + item.id + '/artifact', {
-      headers: { Authorization: 'Bearer ' + account.token },
-    })
+    const response = await authorizedFetch(route + '/tasks/' + item.id + '/artifact', {}, account)
     if (!response.ok) throw new Error('读取预览失败。')
     const bytes = await response.arrayBuffer()
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
@@ -222,6 +211,8 @@ async function openPreview(item: Task) {
 
 let poll: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
+  void accountRequest<{ legacy_sessions_enabled: boolean }>('/config', 'GET')
+    .then(config => { legacyEnabled.value = config.legacy_sessions_enabled }).catch(() => {})
   void refresh()
   poll = setInterval(() => { if (!busy.value) void refresh() }, 4000)
 })
@@ -235,15 +226,19 @@ onUnmounted(() => {
   <main class="workspace bridge">
     <header class="workspace-header">
       <div><h1>涟桥 · 原位渲染</h1><p class="muted">在已授权的 Windows 电脑上预览 Blender 工程。</p></div>
-      <button type="button" class="button" @click="emit('back')">返回助手</button>
+      <div class="bridge-actions">
+        <button type="button" class="button" @click="emit('account')">账号与会话</button>
+        <button type="button" class="button" @click="emit('back')">返回助手</button>
+      </div>
     </header>
     <p v-if="error" class="bridge-error" role="alert">{{ error }}</p>
     <p v-if="syncError" class="bridge-error" role="status">{{ syncError }} 当前显示上次读取的状态。</p>
     <section v-if="!session" class="panel bridge-panel">
       <h2>连接账号</h2>
-      <form class="bridge-row" @submit.prevent="createIdentity">
+      <button type="button" class="button primary" @click="emit('account')">登录或注册账号</button>
+      <form v-if="legacyEnabled" class="bridge-row" @submit.prevent="createIdentity">
         <label>新账号名称<input v-model="displayName" maxlength="80" required></label>
-        <button class="button" :disabled="busy">创建账号</button>
+        <button class="button" :disabled="busy">创建开发临时身份</button>
       </form>
       <form class="bridge-row" @submit.prevent="connectIdentity">
         <label>另一端的账号接续码<input v-model="accountCode" maxlength="40" required autocomplete="off"></label>

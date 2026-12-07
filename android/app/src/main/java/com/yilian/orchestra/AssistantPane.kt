@@ -85,7 +85,7 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit, op
     val context = LocalContext.current
     val app = context.applicationContext
     val sync = remember(app) { OrchestraSync.get(app) }
-    val api = remember { GoalApi(BuildConfig.API_URL) }
+    val api = sync.remote
     val prefs = remember(app) { app.getSharedPreferences("assistant-transcript", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val entries by sync.assistantDao.entries().collectAsState(initial = emptyList())
@@ -140,7 +140,7 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit, op
             finally { busy = false; persist() }
         }
     }
-    suspend fun identity(): Session = sync.sessions.load() ?: sync.startSession("助手用户").also(model::assistantSession)
+    suspend fun identity(): Session = sync.sessions.load() ?: sync.startSession("助手用户")
     fun isActive(item: AssistantEntry) = item.status == "active" || item.status == "permission"
     fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
     suspend fun review(day: String) {
@@ -195,7 +195,7 @@ internal fun AssistantPane(model: OrchestraViewModel, openFabric: () -> Unit, op
             } else {
                 val body = json("text" to message, "now" to apiTime(OffsetDateTime.now()), "buffer" to buffer, "use_model" to allowModel)
                 cloudDraft?.let { body.put("draft", it) }
-                val response = api.assistantTurn(body)
+                val response = api.assistantTurn(body, sync.sessions.load())
                 clearCards()
                 privateDraft = null
                 cloudDraft = response.optJSONObject("draft")

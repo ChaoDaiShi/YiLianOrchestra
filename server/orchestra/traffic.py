@@ -10,6 +10,7 @@ from urllib.request import urlopen
 from xml.etree import ElementTree
 
 AMAP = "https://restapi.amap.com"
+AMAP_DRIVING_SOURCE = "https://lbs.amap.com/api/webservice/guide/api/newroute"
 HK_NEWS = "https://www.td.gov.hk/sc/special_news/trafficnews.xml"
 HK_SOURCE = "https://data.gov.hk/en-data/dataset/hk-td-tis_19-special-traffic-news-v2/resource/061016bc-3d38-4ca3-b0fb-9bbbc7273783"
 
@@ -98,6 +99,7 @@ def driving(origin, destination, city=""):
         "origin": start, "destination": end, "show_fields": "cost,tmcs", "strategy": "32",
     }, key)
     route = parse_amap_route(data, datetime.now(timezone.utc))
+    route["source"] = AMAP_DRIVING_SOURCE
     route["navigation"] = "https://uri.amap.com/navigation?" + urlencode({
         "from": f"{start},{origin}", "to": f"{end},{destination}", "mode": "car", "src": "yilian-orchestra",
     })

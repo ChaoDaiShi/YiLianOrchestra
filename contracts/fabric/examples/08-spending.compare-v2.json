@@ -1,0 +1,136 @@
+{
+  "dsl_version": "1.0",
+  "id": "spending.compare",
+  "definition_version": 2,
+  "title": "比较消费候选",
+  "authority": "shared",
+  "entry": "prepare",
+  "inputs": {
+    "intent": {
+      "type": "text",
+      "visibility": "shared"
+    },
+    "origin": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "destination": {
+      "type": "reference",
+      "visibility": "shared"
+    },
+    "budget_minor": {
+      "type": "integer",
+      "visibility": "shared"
+    },
+    "currency": {
+      "type": "text",
+      "visibility": "shared"
+    }
+  },
+  "outputs": {
+    "ranking": {
+      "type": "array",
+      "visibility": "shared",
+      "source": {
+        "node_output": {
+          "node": "rank",
+          "port": "ranking"
+        }
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "prepare",
+      "kind": "call",
+      "capability": "cloud.goal.prepare@1",
+      "target": "cloud",
+      "args": {
+        "intent": {
+          "input": "intent"
+        }
+      }
+    },
+    {
+      "id": "offers",
+      "kind": "call",
+      "capability": "cloud.offer.normalize@1",
+      "target": "cloud",
+      "args": {
+        "context": {
+          "node_output": {
+            "node": "prepare",
+            "port": "context"
+          }
+        }
+      },
+      "impact_keys": [
+        "offer.price.changed"
+      ]
+    },
+    {
+      "id": "route",
+      "kind": "call",
+      "capability": "cloud.travel.driving_route@1",
+      "target": "cloud",
+      "args": {
+        "origin": {
+          "input": "origin"
+        },
+        "destination": {
+          "input": "destination"
+        }
+      },
+      "impact_keys": [
+        "route.changed"
+      ]
+    },
+    {
+      "id": "merge",
+      "kind": "join",
+      "policy": "all_active"
+    },
+    {
+      "id": "rank",
+      "kind": "call",
+      "capability": "cloud.offer.compare@1",
+      "target": "cloud",
+      "args": {
+        "inputs": {
+          "node_output": {
+            "node": "merge",
+            "port": "results"
+          }
+        },
+        "budget_minor": {
+          "input": "budget_minor"
+        },
+        "currency": {
+          "input": "currency"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "prepare",
+      "to": "offers"
+    },
+    {
+      "from": "prepare",
+      "to": "route"
+    },
+    {
+      "from": "offers",
+      "to": "merge"
+    },
+    {
+      "from": "route",
+      "to": "merge"
+    },
+    {
+      "from": "merge",
+      "to": "rank"
+    }
+  ]
+}

@@ -12,10 +12,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal class OrchestraSync private constructor(private val context: Context) {
@@ -24,12 +27,48 @@ internal class OrchestraSync private constructor(private val context: Context) {
     private val dao = db.syncDao()
     private val lock = Mutex()
     private val bridgeLock = Mutex()
-    private val remote = GoalApi(endpoint)
+    private val renewal = Mutex()
+    val sessions = SessionStore(context, endpoint)
+    val remote = GoalApi(endpoint, ::credential, sessions::expire)
     private val bridge = TaskBridgeApi(remote)
     val privateDao = db.privateDao()
     val fabricDao = db.fabricDao()
     val assistantDao = db.assistantDao()
-    val sessions = SessionStore(context, endpoint)
+
+    suspend fun allowTrial(): Boolean = try {
+        remote.allowTrial()
+    } catch (error: ApiException) {
+        if (error.status == 404) true else throw error
+    }
+
+    suspend fun workerAllows(session: Session): Boolean = session.isAccount || try {
+        allowTrial()
+    } catch (_: java.io.IOException) {
+        true
+    }
+
+    private suspend fun credential(expected: Session): Session = renewal.withLock {
+        val current = sessions.load() ?: throw SessionExpired()
+        if (current.userId != expected.userId || current.sessionId != expected.sessionId) throw SessionExpired()
+        val now = Instant.now()
+        val expires = current.expiresAt ?: return@withLock current
+        if (expires.isAfter(now.plusSeconds(60))) return@withLock current
+        if (current.refreshExpiresAt?.isAfter(now) != true || current.refreshToken == null) {
+            sessions.expire(current)
+            throw SessionExpired()
+        }
+        withContext(NonCancellable) {
+            val renewed = try {
+                remote.renew(current.refreshToken)
+            } catch (error: ApiException) {
+                if (error.status != 401) throw error
+                sessions.expire(current)
+                throw SessionExpired()
+            }
+            if (!sessions.replace(current, renewed)) throw SessionExpired()
+            renewed
+        }
+    }
 
     fun profile(session: Session) = "$endpoint/${session.userId}"
 
@@ -96,7 +135,10 @@ internal class OrchestraSync private constructor(private val context: Context) {
         dao.removeCommand(id, bridgeProfile(session))
     }
 
-    suspend fun startSession(name: String): Session = remote.createSession(name).also(sessions::save)
+    suspend fun startSession(name: String): Session {
+        if (!allowTrial()) throw SignInRequired()
+        return remote.createSession(name).also(sessions::save)
+    }
 
     suspend fun refresh(session: Session, goalId: String?) = lock.withLock {
         val owner = profile(session)
@@ -142,6 +184,7 @@ internal class OrchestraSync private constructor(private val context: Context) {
 
     suspend fun resume(session: Session) {
         if (dao.waiting(profile(session)).isNotEmpty() || dao.waiting(bridgeProfile(session)).isNotEmpty()) schedule(session)
+        FabricDevice(context).resume(session)
     }
 
     suspend fun flush(session: Session): Boolean {
@@ -238,6 +281,11 @@ class OutboxWorker(context: Context, parameters: WorkerParameters) : CoroutineWo
         val sync = OrchestraSync.get(applicationContext)
         val session = sync.sessions.load() ?: return Result.success()
         if (sync.profile(session) != inputData.getString("profile")) return Result.success()
-        return if (sync.flush(session)) Result.success() else Result.retry()
+        if (!sync.workerAllows(session)) return Result.success()
+        return try {
+            if (sync.flush(session)) Result.success() else Result.retry()
+        } catch (_: AccountAccessError) {
+            Result.success()
+        }
     }
 }

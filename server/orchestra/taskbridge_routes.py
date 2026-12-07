@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select, update
 
 from .api import Actor, Bearer, Database, session_token
+from .accounts import Profile, audit, open_session
 from .schemas import SessionView
 from .storage import User, execute_once
 from . import taskbridge as bridge
@@ -32,10 +33,17 @@ def issue_pairing(body: bridge.PairingRequest, db: Database, actor: Actor):
     return {"code": code, "expires_at": bridge.iso(expires_at)}
 
 
-@router.post("/account/pair", response_model=SessionView)
+@router.post("/account/pair")
 def pair_account(body: bridge.PairCode, request: Request, db: Database):
     owner = bridge.use_pairing(db, body.code, "account", bridge.clock())
     actor = db.get(User, owner)
+    if db.get(Profile, owner) is not None:
+        result = open_session(db, actor, "账号接续")
+        audit(db, "session.pair", "accepted", owner)
+        db.commit()
+        return result
+    if request.app.state.production:
+        raise HTTPException(403, "正式环境的接续码须由已登录账号签发")
     db.commit()
     return {"user_id": owner, "display_name": actor.display_name,
             "token": session_token(request.app.state.session_secret, owner)}
@@ -47,7 +55,8 @@ def pair_device(body: bridge.PairDevice, db: Database):
     owner = bridge.use_pairing(db, body.code, "windows", now)
     token = token_urlsafe(32)
     device = bridge.Device(id=str(uuid4()), user_id=owner, name=body.name,
-                           token_hash=sha256(token.encode()).hexdigest(), last_seen_at=now)
+                           token_hash=sha256(token.encode()).hexdigest(), last_seen_at=now,
+                           capabilities=body.capabilities.model_dump() if body.capabilities else None)
     db.add(device)
     db.commit()
     return {"id": device.id, "name": device.name, "token": token}
@@ -185,8 +194,10 @@ def job_view(task: bridge.Task) -> dict:
 
 
 @router.post("/worker/claim", response_model=bridge.JobView)
-def claim_job(db: Database, worker: Worker):
+def claim_job(db: Database, worker: Worker, body: bridge.DeviceClaim | None = None):
     now = bridge.clock()
+    if body is not None and body.capabilities is not None:
+        db.get(bridge.Device, worker).capabilities = body.capabilities.model_dump()
     pending = db.scalars(select(bridge.Task).where(
         bridge.Task.device_id == worker,
         bridge.Task.status.in_((*bridge.ACTIVE, "CREATED", "AUTHORIZED")),

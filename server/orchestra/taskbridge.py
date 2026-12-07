@@ -42,6 +42,7 @@ class Device(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     last_seen_at: Mapped[int]
     revoked_at: Mapped[int | None]
+    capabilities: Mapped[dict | None] = mapped_column(JSON)
 
 
 class Task(Base):
@@ -81,8 +82,20 @@ class PairCode(BaseModel):
     code: str = Field(min_length=1, max_length=40)
 
 
+class DeviceCapabilities(BaseModel):
+    platform: Literal["windows"]
+    agent_version: str = Field(min_length=1, max_length=32)
+    blender_version: str | None = Field(default=None, min_length=1, max_length=32)
+    actions: list[Literal["blend.lookup", "blend.render.preview"]] = Field(max_length=2)
+
+
+class DeviceClaim(BaseModel):
+    capabilities: DeviceCapabilities | None = None
+
+
 class PairDevice(PairCode):
     name: str = Field(min_length=1, max_length=100)
+    capabilities: DeviceCapabilities | None = None
 
 
 class CreateTask(BaseModel):
@@ -160,6 +173,7 @@ class DeviceView(BaseModel):
     online: bool
     last_seen_at: datetime
     revoked: bool
+    capabilities: DeviceCapabilities | None = None
 
 
 class PairedDevice(BaseModel):
@@ -243,6 +257,7 @@ def device_view(device: Device, now: int) -> dict:
     return {
         "id": device.id, "name": device.name, "online": device.revoked_at is None and now - device.last_seen_at <= PRESENCE_SECONDS,
         "last_seen_at": iso(device.last_seen_at), "revoked": device.revoked_at is not None,
+        "capabilities": device.capabilities,
     }
 
 

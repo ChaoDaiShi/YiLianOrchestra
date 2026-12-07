@@ -235,7 +235,14 @@ def main():
     registry = load(ROOT / "capabilities.v1.json")["capabilities"]
     flows = [load(path) for path in sorted(EXAMPLES.glob("0*-*.json"))]
     definitions = {(flow["id"], flow["definition_version"]): flow for flow in flows}
-    require(len(flows) == 7 and len(definitions) == len(flows), "expected seven distinct definitions")
+    require(len(flows) == 10 and len(definitions) == len(flows), "expected ten distinct definitions")
+    route_ports = registry["cloud.travel.driving_route@1"]["outputs"]
+    require(set(route_ports) == {"route"}, "road lookup may not provide action timing")
+    for key in (("spending.compare", 2), ("travel.routes", 2)):
+        require(any(node.get("capability") == "cloud.travel.driving_route@1" for node in definitions[key]["nodes"]),
+                f"{key} must query road data")
+    require(definitions[("travel.weekend", 2)]["nodes"][0]["definition"] == {"id": "travel.routes", "version": 2},
+            "travel itinerary must use the road lookup subflow")
     def check(flow):
         workflow_check.validate(flow)
         validate_flow(flow, definitions, registry)
@@ -274,7 +281,7 @@ def main():
     reject("incorrect input type", invalid, check)
 
     invalid = deepcopy(flows[4])
-    invalid["nodes"][0]["definition"]["version"] = 2
+    invalid["nodes"][0]["definition"]["version"] = 99
     reject("unpublished subflow version", invalid, check)
 
     invalid = deepcopy(flows[4])
