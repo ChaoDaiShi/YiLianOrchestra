@@ -22,6 +22,13 @@ export function showingId(provider: string, cinema: string, showing: string, sta
   return JSON.stringify([provider, cinema, showing, startsAt])
 }
 
+export function refreshCinemaQuote(quote: ImportedCinemaQuote, previous?: CinemaOffer): CinemaOffer {
+  const sameShowing = previous?.origin === 'provider' && previous.id === quote.id
+    && previous.label === quote.label && previous.hall === quote.hall
+    && previous.format === quote.format && previous.providerFormat === quote.providerFormat
+  return { ...quote, origin: 'provider', evidence: sameShowing ? { ...previous.evidence } : {} }
+}
+
 export function isCurrentOffer(offer: CinemaOffer, now: number): boolean {
   return offer.validUntil === null || Date.parse(offer.validUntil) > now
 }

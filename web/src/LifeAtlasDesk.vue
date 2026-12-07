@@ -54,6 +54,7 @@ const situations = ref<Situation[]>([])
 const chosenSituation = ref('')
 const scene = computed(() => situations.value.find(item => item.id === chosenSituation.value))
 const cinema = ref<CinemaCatalog | null>(null)
+const cinemaOpen = ref(false)
 const scenarioError = ref('')
 const scenarioBusy = ref(false)
 
@@ -66,13 +67,15 @@ async function loadSituations() {
   }
 }
 
-async function compareCinema() {
+async function toggleCinema() {
+  if (cinemaOpen.value) { cinemaOpen.value = false; return }
   if (scenarioBusy.value) return
   scenarioBusy.value = true
   scenarioError.value = ''
   try {
     updateDate()
     cinema.value = await request<CinemaCatalog>('/lifeatlas/cinema')
+    cinemaOpen.value = true
   } catch {
     scenarioError.value = '暂时无法打开观影比较。'
   } finally {
@@ -219,10 +222,12 @@ onUnmounted(() => {
             <button v-for="article in scene.articles" :key="article.id" type="button" class="button"
               :disabled="busy" @click="open(article)">{{ article.title }}{{ article.availability === 'needs_review' ? '（待复核）' : '' }}</button>
             <button v-if="scene.action === 'compare_cinema'" type="button" class="button primary"
-              :disabled="scenarioBusy" @click="cinema ? cinema = null : compareCinema()">{{ cinema ? '收起观影比较' : '打开观影比较' }}</button>
+              :disabled="scenarioBusy" :aria-expanded="cinemaOpen" @click="toggleCinema">{{ cinemaOpen ? '收起观影比较' : '打开观影比较' }}</button>
           </div>
-          <CinemaDecision v-if="cinema && scene.action === 'compare_cinema'" :catalog="cinema" :today="today" />
         </section>
+        <!-- Keep the unfinished comparison mounted only within this desk session. -->
+        <CinemaDecision v-if="cinema" v-show="cinemaOpen && scene?.action === 'compare_cinema'"
+          :catalog="cinema" :today="today" />
         <p v-if="scenarioError" role="status">{{ scenarioError }}</p>
       </section>
       <form class="atlas-search" aria-label="知识检索" @submit.prevent="search">

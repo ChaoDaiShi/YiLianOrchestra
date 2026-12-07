@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { amountInCents, chooseCinema, showingId } from '../src/cinema.ts'
+import { amountInCents, chooseCinema, refreshCinemaQuote, showingId } from '../src/cinema.ts'
 
 const now = Date.parse('2026-12-07T12:00:00Z')
 const id = (number, cinema = 'venue') => showingId('fixture', cinema, number, '2026-12-07T14:00:00Z')
@@ -47,4 +47,23 @@ test('exact total cap and tie are deterministic', () => {
   assert.equal(chooseCinema([verified], 7800, 'frame', now).offer.id, verified.id)
   const same = sample('D', 5400, 'standard')
   assert.equal(chooseCinema([same, regular], 5400, 'cost', now).offer.id, regular.id)
+})
+
+test('refreshing only amount and expiry keeps showing evidence and reranks against the same cap', () => {
+  const before = { ...verified, origin: 'provider', hall: 'IMAX 1', providerFormat: 'IMAX' }
+  const { origin, evidence, ...quote } = before
+  const refreshed = refreshCinemaQuote({ ...quote, total: 8000, validUntil: '2026-12-07T13:00:00Z' }, before)
+  assert.deepEqual(refreshed.evidence, evidence)
+  assert.notEqual(refreshed.evidence, evidence)
+  assert.equal(chooseCinema([refreshed, regular], 9000, 'frame', now).offer.total, 8000)
+  assert.equal(chooseCinema([refreshed, regular], 7900, 'frame', now).status, 'no_confirmed_match')
+})
+test('new or materially changed showing cannot inherit old evidence', () => {
+  const before = { ...verified, origin: 'provider', hall: 'IMAX 1', providerFormat: 'IMAX' }
+  const { origin, evidence, ...quote } = before
+  for (const change of [{ id: id('other') }, { label: 'other film' }, { hall: 'Hall 2' },
+    { format: 'standard' }, { providerFormat: 'other tag' }]) {
+    assert.deepEqual(refreshCinemaQuote({ ...quote, ...change }, before).evidence, {})
+  }
+  assert.deepEqual(refreshCinemaQuote(quote).evidence, {})
 })

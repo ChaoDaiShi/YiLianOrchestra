@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { amountInCents, chooseCinema, isCurrentOffer, type CinemaCatalog, type CinemaOffer,
+import { amountInCents, chooseCinema, isCurrentOffer, refreshCinemaQuote, type CinemaCatalog, type CinemaOffer,
   type CinemaFormat, type CinemaPreference, type ImportedCinemaQuote } from './cinema'
 import CinemaLive from './CinemaLive.vue'
 import { readCinemaPreferences } from './lifeModel'
@@ -24,7 +24,7 @@ const decision = computed(() => chooseCinema(rows.value, amountInCents(budget.va
 const benefitName = computed(() => preference.value === 'frame' ? '扩展画幅' : '空间音效')
 
 function putQuote(quote: ImportedCinemaQuote) {
-  offers.set(quote.id, { ...quote, origin: 'provider', evidence: {} })
+  offers.set(quote.id, refreshCinemaQuote(quote, offers.get(quote.id)))
   now.value = Date.now()
 }
 function addManual() {
