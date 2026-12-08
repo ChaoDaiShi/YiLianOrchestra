@@ -133,14 +133,17 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           cd android
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.orchestra_cloud=true \
-            -Pandroid.testInstrumentationRunnerArguments.orchestra_evidence=true
-          find app/build/outputs/androidTest-results/connected -name 'TEST-*.xml' -print -quit | grep .
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+          adb install app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w -e class com.yilian.orchestra.ProductionCleanInstallTest \
+            -e orchestra_cloud true -e orchestra_evidence true \
+            com.yilian.orchestra.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/orchestra-android-instrumentation.log"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/orchestra-android-instrumentation.log"
           mkdir -p "$RUNNER_TEMP/orchestra-android-evidence"
           for name in android-clean-assistant android-chat-result-reopened android-inbox-empty android-assistant-local; do
             adb exec-out run-as com.yilian.orchestra cat "files/$name.png" > "$RUNNER_TEMP/orchestra-android-evidence/$name.png"
-            test -s "$RUNNER_TEMP/orchestra-android-evidence/$name.png"
+            python -c 'import sys; from pathlib import Path; assert Path(sys.argv[1]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), sys.argv[1]' "$RUNNER_TEMP/orchestra-android-evidence/$name.png"
           done
           adb shell pm clear com.yilian.orchestra
           adb shell am instrument -w -e class com.yilian.orchestra.DailyFlowTest -e orchestra_daily true \
@@ -183,10 +186,11 @@ jobs:
             ${{ runner.temp }}/orchestra-emulator.log
             ${{ runner.temp }}/orchestra-android-api.log
             ${{ runner.temp }}/orchestra-android-worker.log
+            ${{ runner.temp }}/orchestra-android-instrumentation.log
             ${{ runner.temp }}/orchestra-android-evidence/
             ${{ runner.temp }}/orchestra-daily.log
             ${{ runner.temp }}/orchestra-upgrade-emulator.log
             ${{ runner.temp }}/orchestra-upgrade/upgrade.json
             ${{ runner.temp }}/orchestra-upgrade/prior-installed-write.log
-            android/app/build/outputs/androidTest-results/connected/
+            android/app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
