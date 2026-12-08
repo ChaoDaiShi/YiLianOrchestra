@@ -81,7 +81,7 @@ def verify(device, base, previous_draft):
     existing_title = "CloudBaseline" + suffix
     offline_title = "OfflinePublished" + suffix
     device.start()
-    tap(device, "目标")
+    device.open_page("目标")
     if previous_draft:
         seek(device, previous_draft, scroll=True)
         home_top(device)
@@ -104,7 +104,7 @@ def verify(device, base, previous_draft):
         seek(device, "待同步 · 联网后提交", scroll=True)
         device.command("shell", "am", "force-stop", PACKAGE)
         device.start()
-        tap(device, "目标")
+        device.open_page("目标")
         seek(device, "发布目标 · " + offline_title, scroll=True)
         seek(device, existing_title, scroll=True)
         print("PASS offline command and cached goal survive Android process restart", flush=True)

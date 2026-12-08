@@ -42,6 +42,20 @@ class Device:
     def tap(self, label):
         self.tap_node(self.text(label))
 
+    def open_page(self, label):
+        direct = next((node for node in self.nodes() if node.get("text") == label), None)
+        if direct is not None:
+            self.tap_node(direct)
+            return
+        if not any(node.get("text") == "更多" for node in self.nodes()):
+            self.tap("返回")
+            direct = next((node for node in self.nodes() if node.get("text") == label), None)
+            if direct is not None:
+                self.tap_node(direct)
+                return
+        self.tap("更多")
+        self.tap(label)
+
     def input(self, value, label=None):
         field = self.locate(lambda node: node.get("class") == "android.widget.EditText", "text field")
         self.tap_node(self.text(label) if label else field)
@@ -57,7 +71,7 @@ def verify(device, *, local_only, cloud_only):
     title = "OrchestraSharedQA"
     if not cloud_only:
         device.start()
-        device.tap("目标")
+        device.open_page("目标")
         device.text("目标工作台")
         device.tap("写下目标")
         device.input(draft)
@@ -65,19 +79,19 @@ def verify(device, *, local_only, cloud_only):
         device.text(draft)
         device.command("shell", "am", "force-stop", PACKAGE)
         device.start()
-        device.tap("目标")
+        device.open_page("目标")
         device.text(draft)
         print("PASS Android draft survives a process restart", flush=True)
-        device.tap("本机")
+        device.open_page("本机")
         device.input("2027-01-09%s09:00", "忙碌开始")
         device.input("2027-01-09%s10:00", "忙碌结束")
         device.tap("保存忙碌时段")
         device.text("清除时段")
         device.command("shell", "am", "force-stop", PACKAGE)
         device.start()
-        device.tap("本机")
+        device.open_page("本机")
         device.text("清除时段")
-        device.tap("目标")
+        device.open_page("目标")
         print("PASS Android private busy window survives a process restart", flush=True)
     if local_only:
         return

@@ -9,13 +9,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +74,7 @@ private data class QuoteInput(val name: String = "", val price: String = "", val
 private fun minorUnits(value: String) =
     runCatching { value.toBigDecimal().movePointRight(2).longValueExact() }.getOrNull()?.takeIf { it >= 0 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AssistantPlanCard(session: Session, planId: String, openBridge: (String) -> Unit,
     openFabric: () -> Unit, eager: Boolean = true) {
@@ -99,7 +107,7 @@ internal fun AssistantPlanCard(session: Session, planId: String, openBridge: (St
     fun receive(value: JSONObject) {
         plan = value
         val steps = value.getJSONArray("steps").planObjects()
-        if (selected?.let { steps.getOrNull(it)?.has("form") } != true) selected = steps.indexOfFirst { it.has("form") }.takeIf { it >= 0 }
+        if (selected?.let { steps.getOrNull(it)?.has("form") } == false) selected = null
     }
 
     fun refresh() = run {
@@ -113,6 +121,8 @@ internal fun AssistantPlanCard(session: Session, planId: String, openBridge: (St
     LaunchedEffect(session.userId, planId) { if (eager) refresh() }
     val current = plan
     val steps = current?.optJSONArray("steps").planObjects()
+    val ready = steps.indexOfFirst { it.has("form") }.takeIf { it >= 0 }
+    val canApprove = current != null && !current.optBoolean("paused") && !current.optBoolean("cancelled")
     val awaiting = steps.any { it.optString("state") == "SUBMITTED" }
     LaunchedEffect(planId, awaiting, eager) {
         while (awaiting && eager) { delay(5000); refresh() }
@@ -120,6 +130,9 @@ internal fun AssistantPlanCard(session: Session, planId: String, openBridge: (St
 
     Panel {
         if (error.isNotBlank()) Hint(error)
+        if (canApprove && ready != null) {
+            Button(enabled = !busy, onClick = { selected = ready }) { Text("核对并批准") }
+        }
         OutlinedButton(onClick = ::refresh, enabled = !busy) { Text(if (current == null) "查看任务状态" else "刷新执行状态") }
         if (current != null) {
             val paused = current.optBoolean("paused")
@@ -186,27 +199,8 @@ internal fun AssistantPlanCard(session: Session, planId: String, openBridge: (St
                     receive(JSONObject(api.fabricPost(session, "$path/revise", body, UUID.randomUUID().toString())))
                     selected = steps.size
                 } }) { Text("调整预算或报价") }
-                val form = item.optJSONObject("form")
-                if (form != null && !paused && !cancelled) {
-                    if (selected == index) key(planId, index, current.getInt("revision")) {
-                        TaskApprovalForm(item, form, devices, busy, openFabric) { arguments ->
-                            run {
-                                val body = json("expected_revision" to current.getInt("revision"), "step_index" to index,
-                                    "approve" to true, "arguments" to arguments)
-                                val prefs = context.getSharedPreferences("assistant-plan-approvals", android.content.Context.MODE_PRIVATE)
-                                val key = "${session.userId}:$planId"
-                                val canonical = body.toString()
-                                val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()).joinToString("") { "%02x".format(it) }
-                                val stored = prefs.getString(key, "").orEmpty()
-                                val requestId = stored.substringAfter(':').takeIf { stored.substringBefore(':') == digest }
-                                    ?: UUID.randomUUID().toString()
-                                prefs.edit().putString(key, "$digest:$requestId").apply()
-                                body.put("request_id", requestId)
-                                receive(JSONObject(api.fabricPost(session, "$path/advance", body, requestId)))
-                                prefs.edit().remove(key).apply()
-                            }
-                        }
-                    } else OutlinedButton(onClick = { selected = index }) { Text("审阅此步") }
+                if (canApprove && index != ready && item.has("form")) {
+                    OutlinedButton(enabled = !busy, onClick = { selected = index }) { Text("核对第 " + (index + 1) + " 步") }
                 }
             }
             if (!cancelled) {
@@ -216,6 +210,40 @@ internal fun AssistantPlanCard(session: Session, planId: String, openBridge: (St
                 TextButton(enabled = !busy, onClick = { run {
                     receive(JSONObject(api.fabricPost(session, "$path/cancel", json("expected_revision" to current.getInt("revision")), UUID.randomUUID().toString())))
                 } }) { Text("停止未派发步骤") }
+            }
+        }
+    }
+    val selectedIndex = selected
+    val step = selectedIndex?.let(steps::getOrNull)
+    val form = step?.optJSONObject("form")
+    if (canApprove && current != null && selectedIndex != null && step != null && form != null) {
+        ModalBottomSheet(
+            onDismissRequest = { if (!busy) selected = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle(form.optString("title", "核对执行参数"))
+                if (error.isNotBlank()) Hint(error)
+                key(planId, selectedIndex, current.getInt("revision")) {
+                    TaskApprovalForm(step, form, devices, busy, openFabric) { arguments ->
+                        run {
+                            val body = json("expected_revision" to current.getInt("revision"), "step_index" to selectedIndex,
+                                "approve" to true, "arguments" to arguments)
+                            val prefs = context.getSharedPreferences("assistant-plan-approvals", android.content.Context.MODE_PRIVATE)
+                            val key = "${session.userId}:$planId"
+                            val digest = MessageDigest.getInstance("SHA-256").digest(body.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+                            val stored = prefs.getString(key, "").orEmpty()
+                            val requestId = stored.substringAfter(':').takeIf { stored.substringBefore(':') == digest } ?: UUID.randomUUID().toString()
+                            prefs.edit().putString(key, "$digest:$requestId").apply()
+                            body.put("request_id", requestId)
+                            receive(JSONObject(api.fabricPost(session, "$path/advance", body, requestId)))
+                            prefs.edit().remove(key).apply()
+                            selected = null
+                        }
+                    }
+                }
+                TextButton(enabled = !busy, onClick = { selected = null }) { Text("暂不批准") }
             }
         }
     }

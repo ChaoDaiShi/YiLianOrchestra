@@ -61,7 +61,9 @@ internal fun DailyInboxPane(session: Session?, shared: DailyShare?, consumeShare
     val scope = rememberCoroutineScope()
     val records by remember(profile) { store.dao.items(profile) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val entries by remember(profile) { sync.assistantDao.entries(profile) }.collectAsStateWithLifecycle(initialValue = emptyList())
-    var tab by rememberSaveable(profile, targetId, showSources) { mutableStateOf(if (showSources) "来源" else if (targetId != null) "日程" else "待核对") }
+    var tab by rememberSaveable(profile, targetId, showSources) {
+        mutableStateOf(if (showSources) "来源与提醒" else if (targetId != null) "日程" else "待核对")
+    }
     var error by remember(profile) { mutableStateOf("") }
     var notice by remember(profile) { mutableStateOf("") }
     var busy by remember(profile) { mutableStateOf(false) }
@@ -140,7 +142,7 @@ internal fun DailyInboxPane(session: Session?, shared: DailyShare?, consumeShare
     LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                for (name in listOf("待核对", "日程", "来源")) {
+                for (name in listOf("待核对", "日程", "来源与提醒")) {
                     FilterChip(selected = tab == name, onClick = { tab = name }, label = { Text(name) })
                 }
             }
@@ -267,7 +269,7 @@ internal fun DailyInboxPane(session: Session?, shared: DailyShare?, consumeShare
                 }, removeEvidence = { deleteId = it })
             }
         }
-        if (tab == "来源") {
+        if (tab == "来源与提醒") {
             item { DailySourcesPanel(store, profile, busy, action = ::work, download = { save.launch("orchestra-private-inbox.json") }) }
             items(records.filter { it.processingStatus !in DailyStore.reviewable && it.entryId == null }, key = { it.id }) { record ->
                 DailySourceCard(record, review = null, dismiss = { deleteId = record.id })

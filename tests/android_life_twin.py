@@ -31,11 +31,11 @@ def tap(device, label, **options):
 def verify(device, migration_marker):
     device.start()
     if migration_marker is not None:
-        tap(device, "目标")
+        device.open_page("目标")
         find(device, migration_marker, scroll=True)
         print("PASS pre-upgrade Room draft survives installation over version 4", flush=True)
 
-    tap(device, "生活")
+    device.open_page("生活")
     find(device, "生活近况")
     label = "LifeTwinQA_" + uuid4().hex[:8]
     tap(device, "记一件事")

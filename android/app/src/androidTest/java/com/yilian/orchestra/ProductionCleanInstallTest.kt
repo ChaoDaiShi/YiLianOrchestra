@@ -57,8 +57,19 @@ class ProductionCleanInstallTest {
             assertTrue(sync.privateDatabase.personalFabricDao().list(profile).isEmpty())
             saveEvidence("android-clean-assistant")
 
+            click("事务")
+            awaitNode { it.text?.toString()?.startsWith("暂无待核对信息") == true }
+            saveEvidence("android-inbox-empty")
+            click("来源与提醒")
+            awaitNode { it.text?.toString() == "尚未允许任何应用。" }
+            click("助手")
+            enterText("你好")
+            click("发送")
+            awaitNode { it.text?.toString()?.startsWith("你好。你可以在这里记待办") == true }
+            saveEvidence("android-assistant-local")
             click("生活")
             awaitNode { it.text?.toString() == "这台设备还没有生活记录。" }
+            click("更多")
             click("知涟")
             awaitNode { it.text?.toString() == "浏览公共知识" }
             assertFalse(findNode { it.text?.toString() == "查看条目" } != null)
@@ -137,6 +148,8 @@ class ProductionCleanInstallTest {
             awaitNode { it.text?.toString() == "你想完成什么？" }
             enterText("查询知涟 IMAX")
             click("发送")
+            scrollToText("核对并批准")
+            click("核对并批准")
             scrollToText("批准并执行此步")
             click("批准并执行此步")
             val plans = JSONArray(sync.remote.fabricGet(actor, "/assistant/plans"))

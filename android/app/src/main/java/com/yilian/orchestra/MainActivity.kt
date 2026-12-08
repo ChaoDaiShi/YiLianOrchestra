@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,14 +16,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -54,8 +58,7 @@ import kotlinx.coroutines.launch
 internal const val OPEN_SCREEN_ASSIST = "com.yilian.orchestra.OPEN_SCREEN_ASSIST"
 
 private val mainTabs = listOf(
-    "助手" to R.drawable.ic_nav_chat, "生活" to R.drawable.ic_nav_life, "目标" to R.drawable.ic_nav_goal,
-    "本机" to R.drawable.ic_nav_device, "流程" to R.drawable.ic_nav_flow, "涟桥" to R.drawable.ic_nav_bridge,
+    "助手" to R.drawable.ic_nav_chat, "事务" to R.drawable.ic_nav_inbox, "生活" to R.drawable.ic_nav_life,
 )
 
 private val orchestraColors = lightColorScheme(
@@ -185,6 +188,7 @@ private fun OrchestraApp(
     var page by rememberSaveable { mutableStateOf("助手") }
     var beforeFeature by rememberSaveable { mutableStateOf("助手") }
     var beforeScreenAssist by rememberSaveable { mutableStateOf("助手") }
+    var beforeDaily by rememberSaveable { mutableStateOf("助手") }
     var beforeModel by rememberSaveable { mutableStateOf("账号") }
     var mirrorDraft by remember { mutableStateOf<String?>(null) }
     var screenDraft by remember { mutableStateOf<String?>(null) }
@@ -195,20 +199,27 @@ private fun OrchestraApp(
     var localDailyShare by remember { mutableStateOf<DailyShare?>(null) }
     var dailySources by rememberSaveable { mutableStateOf(false) }
     var activeDailyTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟", "工具计划", "权限中心", "事务收件箱")
+    var moreOpen by remember { mutableStateOf(false) }
+    val featureOpen = page !in setOf("助手", "事务收件箱", "生活")
+    fun openFeature(target: String) {
+        moreOpen = false
+        if (page != target) {
+            if (!featureOpen) beforeFeature = page
+            page = target
+        }
+    }
     fun openDaily(showSources: Boolean = false) {
-        if (page != "事务收件箱") beforeFeature = page
+        if (page != "事务收件箱") beforeDaily = page
         dailySources = showSources
         activeDailyTarget = null
         page = "事务收件箱"
     }
     fun openAccount() {
-        beforeFeature = page
-        page = "账号"
+        openFeature("账号")
     }
     fun openBridgeTask(taskId: String) {
         bridgeTaskId = taskId
-        page = "涟桥"
+        openFeature("涟桥")
     }
     fun openScreenAssist() {
         if (page != "屏幕辅助") {
@@ -220,6 +231,7 @@ private fun OrchestraApp(
         page = when (page) {
             "个人模型" -> beforeModel
             "屏幕辅助" -> beforeScreenAssist
+            "事务收件箱" -> beforeDaily
             else -> beforeFeature
         }
     }
@@ -248,7 +260,7 @@ private fun OrchestraApp(
             openScreenAssist()
         }
     }
-    BackHandler(detail != null || featureOpen) {
+    BackHandler(detail != null || featureOpen || page == "事务收件箱") {
         if (detail != null) model.leaveGoal() else closeFeature()
     }
 
@@ -259,6 +271,7 @@ private fun OrchestraApp(
                     val title = when {
                         detail != null -> "目标详情"
                         page == "生活" -> "生活孪生"
+                        page == "事务收件箱" -> page
                         featureOpen -> page
                         else -> "忆涟·万象序"
                     }
@@ -273,12 +286,18 @@ private fun OrchestraApp(
                         TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
                     }
                     if (detail == null && !featureOpen) {
-                        IconButton(onClick = { beforeFeature = page; page = "权限中心" }) {
-                            Icon(painterResource(R.drawable.ic_permission), contentDescription = "权限中心")
+                        Box {
+                            TextButton(onClick = { moreOpen = true }) { Text("更多") }
+                            DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                for (name in listOf("知涟", "言涟", "目标", "工具计划", "流程", "涟桥")) {
+                                    DropdownMenuItem(text = { Text(name) }, onClick = { openFeature(name) })
+                                }
+                                HorizontalDivider()
+                                for (name in listOf("本机", "权限中心", "账号", "服务与版本")) {
+                                    DropdownMenuItem(text = { Text(name) }, onClick = { openFeature(name) })
+                                }
+                            }
                         }
-                        TextButton(onClick = { beforeFeature = page; page = "知涟" }) { Text("知涟") }
-                        TextButton(onClick = { beforeFeature = page; page = "言涟" }) { Text("言涟") }
-                        TextButton(onClick = ::openAccount) { Text("账号") }
                     }
                 },
             )
@@ -287,11 +306,17 @@ private fun OrchestraApp(
         bottomBar = {
             if (detail == null && !featureOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 for ((tab, icon) in mainTabs) {
+                    val destination = if (tab == "事务") "事务收件箱" else tab
                     NavigationBarItem(
-                        selected = page == tab,
-                        onClick = { page = tab },
+                        selected = page == destination,
+                        onClick = { if (page != destination) { if (tab == "事务") openDaily() else page = destination } },
                         icon = { Icon(painterResource(icon), contentDescription = null) },
                         label = { Text(tab) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                        ),
                     )
                 }
             }
@@ -302,15 +327,14 @@ private fun OrchestraApp(
             when {
                 detail != null -> GoalDetail(detail, state, model)
                 page == "助手" -> pages.SaveableStateProvider("assistant:${assistantProfile(state.session)}") {
-                    AssistantPane(model, openFabric = { page = "流程" }, openCinemaLive = {
-                        beforeFeature = page
-                        page = "影院场次"
-                    }, openScreenAssist = ::openScreenAssist, openPlans = { beforeFeature = page; page = "工具计划" },
-                        openBridge = ::openBridgeTask, openDaily = { openDaily() }, screenDraft = screenDraft,
+                    AssistantPane(model, openFabric = { openFeature("流程") }, openCinemaLive = { openFeature("影院场次") },
+                        openScreenAssist = ::openScreenAssist, openBridge = ::openBridgeTask, openDaily = { openDaily() },
+                        openConnection = { openFeature("服务与版本") }, openAccount = ::openAccount, screenDraft = screenDraft,
                         consumeScreenDraft = { screenDraft = null })
                 }
                 page == "流程" -> FabricPane(state.session, state.busyWindow)
                 page == "工具计划" -> AssistantPlansPane(state.session, ::openAccount, ::openBridgeTask, { page = "流程" })
+                page == "服务与版本" -> ServiceStatusPane()
                 page == "本机" -> LocalSchedule(state, model)
                 page == "生活" -> pages.SaveableStateProvider("life-twin") {
                     LifeTwinPane(state.session, lifeDraft, { lifeDraft = null }, open = { feature ->

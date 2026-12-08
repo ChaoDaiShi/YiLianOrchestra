@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -92,9 +91,10 @@ internal fun AssistantPane(
     openFabric: () -> Unit,
     openCinemaLive: () -> Unit,
     openScreenAssist: () -> Unit,
-    openPlans: () -> Unit,
     openBridge: (String) -> Unit,
     openDaily: () -> Unit,
+    openConnection: () -> Unit,
+    openAccount: () -> Unit,
     screenDraft: String?,
     consumeScreenDraft: () -> Unit,
 ) {
@@ -123,7 +123,7 @@ internal fun AssistantPane(
     var cloudDraft by remember { mutableStateOf(prefs.getString("cloud_draft", null)?.let(::JSONObject)) }
     var editing by remember { mutableStateOf(prefs.getString("editing", null)) }
     var buffer by remember { mutableIntStateOf(prefs.getInt("buffer", 10)) }
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf(prefs.getString("pending_turn_key", null)?.substringAfter(':', "").orEmpty()) }
     LaunchedEffect(screenDraft) {
         if (screenDraft != null) {
             text = appendScreenDraft(text, screenDraft)
@@ -132,6 +132,10 @@ internal fun AssistantPane(
     }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var retry by remember { mutableStateOf<Pair<String,Boolean>?>(null) }
+    var signIn by remember { mutableStateOf(false) }
+    var connectionIssue by remember { mutableStateOf(false) }
+    val addressProblem = remember { serviceAddressProblem(BuildConfig.API_URL, isOrchestraEmulator()) }
     var knowledgeDay by remember { mutableStateOf(LocalDate.now(ZoneOffset.UTC)) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -160,14 +164,27 @@ internal fun AssistantPane(
     fun clearCards() {
         for (index in rows.indices) if (rows[index].action != null) rows[index] = rows[index].copy(action = null)
     }
+    fun acceptInput(message: String) {
+        prefs.edit().remove("pending_turn_key").remove("pending_turn_id").apply()
+        text = ""
+        append(message, user = true)
+    }
     fun work(task: suspend () -> Unit) {
         if (busy) return
         busy = true
         error = ""
+        retry = null
+        signIn = false
+        connectionIssue = false
         scope.launch {
             try { task() }
             catch (exception: CancellationException) { throw exception }
-            catch (exception: Exception) { error = exception.message ?: "服务暂不可用，请重试。" }
+            catch (exception: Exception) {
+                signIn = exception is AccountAccessError
+                connectionIssue = exception is ServiceAddressUnavailable || exception is ServiceConnectionFailed
+                error = exception.message?.takeIf { it.any { char -> char in '\u4e00'..'\u9fff' } }
+                    ?: "本次操作未完成，请重试。"
+            }
             finally { busy = false; persist() }
         }
     }
@@ -276,12 +293,17 @@ internal fun AssistantPane(
         val message = input.trim()
         if (message.isBlank() || busy) return
         work {
+            if (!allowModel && isAssistantGreeting(message)) {
+                acceptInput(message)
+                append("你好。你可以在这里记待办、查看日程，也可以打开事务收件箱整理通知和文件。")
+                return@work
+            }
             if (Regex("整理.*(?:收到|通知).*(?:任务|事务)|(?:今天|本周|这周|下周|明天).*(?:有什么|哪些|还有).*(?:要交|待交|需要提交)|通知.*截止时间.*(?:改了|变更)")
                     .containsMatchIn(message)) {
                 val now = LocalDate.now()
                 val snapshot = sync.assistantDao.entries(profile).first()
                 val unreviewed = daily.dao.items(profile).first().filter { it.processingStatus in DailyStore.reviewable }
-                text = ""; append(message, user = true); clearCards(); privateDraft = null; cloudDraft = null
+                acceptInput(message); clearCards(); privateDraft = null; cloudDraft = null
                 if ("要交" in message || "待交" in message || "需要提交" in message) {
                     val days = when {
                         "下周" in message -> {
@@ -307,12 +329,12 @@ internal fun AssistantPane(
                 return@work
             }
             replyFromLocalContext(message)?.let { local ->
-                text = ""; clearCards(); cloudDraft = null; privateDraft = null
-                append(message, user = true); append(local); return@work
+                clearCards(); cloudDraft = null; privateDraft = null
+                acceptInput(message); append(local); return@work
             }
             val local = if (allowModel) null else privateAssistantTurn(message, privateDraft, OffsetDateTime.now())
             if (local != null) {
-                text = ""; append(message,user = true)
+                acceptInput(message)
                 clearCards()
                 cloudDraft = null
                 privateDraft = local.draft
@@ -339,9 +361,12 @@ internal fun AssistantPane(
                 val body = json("text" to message, "now" to apiTime(OffsetDateTime.now()), "buffer" to buffer, "use_model" to allowModel,
                     "plan_tools" to true, "request_id" to requestId)
                 cloudDraft?.let { body.put("draft", it) }
-                val response = api.assistantTurn(body, sync.sessions.load())
-                prefs.edit().remove("pending_turn_key").remove("pending_turn_id").apply()
-                text = ""; append(message,user = true)
+                val response = try { api.assistantTurn(body, sync.sessions.load()) }
+                catch (failure: ServiceConnectionFailed) {
+                    retry = message to allowModel
+                    throw failure
+                }
+                acceptInput(message)
                 clearCards()
                 privateDraft = null
                 cloudDraft = response.optJSONObject("draft")
@@ -475,7 +500,7 @@ internal fun AssistantPane(
             append("已登记你报告的商家下单结果。")
         }
     }
-    LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.animateScrollToItem(rows.size) }
+    LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.scrollToItem(rows.lastIndex) }
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state=list, contentPadding=PaddingValues(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -496,17 +521,16 @@ internal fun AssistantPane(
             }
             items(rows,key={it.id}) { row ->
                 val colors=MaterialTheme.colorScheme
-                Box(Modifier.fillMaxWidth(),contentAlignment=if(row.user) Alignment.CenterEnd else Alignment.CenterStart) {
+                BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=if(row.user) Alignment.CenterEnd else Alignment.CenterStart) {
                     Surface(shape=RoundedCornerShape(16.dp),color=if(row.user) colors.primary else colors.surface,
                         contentColor=if(row.user) colors.onPrimary else colors.onSurface,
-                        modifier=Modifier.fillMaxWidth(if (row.user) 0.79f else 0.94f)) {
+                        modifier=if (row.user) Modifier.widthIn(max = maxWidth * 0.80f) else Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Text(row.text)
                             val owner = modelState.session
                             if (row.planId != null && owner != null) {
                                 AssistantPlanCard(owner, row.planId, openBridge, openFabric,
                                     eager = rows.lastOrNull { it.planId != null }?.id == row.id)
-                            }
+                            } else Text(row.text)
                             if (row.model) Text("DeepSeek 理解",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                             row.action?.let { action ->
                                 Button(enabled=!busy,onClick={confirm(row)}) {
@@ -589,19 +613,37 @@ internal fun AssistantPane(
         if(current != null && current.text.startsWith("你想安排什么？") && previous != null) {
             TextButton(enabled=!busy,onClick={send(previous.text,true)}) {Text("用 DeepSeek 理解这句话")}
         }
-        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=16.dp))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = openScreenAssist, enabled = !busy) { Text("屏幕识别") }
-            TextButton(onClick = openPlans, enabled = !busy) { Text("工具计划") }
-            TextButton(onClick = openDaily, enabled = !busy) { Text("事务收件箱") }
+        val composerMessage = error.ifBlank { if (addressProblem == null) "" else "当前可使用本机功能" }
+        if (composerMessage.isNotBlank()) {
+            Surface(color = if (error.isBlank()) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(composerMessage, style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (connectionIssue || addressProblem != null) TextButton(onClick = openConnection) { Text("连接说明") }
+                        retry?.takeIf { text.trim() == it.first || it.second }?.let { (message, useModel) ->
+                            TextButton(enabled = !busy, onClick = { send(message, useModel) }) { Text("重试") }
+                        }
+                        if (signIn) TextButton(onClick = openAccount) { Text("打开账号") }
+                    }
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(11.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(text,{text=it},Modifier.weight(1f),label={Text("说说你想做的事")},maxLines=3)
-            SpeechDraftButton(enabled = !busy, recognized = { speech ->
-                text = if (text.isBlank()) speech else "$text\n$speech"
-            }, failure = { error = it })
-            Button(onClick={send()},enabled=!busy&&text.isNotBlank()) {Text(if(busy) "处理中" else "发送")}
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("说说你想做的事") },
+                    maxLines = 3, shape = RoundedCornerShape(16.dp), readOnly = busy)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SpeechDraftButton(enabled = !busy, recognized = { speech ->
+                        text = if (text.isBlank()) speech else "$text\n$speech"
+                    }, failure = { error = it })
+                    TextButton(onClick = openScreenAssist, enabled = !busy) { Text("屏幕识别") }
+                    Spacer(Modifier.weight(1f))
+                    Button(onClick = { send() }, enabled = !busy && text.isNotBlank(), modifier = Modifier.widthIn(min = 84.dp)) {
+                        Text(if (busy) "处理中" else "发送")
+                    }
+                }
+            }
         }
     }
 }

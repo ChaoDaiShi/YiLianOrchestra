@@ -138,7 +138,7 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.orchestra_evidence=true
           find app/build/outputs/androidTest-results/connected -name 'TEST-*.xml' -print -quit | grep .
           mkdir -p "$RUNNER_TEMP/orchestra-android-evidence"
-          for name in android-clean-assistant android-chat-result-reopened; do
+          for name in android-clean-assistant android-chat-result-reopened android-inbox-empty android-assistant-local; do
             adb exec-out run-as com.yilian.orchestra cat "files/$name.png" > "$RUNNER_TEMP/orchestra-android-evidence/$name.png"
             test -s "$RUNNER_TEMP/orchestra-android-evidence/$name.png"
           done

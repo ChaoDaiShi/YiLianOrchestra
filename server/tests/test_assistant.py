@@ -1,7 +1,9 @@
 import json
 from datetime import date, datetime
 from pathlib import Path
+from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -49,19 +51,29 @@ def test_comparison_and_departure_without_workspace():
     assert "08:10" in route["text"] and route["action"]["kind"] == "departure"
 
 
-def test_fresh_browser_can_plan_without_session(tmp_path):
+@pytest.mark.parametrize(("mode", "expected"), [("development", 200), ("production", 401)])
+def test_browser_guest_planning_respects_environment(tmp_path, monkeypatch, mode, expected):
+    monkeypatch.setenv("ORCHESTRA_MODE", mode)
     with TestClient(create_app(f"sqlite:///{tmp_path / 'assistant.db'}")) as c:
         result = c.post("/v1/assistant/turn", json={
             "text": "明天下午3点和大家开读书会，1小时",
             "now": NOW.isoformat(),
         })
-        assert result.status_code == 200
-        assert result.json()["action"]["kind"] == "share"
+        assert result.status_code == expected
+        if expected == 200:
+            assert result.json()["action"]["kind"] == "share"
 
 
 def test_cinema_question_uses_same_public_knowledge_as_catalog(tmp_path):
     with TestClient(create_app(f"sqlite:///{tmp_path / 'cinema.db'}")) as client:
-        turn_response = client.post("/v1/assistant/turn", json={
+        registered = client.post("/v1/accounts/register", json={
+            "handle": "cinema_" + uuid4().hex[:20],
+            "display_name": "Cinema test",
+            "password": uuid4().hex,
+        })
+        assert registered.status_code == 201
+        headers = {"Authorization": "Bearer " + registered.json()["token"]}
+        turn_response = client.post("/v1/assistant/turn", headers=headers, json={
             "text": "普通厅、IMAX 和杜比影院有什么差异？",
             "now": NOW.isoformat(),
         })
