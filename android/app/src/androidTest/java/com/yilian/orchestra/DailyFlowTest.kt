@@ -115,7 +115,9 @@ class DailyFlowTest {
             store.finish(profile, task.id, "reported_done")
             assertEquals("reported_done", sync.assistantDao.find(task.id)?.status)
             assertEquals("canceled", sync.assistantDao.find(reminderId)?.status)
-            assertTrue(alerts.activeNotifications.none { it.id == reminderId.hashCode() })
+            withTimeout(10_000) {
+                while (alerts.activeNotifications.any { it.id == reminderId.hashCode() }) delay(50)
+            }
             store.source(profile, sourcePackage, "Android 受控验收来源", false, 7)
             post("$tag-revoked")
             delay(750)
