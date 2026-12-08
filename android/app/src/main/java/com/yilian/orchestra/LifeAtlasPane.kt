@@ -62,6 +62,7 @@ private class KnowledgeCard(private val data: JSONObject) {
     val topicLabel: String get() = knowledgeTopics[topic] ?: topic
     val region: String get() = data.getString("region")
     val riskLabel: String get() = if (data.optString("risk") == "high") "高风险" else "低风险"
+    val highRisk: Boolean get() = data.getString("risk") == "high"
     val reviewDue: String get() = data.getString("review_due")
     val version: JSONObject get() = data.getJSONObject("version")
     val revision: Int get() = version.getInt("revision")
@@ -79,6 +80,13 @@ private class KnowledgeCard(private val data: JSONObject) {
     fun encode(): JSONObject = data
 }
 
+private class KnowledgeSituation(private val data: JSONObject) {
+    val id: String get() = data.getString("id")
+    val title: String get() = data.getString("title")
+    val prompt: String get() = data.getString("prompt")
+    val articles: List<JSONObject> get() = data.getJSONArray("articles").objects()
+}
+
 private data class KnowledgeFilter(val query: String, val topic: String, val region: String) {
     val empty: Boolean get() = query.isBlank() && topic.isBlank() && region.isBlank()
 
@@ -93,7 +101,7 @@ private data class KnowledgeFilter(val query: String, val topic: String, val reg
         if (region.isNotEmpty() && !card.region.equals("global", true) &&
             !region.equals(card.region, true) && !region.startsWith(card.region + "-", true)) return false
         if (query.isEmpty() || card.title.contains(query, true) || card.id.contains(query, true)) return true
-        return card.available(today) && listOf(card.summary, card.details, card.appliesWhen).any { it.contains(query, true) }
+        return !card.highRisk && card.available(today) && listOf(card.summary, card.details, card.appliesWhen).any { it.contains(query, true) }
     }
 }
 
@@ -129,11 +137,16 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
     var query by rememberSaveable { mutableStateOf("") }
     var topic by rememberSaveable { mutableStateOf("") }
     var region by rememberSaveable { mutableStateOf("") }
+    var situations by remember { mutableStateOf(emptyList<KnowledgeSituation>()) }
+    var selectedSituationId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedSituation = situations.firstOrNull { it.id == selectedSituationId }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var cache by remember { mutableStateOf(store.cards()) }
     var attempts by remember { mutableStateOf(store.attempts()) }
     var matches by remember { mutableStateOf<List<KnowledgeCard>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
+    var freshSearchIds by remember { mutableStateOf(emptySet<String>()) }
+    var freshDetailId by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
@@ -152,6 +165,7 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
         val filter = KnowledgeFilter(query.trim(), topic, region.trim())
         busy = true
         message = ""
+        freshSearchIds = emptySet()
         matches = cache.filter { filter.matches(it, today) }
         scope.launch {
             try {
@@ -159,6 +173,7 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
                 val cards = response.getJSONArray("items").objects().map(::KnowledgeCard)
                 if (filter.empty) save(cards) else merge(cards)
                 matches = cards
+                freshSearchIds = cards.map(KnowledgeCard::id).toSet()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -171,14 +186,16 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
     }
 
     fun open(id: String) {
-        selectedId = id
         if (busy) return
+        selectedId = id
+        freshDetailId = null
         message = ""
         busy = true
         scope.launch {
             try {
                 val updated = KnowledgeCard(api.publicGet("/lifeatlas/knowledge/" + apiQueryParam(id)))
                 merge(listOf(updated))
+                freshDetailId = id
                 matches = matches.map { if (it.id == id) updated else it }
             } catch (error: CancellationException) {
                 throw error
@@ -202,6 +219,17 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
         if (requestedTopicId != null) consumeRequest()
         target?.let(::open)
     }
+
+    fun loadSituations() = scope.launch {
+        try {
+            situations = api.publicGet("/lifeatlas/situations")
+                .getJSONArray("items").objects().map(::KnowledgeSituation)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // The existing knowledge search and offline cache remain usable.
+        }
+    }
     BackHandler(selectedId != null) { selectedId = null; message = "" }
 
     val detail = cache.firstOrNull { it.id == selectedId }
@@ -211,12 +239,12 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
             item { TextButton(onClick = { selectedId = null; message = "" }) { Text("返回知识目录") } }
             if (message.isNotEmpty()) item { Hint(message) }
             if (detail != null) item {
-                KnowledgeDetail(detail, today, attempts[detail.progressKey]) { choice ->
+                KnowledgeDetail(detail, today, !detail.highRisk || freshDetailId == detail.id, attempts[detail.progressKey]) { choice ->
                     store.answer(detail, choice)
                     attempts = attempts + (detail.progressKey to choice)
                 }
             }
-            if (detail?.available(today) == true) item {
+            if (detail?.available(today) == true && (!detail.highRisk || freshDetailId == detail.id)) item {
                 LifeKnowledgeFeedback(detail, attempts[detail.progressKey], lifeStore)
             }
             if (detail != null) item { KnowledgeCorrections(detail) }
@@ -226,6 +254,25 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
 
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (situations.isNotEmpty()) item {
+            Panel {
+                SectionTitle("你现在遇到了什么？")
+                for (situation in situations) {
+                    FilterChip(selectedSituationId == situation.id,
+                        { selectedSituationId = situation.id },
+                        label = { Text(situation.title) })
+                }
+                selectedSituation?.let { situation ->
+                    Hint(situation.prompt)
+                    for (article in situation.articles) {
+                        val suffix = if (article.getString("availability") == "needs_review") "（待复核）" else ""
+                        TextButton(enabled = !busy, onClick = { open(article.getString("id")) }) {
+                            Text(article.getString("title") + suffix)
+                        }
+                    }
+                }
+            }
+        }
         item {
             Panel {
                 OutlinedTextField(query, { query = it.take(120) }, Modifier.fillMaxWidth(),
@@ -240,6 +287,7 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
                 Button(enabled = !busy, onClick = ::search) {
                     Text(if (busy) "正在查询" else if (query.isBlank() && topic.isBlank() && region.isBlank()) "浏览公共知识" else "搜索知识")
                 }
+                if (situations.isEmpty()) TextButton(onClick = { loadSituations() }) { Text("按问题查知识") }
                 if (!searched) Hint("输入关键词、选择主题，或浏览公共知识。")
                 if (message.isNotEmpty()) Hint(message)
             }
@@ -249,7 +297,7 @@ internal fun LifeAtlasPane(session: Session?, requestedTopicId: String?, consume
             Panel {
                 SectionTitle(card.title)
                 Hint("${card.topicLabel} · ${card.region}")
-                if (card.available(today)) {
+                if (card.available(today) && (!card.highRisk || card.id in freshSearchIds)) {
                     Text(card.summary)
                     val answer = attempts[card.progressKey]
                     if (answer != null) Hint(if (answer == card.exercise?.getInt("answer")) "练习已完成" else "练习进行中")
@@ -314,13 +362,13 @@ private fun LifeKnowledgeFeedback(card: KnowledgeCard, attempt: Int?, store: Lif
 }
 
 @Composable
-private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?, submit: (Int) -> Unit) {
+private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, liveReview: Boolean, answer: Int?, submit: (Int) -> Unit) {
     var exerciseOpen by rememberSaveable(card.progressKey) { mutableStateOf(false) }
     Panel {
         SectionTitle(card.title)
         Hint("${card.topicLabel} · ${card.region} · ${card.riskLabel}")
         Hint("版本 ${card.revision} · 复核截止 ${card.reviewDue}")
-        if (card.available(today)) {
+        if (liveReview && card.available(today)) {
             Text(card.summary, style = MaterialTheme.typography.titleSmall)
             Text(card.details)
             Text("适用条件", style = MaterialTheme.typography.titleSmall)
@@ -339,7 +387,8 @@ private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?,
                 if (exerciseOpen) KnowledgeExercise(card.progressKey, it, answer, submit)
             }
         } else {
-            Text("该条目待复核。可查看出处和版本。")
+            Text(if (!liveReview) "该条目需联网核对最新审校状态。可查看出处和版本。"
+                else "该条目待复核。可查看出处和版本。")
         }
         LifeAtlasSources(card.sources)
     }

@@ -2,13 +2,13 @@
 import { computed, ref } from 'vue'
 import { request } from './api'
 import { readIdentity } from './identity'
-import { amountInCents, type CinemaFormat, type ImportedCinemaQuote } from './cinema'
+import { amountInCents, showingId, type CinemaFormat, type ImportedCinemaQuote } from './cinema'
 
 type Cinema = { cinema_id: string; name: string; city: string; address: string | null }
 type Showtime = { showtime_id: string; film: string; starts_at: string; hall_name: string; format: string | null; price_minor: number | null; book_url: string | null }
 type Live<T> = {
   status: 'unconfigured' | 'unavailable' | 'fresh' | 'no_matches'
-  provider_name: string; source_url: string; updated_at: string | null; fetched_at: string | null
+  provider: string; provider_name: string; source_url: string; updated_at: string | null; fetched_at: string | null
   valid_until: string | null; items: T[]; message: string | null
 }
 
@@ -83,8 +83,12 @@ function apply() {
     error.value = '这份场次报价已到期，请重新查询。'
     return
   }
+  const feed = schedules.value
+  if (!feed || !cinemaId.value) return
   emit('quote', {
+    id: showingId(feed.provider, cinemaId.value, item.showtime_id, item.starts_at),
     format: format.value, label: item.film + ' · ' + (cinema.value?.name ?? '') + ' · ' + dates.format(new Date(item.starts_at)),
+    hall: item.hall_name, providerFormat: item.format, quoteSource: feed.provider_name,
     total: item.price_minor + amount, validUntil,
   })
   selected.value = null
@@ -154,7 +158,8 @@ function apply() {
 }
 .cinema-live button:disabled { opacity: .55; cursor: default; }
 .live-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 8px; }
-.live-fields label { flex: 1; min-width: min(120px, 100%); }
+.live-fields label { flex: 1 1 140px; min-width: 0; display: grid; gap: 3px; }
+.live-fields input, .live-fields select { width: 100%; min-width: 0; max-width: 100%; }
 .live-results { list-style: none; display: grid; gap: 6px; padding: 0; margin-top: 8px; }
 .live-results li { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--border); font-size: .875rem; }
 .live-results button { justify-self: start; }

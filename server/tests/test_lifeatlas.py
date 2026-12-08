@@ -32,7 +32,8 @@ def test_seed_directory_and_filters(client):
     body = response.json()
     schema = Path(__file__).resolve().parents[2] / 'contracts/lifeatlas/knowledge.schema.json'
     jsonschema.validate(body, json.loads(schema.read_text(encoding='utf-8')))
-    assert 15 <= len(body['items']) <= 30
+    assert len(body['items']) >= 15
+    assert len({item['id'] for item in body['items']}) == len(body['items'])
     assert set(item['topic'] for item in body['items']) == {
         'cinema', 'traffic', 'digital', 'public_service', 'home_life', 'learning_work', 'social', 'health',
     }
@@ -187,3 +188,61 @@ def test_bundled_source_can_be_withdrawn_from_cinema_and_shared_search(client, m
     assert item['availability'] == 'needs_review' and item['version']['status'] == 'withdrawn'
     cinema = client.get('/v1/lifeatlas/cinema').json()
     assert {option['id'] for option in cinema['options']} == {'imax', 'dolby_cinema', 'dolby_atmos'}
+
+
+def test_situations_resolve_current_knowledge_without_teaching_unreviewed_rules(client, monkeypatch):
+    path = '/v1/lifeatlas/situations'
+    response = client.get(path)
+    assert response.status_code == 200
+    scenes = {item['id']: item for item in response.json()['items']}
+    assert set(scenes) == {'cinema.compare', 'traffic.first-crossing', 'digital.share-photo',
+                           'public-service.rail-assistance'}
+    crossing = scenes['traffic.first-crossing']
+    assert crossing['region'] == 'CN' and crossing['action'] is None
+    assert crossing['articles']
+    assert all(item['availability'] == 'needs_review' and 'summary' not in item
+               for item in crossing['articles'])
+    assert scenes['cinema.compare']['action'] == 'compare_cinema'
+    for scene in scenes.values():
+        for article in scene['articles']:
+            detail = client.get(f"{ENDPOINT}/{article['id']}").json()
+            assert article['availability'] == detail['availability']
+            assert article['revision'] == detail['version']['revision']
+    assert client.get(path, params={'topic': 'digital'}).json()['items'] == [scenes['digital.share-photo']]
+    assert client.get(path, params={'topic': 'elsewhere'}).status_code == 422
+    monkeypatch.setattr(lifeatlas, 'utc_today', lambda: date(2028, 1, 1))
+    expired = client.get(path, params={'topic': 'cinema'}).json()['items'][0]
+    assert expired['action'] is None
+    assert all(article['availability'] == 'needs_review' for article in expired['articles'])
+
+
+def test_situation_obeys_withdrawal_and_published_revision(client, tmp_path, monkeypatch):
+    from orchestra.lifeatlas_registry import KnowledgeRegistry
+
+    db = tmp_path / 'scene-versions.db'
+    monkeypatch.setenv('LIFEATLAS_LIBRARY_DB', str(db))
+    registry = KnowledgeRegistry(db, baselines=lifeatlas.seed_knowledge())
+    id = 'digital.permission.photo-picker'
+    claim, _ = registry.inspect(id, 1)
+    updated = claim.model_copy(update={'revision': 2, 'title': '系统照片选择器：使用前核对'})
+    registry.add(updated, '补充适用范围')
+    registry.submit(id, 2)
+    registry.approve(id, 2, reviewer='test-reviewer', change_reason='对照系统官方说明')
+    registry.publish(id, 2, today=TODAY)
+
+    def ref():
+        result = client.get('/v1/lifeatlas/situations', params={'topic': 'digital'}).json()
+        return next(item for item in result['items'][0]['articles'] if item['id'] == id)
+
+    assert ref() == {'id': id, 'title': updated.title, 'availability': 'available', 'revision': 2}
+    registry.retire(id, 2, 'withdrawn', '界面行为待复核')
+    assert ref()['availability'] == 'needs_review'
+    assert ref()['revision'] == 2
+    assert client.get(f'{ENDPOINT}/{id}').json()['summary'] is None
+
+
+def test_knowledge_is_not_usable_before_its_source_check(client, monkeypatch):
+    monkeypatch.setattr(lifeatlas, 'utc_today', lambda: date(2026, 12, 6))
+    card = client.get(f'{ENDPOINT}/digital.permission.photo-picker').json()
+    assert card['availability'] == 'needs_review'
+    assert card['summary'] is None
