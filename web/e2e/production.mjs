@@ -325,6 +325,23 @@ try {
   await save('14-micro-ripple-policy-feedback')
 
   await open()
+  await button('导入事务').click()
+  const importPanel = page.getByRole('region',{name:'导入事务'})
+  const itemId = randomUUID()
+  const before = new Date(planStart.getTime()+60*60_000)
+  const after = new Date(before.getTime()+45*60_000)
+  const snapshot = {schema_version:1,privacy_scope:'LOCAL_PRIVATE',intake:[{body:'专用验收原文，不能写入浏览器'}],
+    entries:[{id:itemId,title:'联调日程读回',type:'agenda',start_at:before.toISOString(),end_at:after.toISOString(),status:'active'}]}
+  await importPanel.getByLabel('Android 事务文件').setInputFiles({name:'daily-test.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(snapshot))})
+  await importPanel.getByRole('checkbox',{name:/联调日程读回/}).check()
+  await button('确认导入所选事务',importPanel).click()
+  await seen('已导入 1 条所选本机事务。')
+  await reload()
+  await page.locator('.assistant-entry').filter({hasText:'联调日程读回'}).waitFor()
+  assert.equal(await page.evaluate(()=>Object.values(localStorage).some(v=>v.includes('专用验收原文'))),false)
+  await save('15-manual-private-exchange')
+
+  await open()
   await button('关于').click()
   await seen('Web 构建')
   await seen('服务端构建')

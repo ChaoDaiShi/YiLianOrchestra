@@ -44,6 +44,8 @@ Android `versionCode=11` 沿用应用 ID 和 Room 7。旧助手记录保留设�
 
 ## 部署用法
 
+V1.4 采用 Room 8 管理端侧收件证据及来源授权。确认后写入原助手任务和日程，锁屏提醒沿用 AssistantReminder 的执行与回执。路线接口单独处理用户本次选定的地点和模式。[V1.4 功能与验收](v1.4-daily.md)
+
 使用 [快速开始](../快速开始.md) 启动本机服务。Docker Compose 的账号和 TaskBridge 状态保存在 PostgreSQL 数据卷，知涟审核版本仓保存在独立的 `orchestra-lifeatlas` 数据卷。维护者可在 API 容器中用同一个 `LIFEATLAS_LIBRARY_DB` 运行知识审核命令。
 
 跨设备访问请使用 HTTPS 与可访问的域名。可使用现有 HTTPS 反向代理，或在 DNS 与端口就绪后用 [HTTPS Compose 配置](../infra/compose.https.yaml)。为正式安装包设置 `-PorchestraApiUrl=https://实际域名`。Windows 代理和手机使用同一服务地址。开发调试包的 `10.0.2.2` 属于模拟器访问宿主的地址。

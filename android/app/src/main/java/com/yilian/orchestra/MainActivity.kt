@@ -96,6 +96,8 @@ class MainActivity : ComponentActivity() {
     private var incomingMirrorText by mutableStateOf<String?>(null)
     private var incomingScreenImage by mutableStateOf<ScreenImageSelection?>(null)
     private var entryPage by mutableStateOf<String?>(null)
+    private var dailyShare by mutableStateOf<DailyShare?>(null)
+    private var dailyTarget by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,9 +106,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) acceptIntent(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) orchestraNight else orchestraColors) {
-                OrchestraApp(model, taskBridgeShare, incomingMirrorText, incomingScreenImage, entryPage,
+                OrchestraApp(model, taskBridgeShare, incomingMirrorText, incomingScreenImage, entryPage, dailyShare, dailyTarget,
                     { taskBridgeShare = null }, { incomingMirrorText = null }, { incomingScreenImage = null },
-                    { entryPage = null })
+                    { entryPage = null }, { dailyShare = null })
             }
         }
     }
@@ -120,6 +122,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         LifeCollectionWorker.requestForeground(applicationContext)
+        lifecycleScope.launch { restoreDailyReminders(applicationContext) }
     }
 
     private fun acceptIntent(intent: Intent) {
@@ -128,6 +131,14 @@ class MainActivity : ComponentActivity() {
             OPEN_TASK_BRIDGE -> entryPage = "涟桥"
             OPEN_LIFE_TWIN -> entryPage = "生活"
             OPEN_SCREEN_ASSIST -> entryPage = "屏幕辅助"
+            OPEN_DAILY_TASK -> {
+                dailyTarget = intent.data?.takeIf { it.scheme == "orchestra" && it.authority == "daily-task" }?.lastPathSegment
+                entryPage = "事务收件箱"
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = dailyShareUris(intent)
+                if (uris.isNotEmpty()) { dailyShare = DailyShare(uris); entryPage = "事务收件箱" }
+            }
             Intent.ACTION_SEND -> {
                 if (intent.type?.startsWith("image/", ignoreCase = true) == true) {
                     incomingScreenImage = screenImageFromShare(intent)
@@ -138,7 +149,15 @@ class MainActivity : ComponentActivity() {
                 if (intent.type == "text/plain" && !text.isNullOrBlank() && !hasStream) {
                     incomingMirrorText = text
                 } else {
-                    lifecycleScope.launch { taskBridgeShare = readTaskBridgeShare(this@MainActivity, intent) }
+                    val uris = dailyShareUris(intent)
+                    lifecycleScope.launch {
+                        val bridge = readTaskBridgeShare(this@MainActivity, intent)
+                        if (bridge.clue != null) taskBridgeShare = bridge
+                        else if (uris.isNotEmpty()) {
+                            dailyShare = DailyShare(uris)
+                            entryPage = "事务收件箱"
+                        } else taskBridgeShare = bridge
+                    }
                 }
             }
         }
@@ -153,10 +172,13 @@ private fun OrchestraApp(
     incomingMirrorText: String?,
     incomingScreenImage: ScreenImageSelection?,
     entryPage: String?,
+    incomingDailyShare: DailyShare?,
+    dailyTarget: String?,
     consumeTaskBridgeShare: () -> Unit,
     consumeMirrorText: () -> Unit,
     consumeScreenImage: () -> Unit,
     consumeEntryPage: () -> Unit,
+    consumeDailyShare: () -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val detail = state.detail
@@ -170,7 +192,16 @@ private fun OrchestraApp(
     var lifeBridgeShare by remember { mutableStateOf<TaskBridgeShare?>(null) }
     var bridgeTaskId by rememberSaveable(state.session?.userId) { mutableStateOf<String?>(null) }
     var lifeKnowledgeId by rememberSaveable { mutableStateOf<String?>(null) }
-    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟", "工具计划", "权限中心")
+    var localDailyShare by remember { mutableStateOf<DailyShare?>(null) }
+    var dailySources by rememberSaveable { mutableStateOf(false) }
+    var activeDailyTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟", "工具计划", "权限中心", "事务收件箱")
+    fun openDaily(showSources: Boolean = false) {
+        if (page != "事务收件箱") beforeFeature = page
+        dailySources = showSources
+        activeDailyTarget = null
+        page = "事务收件箱"
+    }
     fun openAccount() {
         beforeFeature = page
         page = "账号"
@@ -204,7 +235,10 @@ private fun OrchestraApp(
     LaunchedEffect(entryPage) {
         if (entryPage != null) {
             model.leaveGoal()
-            page = entryPage
+            if (entryPage == "事务收件箱") {
+                openDaily()
+                if (incomingDailyShare == null) activeDailyTarget = dailyTarget
+            } else page = entryPage
             consumeEntryPage()
         }
     }
@@ -272,7 +306,7 @@ private fun OrchestraApp(
                         beforeFeature = page
                         page = "影院场次"
                     }, openScreenAssist = ::openScreenAssist, openPlans = { beforeFeature = page; page = "工具计划" },
-                        openBridge = ::openBridgeTask, screenDraft = screenDraft,
+                        openBridge = ::openBridgeTask, openDaily = { openDaily() }, screenDraft = screenDraft,
                         consumeScreenDraft = { screenDraft = null })
                 }
                 page == "流程" -> FabricPane(state.session, state.busyWindow)
@@ -307,13 +341,16 @@ private fun OrchestraApp(
                         ::openAccount, model::adoptSession, model::queueTaskBridgeLookup, requestedTaskId = bridgeTaskId)
                 }
                 page == "账号" -> AccountPane(state.session, model) { beforeModel = "账号"; page = "个人模型" }
-                page == "权限中心" -> PermissionCenter(::openScreenAssist) { page = "生活" }
+                page == "权限中心" -> PermissionCenter(::openScreenAssist, { openDaily(showSources = true) }) { page = "生活" }
+                page == "事务收件箱" -> DailyInboxPane(state.session, incomingDailyShare ?: localDailyShare,
+                    { localDailyShare = null; consumeDailyShare() }, activeDailyTarget, dailySources)
                 page == "个人模型" -> PersonalModelPane(state.session)
                 page == "微涟" -> MicroRipplePane(state.session, ::closeFeature)
                 page == "屏幕辅助" -> ScreenAssistPane(
                     incomingScreenImage, consumeScreenImage,
                     fillDraft = { approved -> screenDraft = approved; page = "助手" },
                     lifeDraft = { approved -> lifeDraft = LifeDraft(LifeSource.SCREEN_OCR, approved); page = "生活" },
+                    dailyDraft = { approved -> localDailyShare = DailyShare(text = approved, provenance = "USER_CONFIRMED_OCR"); openDaily() },
                 )
                 page == "知涟" -> pages.SaveableStateProvider("knowledge") {
                     LifeAtlasPane(state.session, lifeKnowledgeId) { lifeKnowledgeId = null }
@@ -331,18 +368,25 @@ private fun OrchestraApp(
     }
     if (incomingMirrorText != null) AlertDialog(
         onDismissRequest = consumeMirrorText,
-        title = { Text("在言涟中打开共享文本") },
-        text = { Text("确认后，文本将填入言涟草稿，可在页面内编辑。") },
+        title = { Text("使用共享文本") },
+        text = { Text("可以在本机整理事务，或在言涟编辑表达。") },
         confirmButton = {
+            TextButton(onClick = {
+                localDailyShare = DailyShare(text = incomingMirrorText)
+                consumeMirrorText()
+                model.leaveGoal()
+                openDaily()
+            }) { Text("整理为事务") }
+        },
+        dismissButton = {
             TextButton(onClick = {
                 if (!featureOpen) beforeFeature = page
                 mirrorDraft = incomingMirrorText
                 consumeMirrorText()
                 model.leaveGoal()
                 page = "言涟"
-            }) { Text("打开草稿") }
+            }) { Text("打开言涟") }
         },
-        dismissButton = { TextButton(onClick = consumeMirrorText) { Text("取消") } },
     )
 }
 

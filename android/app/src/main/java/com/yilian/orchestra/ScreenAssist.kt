@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.Text as MlText
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import java.io.IOException
 import java.util.UUID
@@ -87,13 +88,30 @@ private fun loadLegacyScreenPreview(context: Context, uri: Uri): Bitmap {
     else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
 }
 
-internal suspend fun recognizeScreenText(bitmap: Bitmap): String = suspendCancellableCoroutine { continuation ->
+internal suspend fun recognizeScreenText(bitmap: Bitmap): String = recognizeText(bitmap).text
+
+internal suspend fun recognizeDailyLayout(bitmap: Bitmap): Pair<String, List<List<String>>> {
+    val recognized = recognizeText(bitmap)
+    val positioned = recognized.textBlocks.flatMap { block ->
+        block.lines.mapNotNull { line -> line.boundingBox?.let { rect -> line.text to rect } }
+    }.sortedBy { it.second.centerY() }
+    val rows = mutableListOf<MutableList<Pair<String, android.graphics.Rect>>>()
+    for (line in positioned) {
+        val anchor = rows.lastOrNull()?.firstOrNull()?.second
+        if (anchor != null && kotlin.math.abs(anchor.centerY() - line.second.centerY()) <= minOf(anchor.height(), line.second.height()) / 2) {
+            rows.last() += line
+        } else rows += mutableListOf(line)
+    }
+    return recognized.text to rows.map { row -> row.sortedBy { it.second.left }.map { it.first } }
+}
+
+private suspend fun recognizeText(bitmap: Bitmap): MlText = suspendCancellableCoroutine { continuation ->
     val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     try {
         recognizer.process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener { task ->
             recognizer.close()
             if (!continuation.isActive) return@addOnCompleteListener
-            if (task.isSuccessful) continuation.resume(task.result.text)
+            if (task.isSuccessful) continuation.resume(task.result)
             else continuation.resumeWithException(task.exception ?: IOException("本机文字识别未完成。"))
         }
     } catch (error: Exception) {

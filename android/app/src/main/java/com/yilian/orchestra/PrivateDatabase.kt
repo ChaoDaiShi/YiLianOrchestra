@@ -60,8 +60,9 @@ interface PrivateDao {
         PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class,
         DeviceResult::class, LocalAgenda::class, AssistantEntry::class,
         LifeEventRow::class, LifeRecordRow::class, PersonalFabricRun::class, LifeAnalysisStamp::class,
+        DailySource::class, DailyIntake::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class PrivateDatabase : RoomDatabase() {
@@ -71,6 +72,7 @@ abstract class PrivateDatabase : RoomDatabase() {
     abstract fun assistantDao(): AssistantDao
     abstract fun lifeTwinDao(): LifeTwinDao
     abstract fun personalFabricDao(): PersonalFabricDao
+    internal abstract fun dailyDao(): DailyDao
 
     companion object {
         fun open(context: Context): PrivateDatabase =
@@ -114,6 +116,27 @@ abstract class PrivateDatabase : RoomDatabase() {
                     override fun migrate(db: SupportSQLiteDatabase) {
                         db.execSQL("ALTER TABLE assistant_entries ADD COLUMN profile TEXT NOT NULL DEFAULT 'device-local'")
                         db.execSQL("ALTER TABLE assistant_entries ADD COLUMN provenance TEXT NOT NULL DEFAULT 'UNKNOWN_PROVENANCE'")
+                    }
+                })
+                .addMigrations(object : Migration(7, 8) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("""CREATE TABLE daily_sources (
+                            profile TEXT NOT NULL, sourcePackage TEXT NOT NULL, label TEXT NOT NULL,
+                            enabledAt INTEGER, retentionDays INTEGER NOT NULL, PRIMARY KEY(profile, sourcePackage)
+                        )""")
+                        db.execSQL("""CREATE TABLE daily_intake (
+                            id TEXT NOT NULL PRIMARY KEY, profile TEXT NOT NULL, sourceApp TEXT NOT NULL,
+                            sourcePackage TEXT NOT NULL, notificationKey TEXT, receivedAt INTEGER,
+                            capturedAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL,
+                            contentAvailable INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+                            sourceReference TEXT NOT NULL, contentDigest TEXT NOT NULL,
+                            privacyScope TEXT NOT NULL, provenance TEXT NOT NULL, processingStatus TEXT NOT NULL,
+                            sourceStatus TEXT NOT NULL, payload TEXT NOT NULL, revision INTEGER NOT NULL,
+                            entryId TEXT, candidateKey TEXT NOT NULL, updatedAt INTEGER NOT NULL
+                        )""")
+                        db.execSQL("CREATE INDEX index_daily_intake_profile_sourcePackage_sourceReference ON daily_intake (profile, sourcePackage, sourceReference)")
+                        db.execSQL("CREATE INDEX index_daily_intake_profile_candidateKey ON daily_intake (profile, candidateKey)")
+                        db.execSQL("CREATE INDEX index_daily_intake_profile_entryId ON daily_intake (profile, entryId)")
                     }
                 })
                 .build()

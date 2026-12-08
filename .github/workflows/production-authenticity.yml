@@ -37,7 +37,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Block sample data, unauthorized plans and unverified success
         working-directory: server
-        run: uv run --locked python -m pytest -q tests/test_production_authenticity.py tests/test_build_info.py tests/test_assistant.py tests/test_assistant_plans.py --junitxml="$RUNNER_TEMP/orchestra-server.xml"
+        run: uv run --locked python -m pytest -q tests/test_production_authenticity.py tests/test_build_info.py tests/test_assistant.py tests/test_assistant_plans.py tests/test_daily_routes.py --junitxml="$RUNNER_TEMP/orchestra-server.xml"
       - name: Verify Fabric receipt sources and reject forged results
         working-directory: server
         env:
@@ -142,6 +142,10 @@ jobs:
             adb exec-out run-as com.yilian.orchestra cat "files/$name.png" > "$RUNNER_TEMP/orchestra-android-evidence/$name.png"
             test -s "$RUNNER_TEMP/orchestra-android-evidence/$name.png"
           done
+          adb shell pm clear com.yilian.orchestra
+          adb shell am instrument -w -e class com.yilian.orchestra.DailyFlowTest -e orchestra_daily true \
+            com.yilian.orchestra.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/orchestra-daily.log"
+          grep -F 'OK (3 tests)' "$RUNNER_TEMP/orchestra-daily.log"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 9e0e6760624f63f9ae48207244111c14cc836801
@@ -180,6 +184,7 @@ jobs:
             ${{ runner.temp }}/orchestra-android-api.log
             ${{ runner.temp }}/orchestra-android-worker.log
             ${{ runner.temp }}/orchestra-android-evidence/
+            ${{ runner.temp }}/orchestra-daily.log
             ${{ runner.temp }}/orchestra-upgrade-emulator.log
             ${{ runner.temp }}/orchestra-upgrade/upgrade.json
             ${{ runner.temp }}/orchestra-upgrade/prior-installed-write.log

@@ -66,14 +66,14 @@ def verify(options):
     device.text("助手")
     time.sleep(2)
     after = snapshot(device, output, "after", candidate_version)
-    assert after["schema"] == 7
+    assert after["schema"] == 8
     for key in ("entries", "events", "transcript_sha256"):
         assert before[key] == after[key], key
     assert all(profile == "device-local" and source == "UNKNOWN_PROVENANCE" for profile, source in after["scopes"])
     with new_apk.open("rb") as artifact:
         sha256 = hashlib.file_digest(artifact, "sha256").hexdigest()
     report = {"apk_sha256": sha256,
-              "from_version": "0.7.1", "to_version": candidate_version, "from_room": 6, "to_room": 7,
+              "from_version": "0.7.1", "to_version": candidate_version, "from_room": 6, "to_room": 8,
               "preserved_entries": len(after["entries"]), "preserved_events": len(after["events"]),
               "transcript_sha256": after["transcript_sha256"], "result": "pass"}
     (output / "upgrade.json").write_text(json.dumps(report, indent=2), encoding="utf8")

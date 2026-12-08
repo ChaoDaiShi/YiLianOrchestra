@@ -94,6 +94,7 @@ internal fun AssistantPane(
     openScreenAssist: () -> Unit,
     openPlans: () -> Unit,
     openBridge: (String) -> Unit,
+    openDaily: () -> Unit,
     screenDraft: String?,
     consumeScreenDraft: () -> Unit,
 ) {
@@ -109,6 +110,8 @@ internal fun AssistantPane(
     }
     val scope = rememberCoroutineScope()
     val entries by sync.assistantDao.entries(profile).collectAsState(initial = emptyList())
+    val daily = remember(app) { DailyStore(app) }
+    val intake by remember(profile) { daily.dao.items(profile) }.collectAsState(initial = emptyList())
     LaunchedEffect(entries) {
         entries.filter { it.type == "reminder" && it.status == "active" }.forEach { AssistantReminder.update(app, it) }
     }
@@ -173,7 +176,7 @@ internal fun AssistantPane(
     suspend fun completeTask(item: AssistantEntry): Boolean {
         val session = sync.sessions.load()
         val life = sync.lifeTwin(lifeTwinProfile(session))
-        return sync.privateDatabase.withTransaction {
+        val completed = sync.privateDatabase.withTransaction {
             val current = sync.assistantDao.find(item.id)?.takeIf { it.profile == profile } ?: return@withTransaction false
             if (!isActive(current) || current.type != "task") return@withTransaction false
             val now = Instant.now()
@@ -188,6 +191,8 @@ internal fun AssistantPane(
             }
             true
         }
+        if (completed && item.provenance == "USER_CONFIRMED_IMPORT") daily.finish(profile, item.id, "reported_done")
+        return completed
     }
     fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
     suspend fun calendarSlots(): List<LifeEvent> {
@@ -271,6 +276,36 @@ internal fun AssistantPane(
         val message = input.trim()
         if (message.isBlank() || busy) return
         work {
+            if (Regex("整理.*(?:收到|通知).*(?:任务|事务)|(?:今天|本周|这周|下周|明天).*(?:有什么|哪些|还有).*(?:要交|待交|需要提交)|通知.*截止时间.*(?:改了|变更)")
+                    .containsMatchIn(message)) {
+                val now = LocalDate.now()
+                val snapshot = sync.assistantDao.entries(profile).first()
+                val unreviewed = daily.dao.items(profile).first().filter { it.processingStatus in DailyStore.reviewable }
+                text = ""; append(message, user = true); clearCards(); privateDraft = null; cloudDraft = null
+                if ("要交" in message || "待交" in message || "需要提交" in message) {
+                    val days = when {
+                        "下周" in message -> {
+                            val monday = now.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY))
+                            monday..monday.plusDays(6)
+                        }
+                        "明天" in message -> now.plusDays(1)..now.plusDays(1)
+                        "今天" in message -> now..now
+                        else -> now..now.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY))
+                    }
+                    val dates = intake.filter { it.entryId != null }.groupBy { it.entryId }.mapValues { (_, items) ->
+                        items.maxBy(DailyIntake::updatedAt).fields().dailyText("day")?.let(LocalDate::parse)
+                    }
+                    val tasks = snapshot.filter { it.type == "task" && isActive(it) &&
+                        (it.startAt?.let(::localDate)?.let(LocalDate::parse) ?: dates[it.id])?.let { day -> day in days } == true }
+                    append(if (tasks.isEmpty()) "这个时段没有查到已确认、带期限的待办。" else "本机有 " + tasks.size + " 项待交事务。",
+                        ids = tasks.map { it.id })
+                } else {
+                    append(if (unreviewed.isEmpty()) "这台设备暂无待核对的采集记录。请检查来源，或主动导入通知。"
+                        else "有 " + unreviewed.size + " 条本机信息等待核对。请在收件箱检查来源和截止时间。",
+                        action = json("kind" to "daily", "label" to "打开事务收件箱", "data" to JSONObject()))
+                }
+                return@work
+            }
             replyFromLocalContext(message)?.let { local ->
                 text = ""; clearCards(); cloudDraft = null; privateDraft = null
                 append(message, user = true); append(local); return@work
@@ -331,8 +366,11 @@ internal fun AssistantPane(
         }
     }
     suspend fun save(data: JSONObject): Boolean {
-        val item = AssistantEntry(editing ?: UUID.randomUUID().toString(), data.getString("type"),
-            data.getString("title"), data.stringOrNull("start_at"), data.stringOrNull("end_at"), data.optString("details"), profile = profile)
+        val original = editing?.let { sync.assistantDao.find(it)?.takeIf { row -> row.profile == profile } }
+        val item = AssistantEntry(original?.id ?: UUID.randomUUID().toString(), data.getString("type"),
+            data.getString("title"), data.stringOrNull("start_at"), data.stringOrNull("end_at"),
+            data.optString("details").ifBlank { original?.details.orEmpty() }, profile = profile,
+            provenance = original?.provenance ?: "USER_CREATED")
         if (item.type == "agenda" && item.startAt != null && item.endAt != null) {
             val start = OffsetDateTime.parse(item.startAt)
             val end = OffsetDateTime.parse(item.endAt)
@@ -351,7 +389,8 @@ internal fun AssistantPane(
                 return false
             }
         }
-        sync.assistantDao.save(item)
+        if (original?.provenance == "USER_CONFIRMED_IMPORT") daily.editConfirmed(profile, original, item)
+        else sync.assistantDao.save(item)
         if (item.type == "reminder") {
             AssistantReminder.update(context,item)
             if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -386,6 +425,7 @@ internal fun AssistantPane(
                     append("已保存出发缓冲 $buffer 分钟。")
                 }
                 "details" -> { openFabric(); return@work }
+                "daily" -> { openDaily(); return@work }
                 "share" -> {
                     val actor=identity()
                     val created=JSONObject(api.fabricPost(actor,"/goals",json("title" to data.getString("title")), row.id))
@@ -439,6 +479,17 @@ internal fun AssistantPane(
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state=list, contentPadding=PaddingValues(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            if (rows.isEmpty() && (intake.any { it.processingStatus in DailyStore.reviewable } || entries.any { it.type in setOf("task","agenda") && isActive(it) })) item {
+                val today = LocalDate.now().toString()
+                val due = entries.filter { it.type in setOf("task","agenda") && isActive(it) && it.startAt?.let(::localDate) == today }
+                val pending = intake.count { it.processingStatus in DailyStore.reviewable }
+                Panel {
+                    SectionTitle("今天")
+                    if (pending > 0) Text("$pending 条信息待核对")
+                    due.take(3).forEach { Text(it.title) }
+                    TextButton(onClick = openDaily) { Text("查看事务收件箱") }
+                }
+            }
             if (rows.isEmpty()) item {
                 Text("你想完成什么？",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
                 Text("描述你的目标，已知的条件也可以一起告诉我。",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -518,9 +569,12 @@ internal fun AssistantPane(
                                         append("「${item.title}」改到什么时候？")
                                     }) {Text("修改")}
                                     TextButton(onClick={work {
-                                        val canceled=item.copy(status="canceled")
-                                        sync.assistantDao.save(canceled)
-                                        if(item.type=="reminder") AssistantReminder.update(context,canceled)
+                                        if (item.provenance == "USER_CONFIRMED_IMPORT" && item.type != "reminder") daily.finish(profile, item.id, "canceled")
+                                        else {
+                                            val canceled=item.copy(status="canceled")
+                                            sync.assistantDao.save(canceled)
+                                            if(item.type=="reminder") AssistantReminder.update(context,canceled)
+                                        }
                                         append("已取消「${item.title}」。")
                                     }}) {Text("取消安排")}
                                 } else Text(assistantEntryStatus(item), style=MaterialTheme.typography.labelMedium)
@@ -539,6 +593,7 @@ internal fun AssistantPane(
         Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = openScreenAssist, enabled = !busy) { Text("屏幕识别") }
             TextButton(onClick = openPlans, enabled = !busy) { Text("工具计划") }
+            TextButton(onClick = openDaily, enabled = !busy) { Text("事务收件箱") }
         }
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(11.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {

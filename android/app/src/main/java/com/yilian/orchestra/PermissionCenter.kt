@@ -25,7 +25,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-internal fun PermissionCenter(openScreenTools: () -> Unit, openLifeTwin: () -> Unit) {
+internal fun PermissionCenter(openScreenTools: () -> Unit, openDailySources: () -> Unit, openLifeTwin: () -> Unit) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     val scan by CurrentScreen.state.collectAsStateWithLifecycle()
@@ -45,6 +45,10 @@ internal fun PermissionCenter(openScreenTools: () -> Unit, openLifeTwin: () -> U
                 "只采集一帧并在本机识字。识别结果由你决定是否转用。", "打开屏幕识别", openScreenTools)
         }
         item { AssistantOverlaySettings() }
+        item {
+            PermissionItem("通知读取", if (context.hasDailyNotificationAccess()) "系统已允许" else "未允许",
+                "只有选择允许的应用后，新的系统通知才进入本机事务收件箱。", "管理采集来源", openDailySources)
+        }
         item {
             PermissionItem("通知", if (notifications) "已允许" else "未允许", "用于待办提醒和悬浮窗停止入口。", "管理通知") {
                 if (!notifications && Build.VERSION.SDK_INT >= 33) request.launch(Manifest.permission.POST_NOTIFICATIONS)

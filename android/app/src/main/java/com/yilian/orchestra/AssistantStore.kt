@@ -1,8 +1,5 @@
 package com.yilian.orchestra
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
 import androidx.room.Dao
 import androidx.room.ColumnInfo
@@ -45,6 +42,8 @@ internal fun assistantEntryStatus(entry: AssistantEntry): String = when {
     entry.status == "done" && entry.type == "reminder" -> "旧通知记录 · 系统状态未核验"
     entry.status == "permission" -> "待开启通知权限"
     entry.status == "canceled" -> "已取消"
+    entry.status == "archived" -> "已归档"
+    entry.status == "expired" -> "错过提醒时点"
     else -> "已保存"
 }
 
@@ -58,6 +57,9 @@ interface AssistantDao {
 
     @Upsert
     suspend fun save(entry: AssistantEntry)
+
+    @Query("DELETE FROM assistant_entries WHERE profile = :profile AND id = :id")
+    suspend fun delete(profile: String, id: String)
 }
 
 internal object AssistantReminder {
@@ -68,7 +70,8 @@ internal object AssistantReminder {
         val name = workName(entry.id)
         if (entry.status != "active") {
             work.cancelUniqueWork(name)
-            context.getSystemService(NotificationManager::class.java).cancel(entry.id.hashCode())
+            cancelDailyAlarm(context, entry.id)
+            context.getSystemService(android.app.NotificationManager::class.java).cancel(entry.id.hashCode())
             return
         }
         val start = entry.startAt ?: return
@@ -76,27 +79,14 @@ internal object AssistantReminder {
         val request = OneTimeWorkRequestBuilder<AssistantReminderWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setInputData(workDataOf("id" to entry.id)).build()
         work.enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
+        if (entry.dailyTarget() != null) updateDailyAlarm(context, entry)
     }
 }
 
 class AssistantReminderWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val id = inputData.getString("id") ?: return Result.failure()
-        val sync = OrchestraSync.get(applicationContext)
-        val dao = sync.assistantDao
-        val entry = dao.find(id) ?: return Result.success()
-        if (entry.profile != assistantProfile(sync.sessions.load())) return Result.success()
-        if (entry.status != "active" || entry.type != "reminder") return Result.success()
-        val notifications = applicationContext.getSystemService(NotificationManager::class.java)
-        val channel = "assistant.reminders"
-        notifications.createNotificationChannel(NotificationChannel(channel, "万象序提醒", NotificationManager.IMPORTANCE_DEFAULT))
-        if (!notifications.areNotificationsEnabled() || notifications.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) {
-            dao.save(entry.copy(status = "permission"))
-            return Result.success()
-        }
-        notifications.notify(entry.id.hashCode(), Notification.Builder(applicationContext, channel)
-            .setSmallIcon(R.drawable.ic_launcher).setContentTitle("万象序提醒").setContentText(entry.title).setAutoCancel(true).build())
-        dao.save(entry.copy(status = "system_accepted"))
+        deliverAssistantReminder(applicationContext, id)
         return Result.success()
     }
 }

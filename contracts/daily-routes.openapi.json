@@ -1,0 +1,32 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "YiLian ORCHESTRA daily route comparison", "version": "1.4.0"},
+  "security": [{"account": []}],
+  "components": {"securitySchemes": {"account": {"type": "http", "scheme": "bearer"}}},
+  "paths": {
+    "/v1/daily/routes": {
+      "post": {
+        "operationId": "compareDailyRoutes",
+        "description": "An explicit route lookup receives only the supplied locations and requested modes. Private events, departure deadlines and notification bodies remain on the device.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "additionalProperties": false,
+          "required": ["origin", "destination", "modes"],
+          "properties": {
+            "origin": {"type":"string","minLength":1,"maxLength":120},
+            "destination": {"type":"string","minLength":1,"maxLength":120},
+            "city": {"type":"string","maxLength":48},
+            "transit_city_code": {"type":["string","null"],"pattern":"^\\d{3,6}$"},
+            "modes": {"type":"array","minItems":1,"maxItems":4,"items":{"enum":["walking","bicycling","transit","driving"]}}
+          }
+        }}}},
+        "responses": {
+          "200": {"description": "Each requested mode is available with provider fields minutes, distance_meters, fetched_at and a navigation link, or unavailable with a reason. Fares are optional."},
+          "401": {"description": "Current account authorization required"},
+          "422": {"description": "Required fields or unique location could not be resolved"},
+          "429": {"description": "Per-account route quota reached"},
+          "503": {"description": "AMap connection not configured"}
+        }
+      }
+    }
+  }
+}

@@ -255,6 +255,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     from .capability_hub import router as capability_hub_router
     from .assistant_plans import router as assistant_plans_router
     from .personal_sync import router as personal_sync_router, summary_router
+    from .daily_routes import router as daily_routes_router
 
     app.include_router(router)
     app.include_router(orders_router)
@@ -267,4 +268,5 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(assistant_plans_router)
     app.include_router(personal_sync_router)
     app.include_router(summary_router)
+    app.include_router(daily_routes_router)
     return app

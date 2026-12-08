@@ -4,6 +4,8 @@ import { api, ApiError, request, type Goal, type Session } from './api'
 import { authorizedFetch, readIdentity, responseData } from './identity'
 import CinemaDecision from './CinemaDecision.vue'
 import AssistantPlanCard from './AssistantPlanCard.vue'
+import DailyExchange from './DailyExchange.vue'
+import type { DailyExchangeRow } from './dailyExchange'
 import { lifeProposals, twinActor } from './lifeTwin'
 import { updateStoredTwin } from './lifeTwinStore'
 import { readLifeModel, searchMemories } from './lifeModel'
@@ -16,7 +18,7 @@ type Draft = {kind:string; data:Values}
 type Link = {label:string; url:string}
 type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string; cinema?:CinemaCatalog; plan_id?:string}
 type Entry = Values & {id:string; type:string; title:string; start_at?:string; end_at?:string; done?:boolean; canceled?:boolean; notified?:boolean;
-  provenance?:'USER_CREATED'|'UNKNOWN_PROVENANCE'}
+  provenance?:'USER_CREATED'|'UNKNOWN_PROVENANCE'|'USER_CONFIRMED_IMPORT'}
 type Purchase = {id:string; title:string; merchant:string; quantity:number; unit_minor:number; shipping_minor:number;
     total_minor:number; checkout_url?:string|null; status:'awaiting_merchant'|'merchant_reported'}
 type Invitation = { goal:Goal; schedule:Values; started?:boolean }
@@ -37,6 +39,7 @@ const draft = ref<Draft|null>(load('draft', null))
 const buffer = ref<number>(load('buffer', 10))
 const editing = ref<string|null>(load('editing', null))
 const writing = ref('')
+const dailyExchangeOpen = ref(false)
 const busy = ref(false)
 const utcDay = ref(new Date().toISOString().slice(0, 10))
 const error = ref('')
@@ -77,6 +80,13 @@ function requireActor() {
 function saveEntries(next: Entry[]) {
   localStorage.setItem(assistantKey('entries'), JSON.stringify(next))
   entries.value = next
+}
+function importDailyRows(rows: DailyExchangeRow[]) {
+  const saved = new Set(entries.value.map(row=>row.id))
+  const added = rows.filter(row=>!saved.has(row.id))
+  saveEntries([...entries.value,...added])
+  dailyExchangeOpen.value=false
+  append('assistant',added.length ? '已导入 '+added.length+' 条所选本机事务。' : '所选事务已在此浏览器。', {entries:rows.map(row=>row.id)})
 }
 function markEntry(item: Entry, change: { done?: boolean; canceled?: boolean; notified?: boolean }) {
   saveEntries(entries.value.map(row => row.id === item.id ? {...row, ...change} : row))
@@ -393,9 +403,11 @@ function keydown(event:KeyboardEvent) {
         <button class="assistant-detail" type="button" @click="emit('account')">账号</button>
         <button class="assistant-detail" type="button" @click="emit('workspace')">活动详情</button>
         <button class="assistant-detail" type="button" @click="emit('about')">关于</button>
+        <button class="assistant-detail" type="button" @click="dailyExchangeOpen = !dailyExchangeOpen">导入事务</button>
       </nav>
     </header>
     <main class="assistant-chat">
+      <DailyExchange v-if="dailyExchangeOpen" @saved="importDailyRows" @close="dailyExchangeOpen=false" />
       <section v-if="!history.length" class="assistant-intro">
         <h1>你想完成什么？</h1>
         <p>描述你的目标，已知的条件也可以一起告诉我。</p>
