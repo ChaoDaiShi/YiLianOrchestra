@@ -375,6 +375,7 @@ private fun OrchestraApp(
                     fillDraft = { approved -> screenDraft = approved; page = "助手" },
                     lifeDraft = { approved -> lifeDraft = LifeDraft(LifeSource.SCREEN_OCR, approved); page = "生活" },
                     dailyDraft = { approved -> localDailyShare = DailyShare(text = approved, provenance = "USER_CONFIRMED_OCR"); openDaily() },
+                    reviewSchedule = { document -> localDailyShare = DailyShare(document = document); openDaily() },
                 )
                 page == "知涟" -> pages.SaveableStateProvider("knowledge") {
                     LifeAtlasPane(state.session, lifeKnowledgeId) { lifeKnowledgeId = null }

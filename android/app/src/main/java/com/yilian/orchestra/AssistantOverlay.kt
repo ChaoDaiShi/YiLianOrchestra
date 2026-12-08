@@ -191,7 +191,7 @@ class AssistantOverlayService : Service() {
         }
         panel.addView(TextView(context).apply {
             text = when (scan?.stage) {
-                ScreenScanStage.Ready -> "屏幕识别结果"
+                ScreenScanStage.Ready -> "屏幕识别与整理"
                 ScreenScanStage.Failed -> scan.content
                 else -> "万象序快捷面板"
             }
@@ -200,7 +200,12 @@ class AssistantOverlayService : Service() {
         })
         if (scan?.stage == ScreenScanStage.Ready) {
             panel.addView(TextView(context).apply {
-                text = scan.content.take(220)
+                val review = scan.recognition
+                val summary = buildList {
+                    if (review?.scheduleTable != null) add("日程表片段")
+                    review?.clues?.map { it.kind.label }?.distinct()?.let(::addAll)
+                }
+                text = if (summary.isEmpty()) scan.content.take(220) else summary.joinToString(" · ")
                 maxLines = 4
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(Color.rgb(32, 43, 36))
@@ -209,7 +214,7 @@ class AssistantOverlayService : Service() {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("屏幕识别文字", scan.content))
                 closeMenu()
             }
-            item("查看和编辑全文") {
+            item("查看线索和原文") {
                 closeMenu()
                 startActivity(assistantIntent(OPEN_SCREEN_ASSIST))
             }

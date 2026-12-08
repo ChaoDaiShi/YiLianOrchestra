@@ -40,6 +40,7 @@ internal data class ScreenScan(
     val stage: ScreenScanStage = ScreenScanStage.Idle,
     val fromOverlay: Boolean = false,
     val content: String = "",
+    val recognition: ScreenRecognition? = null,
 ) {
     val running get() = stage in setOf(ScreenScanStage.Authorizing, ScreenScanStage.Capturing, ScreenScanStage.Reading)
 }
@@ -50,6 +51,10 @@ internal object CurrentScreen {
 
     fun update(stage: ScreenScanStage, fromOverlay: Boolean, content: String = "") {
         mutable.value = ScreenScan(stage, fromOverlay, content)
+    }
+
+    fun ready(fromOverlay: Boolean, result: ScreenRecognition) {
+        mutable.value = ScreenScan(ScreenScanStage.Ready, fromOverlay, result.text, result)
     }
 
     fun clear() {
@@ -179,10 +184,10 @@ class CurrentScreenService : Service() {
                     CurrentScreen.update(ScreenScanStage.Reading, fromOverlay)
                     scope.launch {
                         try {
-                            val result = recognizeScreenText(frame).take(24_000)
-                            if (result.isBlank()) fail("未识别到可读文字。系统限制截图的页面无法读取。")
+                            val result = recognizeScreenReview(frame)
+                            if (result.text.isBlank()) fail("未识别到可读文字。系统限制截图的页面无法读取。")
                             else {
-                                CurrentScreen.update(ScreenScanStage.Ready, fromOverlay, result)
+                                CurrentScreen.ready(fromOverlay, result)
                                 stopSelf()
                             }
                         } catch (_: java.io.IOException) {

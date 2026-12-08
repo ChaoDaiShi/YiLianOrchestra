@@ -88,21 +88,21 @@ private fun loadLegacyScreenPreview(context: Context, uri: Uri): Bitmap {
     else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
 }
 
-internal suspend fun recognizeScreenText(bitmap: Bitmap): String = recognizeText(bitmap).text
+internal suspend fun recognizeScreenReview(bitmap: Bitmap): ScreenRecognition {
+    val recognized = recognizeText(bitmap)
+    return analyzeScreenText(recognized.text.take(24_000), recognized.positionedLines())
+}
 
 internal suspend fun recognizeDailyLayout(bitmap: Bitmap): Pair<String, List<List<String>>> {
     val recognized = recognizeText(bitmap)
-    val positioned = recognized.textBlocks.flatMap { block ->
-        block.lines.mapNotNull { line -> line.boundingBox?.let { rect -> line.text to rect } }
-    }.sortedBy { it.second.centerY() }
-    val rows = mutableListOf<MutableList<Pair<String, android.graphics.Rect>>>()
-    for (line in positioned) {
-        val anchor = rows.lastOrNull()?.firstOrNull()?.second
-        if (anchor != null && kotlin.math.abs(anchor.centerY() - line.second.centerY()) <= minOf(anchor.height(), line.second.height()) / 2) {
-            rows.last() += line
-        } else rows += mutableListOf(line)
+    return recognized.text to visualScreenRows(recognized.positionedLines()).map { row -> row.map(ScreenLine::text) }
+}
+
+private fun MlText.positionedLines(): List<ScreenLine> = textBlocks.flatMapIndexed { index, block ->
+    block.lines.mapNotNull { line ->
+        val bounds = line.boundingBox ?: return@mapNotNull null
+        ScreenLine(line.text, index, ScreenBounds(bounds.left, bounds.top, bounds.right, bounds.bottom))
     }
-    return recognized.text to rows.map { row -> row.sortedBy { it.second.left }.map { it.first } }
 }
 
 private suspend fun recognizeText(bitmap: Bitmap): MlText = suspendCancellableCoroutine { continuation ->

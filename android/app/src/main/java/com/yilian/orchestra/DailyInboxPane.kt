@@ -44,7 +44,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class DailyShare(val uris: List<Uri> = emptyList(), val text: String? = null, val provenance: String = "USER_SHARED")
+internal data class DailyShare(
+    val uris: List<Uri> = emptyList(), val text: String? = null, val provenance: String = "USER_SHARED",
+    val document: DailyDocument? = null,
+)
 
 internal fun dailyTime(text: String, zone: ZoneId = ZoneId.systemDefault()): OffsetDateTime? {
     val value = text.trim().replace(' ', 'T')
@@ -120,6 +123,7 @@ internal fun DailyInboxPane(session: Session?, shared: DailyShare?, consumeShare
     LaunchedEffect(shared) {
         shared ?: return@LaunchedEffect
         if (shared.text != null) { pasted = shared.text; textProvenance = shared.provenance; paste = true }
+        shared.document?.let { documents = listOf(it) + documents; tab = "待核对" }
         if (shared.uris.isNotEmpty()) read(shared.uris)
         consumeShare()
     }
@@ -290,8 +294,9 @@ private fun reminderLead(value: String): Long? = value.trim().takeIf(String::isN
 @Composable
 private fun DailyDocumentReview(document: DailyDocument, busy: Boolean, dismiss: () -> Unit,
     save: (String, String, ScheduleImportConfig?) -> Unit) {
-    var mode by remember(document) { mutableStateOf(if (document.format in setOf("CSV", "XLSX", "ICS")) "日程" else "文字") }
-    var text by remember(document) { mutableStateOf(document.text) }
+    val openAsSchedule = document.format in setOf("CSV", "XLSX", "ICS", "SCREEN_TABLE")
+    var mode by remember(document) { mutableStateOf(if (openAsSchedule) "日程" else "文字") }
+    var text by remember(document) { mutableStateOf(if (openAsSchedule) document.table?.toCsv() ?: document.text else document.text) }
     var series by remember(document) { mutableStateOf(document.name.substringBeforeLast('.')) }
     var firstMonday by remember(document) { mutableStateOf("") }
     var periodText by remember(document) { mutableStateOf("") }
