@@ -1,3 +1,5 @@
+import release from '../../contracts/product-release.json'
+
 export interface Session {
   user_id: string
   display_name: string
@@ -22,6 +24,7 @@ export class ApiError extends Error {
 
 const sessionKey = 'yilian-orchestra-participant'
 const apiBase = import.meta.env.BASE_URL + 'v1'
+const protocolHeader = 'X-Orchestra-Protocol'
 const renewals = new Map<string, Promise<Session | null>>()
 
 export function readIdentity(): Session | null {
@@ -63,7 +66,7 @@ async function renew(actor: Session): Promise<Session | null> {
   if (inProgress) return inProgress
   const pending = (async () => {
     const response = await fetch(apiBase + '/accounts/refresh', {
-      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', [protocolHeader]: String(release.protocol.max) },
       body: JSON.stringify({ refresh_token: current.refresh_token }),
     })
     if (response.status === 401) {
@@ -84,6 +87,7 @@ async function renew(actor: Session): Promise<Session | null> {
 
 export async function authorizedFetch(path: string, init: RequestInit = {}, identity?: Session | null): Promise<Response> {
   const headers = new Headers(init.headers)
+  headers.set(protocolHeader, String(release.protocol.max))
   const stored = readIdentity()
   const actor = identity?.session_id && identity.session_id === stored?.session_id ? stored : identity
   if (actor) headers.set('Authorization', 'Bearer ' + actor.token)

@@ -66,6 +66,8 @@ class ProductionCleanInstallTest {
             val task = withTimeout(15_000) { sync.assistantDao.entries().first { it.size == 1 }.single() }
             assertEquals("核对交接原件", task.title)
             assertEquals("active", task.status)
+            assertEquals("USER_CREATED", task.provenance)
+            assertTrue(sync.assistantDao.entries("another-account").first().isEmpty())
             enterText("完成待办核对交接原件")
             click("发送")
             awaitNode { it.text?.toString() == "已记录你报告「核对交接原件」已完成。" }

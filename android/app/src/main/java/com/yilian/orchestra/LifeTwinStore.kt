@@ -561,7 +561,8 @@ private fun nullable(value: Any?): Any = value ?: JSONObject.NULL
 private fun LifeEvent.encode() = json(
     "event_id" to eventId, "domain" to domain.code, "event_type" to eventType, "occurred_at" to occurredAt.toString(),
     "observed_at" to observedAt.toString(), "timezone" to timezone.id, "source_type" to sourceType.wire,
-    "source_reference" to sourceReference, "evidence_kind" to evidenceKind.lifeWire, "shape" to shape.lifeWire,
+    "source_reference" to sourceReference, "data_provenance" to dataProvenance,
+    "evidence_kind" to evidenceKind.lifeWire, "shape" to shape.lifeWire,
     "ended_at" to nullable(endedAt?.toString()), "value" to nullable(value), "unit" to nullable(unit),
     "label" to nullable(label), "category" to nullable(category), "confidence" to confidence, "consent_scope" to consentScope,
     "privacy_class" to privacyClass.lifeWire, "retention_until" to nullable(retentionUntil?.toString()), "schema_version" to schemaVersion,

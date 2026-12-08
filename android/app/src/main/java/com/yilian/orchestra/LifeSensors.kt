@@ -170,7 +170,7 @@ class LifeCollectionWorker(context: Context, params: WorkerParameters) : Corouti
         } catch (_: IllegalStateException) {
             retry = true
         }
-        refreshSelectedAssistantEntries(store, sync.assistantDao.entries().first())
+        refreshSelectedAssistantEntries(store, sync.assistantDao.entries(assistantProfile(session)).first())
         val view = LifeAnalysisCoordinator.evaluate(store)
         if (lifeTwinProfile(sync.sessions.load()) == profile)
             LifeAnalysisCoordinator.publishIfEligible(applicationContext, store, view)

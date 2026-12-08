@@ -26,11 +26,16 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["commit_sha", "environment", "version"],
+                  "required": ["commit_sha", "environment", "version", "protocol"],
                   "properties": {
                     "commit_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$"},
-                    "environment": {"enum": ["development", "production"]},
-                    "version": {"type": "string"}
+                    "environment": {"enum": ["development", "test", "production"]},
+                    "version": {"type": "string"},
+                    "protocol": {
+                      "type": "object",
+                      "required": ["min", "max"],
+                      "properties": {"min": {"type": "integer"}, "max": {"type": "integer"}}
+                    }
                   }
                 }
               }

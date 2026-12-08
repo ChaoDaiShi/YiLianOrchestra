@@ -22,6 +22,18 @@ class AgentTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.job = {"id": str(uuid4()), "lease": str(uuid4())}
 
+    def test_installed_agent_reports_product_version_without_a_paired_device(self):
+        script = Path(__file__).with_name("taskbridge_agent.py")
+        result = subprocess.run([sys.executable, str(script), "--version"], capture_output=True, text=True, check=True)
+        build = json.loads(result.stdout)
+        self.assertEqual(build["version"], "1.2.0")
+        self.assertEqual(build["protocol"], {"min": 1, "max": 1})
+
+    def test_agent_reports_missing_authorized_directory_as_unavailable(self):
+        report = discover_capabilities("nonexistent-blender", self.root / "missing")
+        self.assertEqual(report["actions"], [])
+        self.assertFalse(report["directory_ready"])
+
     def test_render_checks_captured_candidate_before_starting_blender(self):
         scene = self.root / "CampusScene.blend"
         scene.write_bytes(b"changed scene")

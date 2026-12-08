@@ -17,7 +17,8 @@ WINDOWS = "YiLian-Orchestra-Windows-TaskBridge.zip"
 WEB = "YiLian-Orchestra-Web.tar.gz"
 SERVER = "YiLian-Orchestra-Server-Knowledge.tar.gz"
 RELEASE_FILES = (ANDROID, WINDOWS, WEB, SERVER, "Android-signing.txt", "Windows-audit.txt")
-WINDOWS_FILES = ("Install-TaskBridge.ps1", "taskbridge.py", "taskbridge_agent.py", "taskbridge_credentials.py")
+WINDOWS_FILES = ("Install-TaskBridge.ps1", "Manage-TaskBridge.ps1", "Run-TaskBridge.ps1",
+                 "taskbridge.py", "taskbridge_agent.py", "taskbridge_credentials.py")
 DEPLOY_FILES = (
     ".dockerignore", "contracts", "infra", "server/orchestra", "server/pyproject.toml", "server/uv.lock",
     "server/Dockerfile", "server/Dockerfile.dockerignore", "web", "docs/database-deployment.md",
@@ -54,6 +55,14 @@ def probe_production(url):
                     raise ValueError(f"The configured production API did not pass {path}.")
         except (URLError, OSError, ValueError) as error:
             raise ValueError(f"Could not verify the configured HTTPS production endpoint {endpoint}: {error}") from error
+    try:
+        with urlopen(url + "/v1/build-info", timeout=15) as response:
+            payload = json.load(response)
+        canonical_sha(payload["commit_sha"])
+        if payload["environment"] != "production" or not payload["protocol"]["min"] <= 1 <= payload["protocol"]["max"]:
+            raise ValueError("The target API does not advertise production protocol v1.")
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise ValueError(f"Could not verify the target API build and protocol: {error}") from error
 
 
 def check_candidate(repo, sha):
@@ -70,10 +79,13 @@ def deploy_archive(repo, sha, output):
                     f"--output={(output / SERVER).resolve()}", sha, *DEPLOY_FILES], check=True)
 
 
-def windows_archive(repo, sha, url, output):
+def windows_archive(repo, sha, url, output, environment="production"):
     check_candidate(repo, sha)
     output.mkdir(parents=True, exist_ok=True)
-    readme = f"""# 涟桥 Windows 代理
+    manifest = subprocess.check_output(["git", "-C", str(repo), "show", f"{sha}:contracts/product-release.json"])
+    release = json.loads(manifest)
+    build = {"version": release["version"], "environment": environment, "commit_sha": sha, "protocol": release["protocol"]}
+    readme = f"""# 涟桥 Windows 代理 {release['version']}
 
 候选提交 `{sha}`
 
@@ -88,20 +100,23 @@ $agentHome = Join-Path $env:LOCALAPPDATA 'YiLianOrchestra/TaskBridge'
 在已登录的涟桥界面生成设备配对码。在 Windows 替换配对码、授权目录及 Blender 路径。
 
 ```powershell
-python "$agentHome/taskbridge_agent.py" pair --api-url '{url}' --code '一次性配对码' --name '我的 Windows 电脑' --directory 'D:/已授权项目' --blender 'D:/Blender/blender.exe'
-python "$agentHome/taskbridge_agent.py" run
+& "$agentHome/Manage-TaskBridge.ps1" -Action Pair -ApiUrl '{url}' -Directory 'D:/已授权项目' -Blender 'D:/Blender/blender.exe'
+& "$agentHome/Manage-TaskBridge.ps1" -Action Start
+& "$agentHome/Manage-TaskBridge.ps1" -Action Status
 ```
 
-配对后如需随当前 Windows 用户登录启动，再运行安装命令并添加 `-StartAtLogon`。
+管理脚本支持 `Stop`、`Configure`、`EnableAtLogon`、`DisableAtLogon` 和 `Uninstall`。在 Android 或 Web 撤销设备授权会使本机凭据失效。
 """
     zip_path = output / WINDOWS
     with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
         for name in WINDOWS_FILES:
             content = subprocess.check_output(["git", "-C", str(repo), "show", f"{sha}:windows/{name}"])
             archive.writestr(name, content)
+        archive.writestr("product-release.json", manifest)
+        archive.writestr("build-info.json", json.dumps(build))
         archive.writestr("README.md", readme)
     with ZipFile(zip_path) as archive:
-        if archive.testzip() or set(archive.namelist()) != {"README.md", *WINDOWS_FILES}:
+        if archive.testzip() or set(archive.namelist()) != {"README.md", "build-info.json", "product-release.json", *WINDOWS_FILES}:
             raise ValueError("The Windows install ZIP failed its content audit.")
 
 
@@ -112,7 +127,7 @@ def check_apk_origin(apk, url, sha):
             if re.fullmatch(r"classes[0-9]*\.dex", name):
                 dex = archive.read(name)
                 expected = {encoded: value for encoded, value in expected.items() if encoded not in dex}
-        if expected:
+    if expected:
             raise ValueError(f"Missing build identity in APK bytecode: {', '.join(expected.values())}.")
 
 
@@ -162,6 +177,7 @@ def main():
             command_parser.add_argument("output", type=Path)
         if command == "windows":
             command_parser.add_argument("api")
+            command_parser.add_argument("--environment", choices=("test", "production"), default="production")
     apk = commands.add_parser("check-apk")
     apk.add_argument("apk", type=Path)
     apk.add_argument("api")
@@ -187,7 +203,7 @@ def main():
         elif args.command == "server":
             deploy_archive(args.repo, args.sha, args.output)
         elif args.command == "windows":
-            windows_archive(args.repo, args.sha, args.api, args.output)
+            windows_archive(args.repo, args.sha, args.api, args.output, args.environment)
         elif args.command == "check-apk":
             check_apk_origin(args.apk, args.api, args.sha)
         else:

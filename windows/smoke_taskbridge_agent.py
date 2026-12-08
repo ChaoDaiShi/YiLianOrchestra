@@ -11,9 +11,11 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
+
+from taskbridge_credentials import unprotect_token
 
 
 WINDOWS = Path(__file__).resolve().parent
@@ -45,7 +47,7 @@ def wait_for(probe, description, children, timeout=45):
                 raise RuntimeError(log.read_text(encoding="utf-8", errors="replace"))
         try:
             result = probe()
-        except URLError:
+        except (URLError, ConnectionResetError):
             result = None
         if result:
             return result
@@ -139,9 +141,18 @@ def smoke(options, temporary):
         version = subprocess.check_output([options.blender, "--version"], encoding="utf-8", timeout=10).split()[1]
         assert detected["blender_version"] == version, detected
         assert detected["actions"] == ["blend.lookup", "blend.render.preview"], detected
-        task = request(API + "/tasks", {"device_id": device["id"], "filename": source.name,
-                                        "size_bytes": source.stat().st_size, "request_id": str(uuid4())}, owner)
-        route = API + "/tasks/" + task["id"]
+        submission = {"device_id": device["id"], "filename": source.name, "size_bytes": source.stat().st_size}
+        if options.via_plan:
+            plan = request("/v1/assistant/plans", {"intent": "Compare IMAX and find the approved Blender project",
+                "steps": [{"tool": "knowledge.search", "arguments": {"query": "IMAX"}},
+                          {"tool": "bridge.lookup", "arguments": submission}]}, owner)
+            plan_route = "/v1/assistant/plans/" + plan["id"]
+            before = request(plan_route + "/advance", {"expected_revision": 1, "approve": True}, owner)
+            assert before["steps"][0]["state"] == "VERIFIED" and before["steps"][0]["result"]["items"]
+            assert request(API + "/tasks", token=owner) == []
+        else:
+            task = request(API + "/tasks", {**submission, "request_id": str(uuid4())}, owner)
+            route = API + "/tasks/" + task["id"]
 
         def status(expected):
             current = request(route, token=owner)
@@ -155,12 +166,21 @@ def smoke(options, temporary):
         agent_log = temporary / "agent-lookup.log"
         with process(run, agent_log) as worker:
             observers = [server_observer, (worker, agent_log)]
+            if options.via_plan:
+                def online():
+                    return next((item for item in request(API + "/devices", token=owner)
+                                 if item["id"] == device["id"] and item["online"]), None)
+                wait_for(online, "Windows agent did not report presence", observers)
+                submitted = request(plan_route + "/advance", {"expected_revision": before["revision"], "approve": True}, owner)
+                planned = submitted["steps"][1]
+                assert planned["state"] == "SUBMITTED" and not planned["result"].get("receipt"), planned
+                route = API + "/tasks/" + planned["result"]["task_id"]
             if options.retry_lookup:
                 missing = wait_for(lambda: status("FAILED"), "initial lookup should miss", observers)
                 assert missing["can_retry_lookup"], missing
                 shutil.copy2(source, authorized / source.name)
                 retry = request(route + "/retry-lookup", {"expected_revision": missing["revision"]}, owner)
-                assert retry["id"] == task["id"] and retry["status"] == "CREATED", retry
+                assert retry["id"] == missing["id"] and retry["status"] == "CREATED", retry
             candidate_state = wait_for(lambda: status("APPROVAL_REQUIRED"), "missing candidates",
                                        observers)
             assert len(candidate_state["candidates"]) == (1 if options.retry_lookup else 2), candidate_state
@@ -193,11 +213,25 @@ def smoke(options, temporary):
         restored = request(route, token=owner)
         assert restored["status"] == "VERIFIED" and restored["receipt"] == receipt
         assert request(route + "/artifact", token=owner, binary=True) == image
+        if options.via_plan:
+            finished = request(plan_route, token=owner)["steps"]
+            assert [step["state"] for step in finished] == ["VERIFIED", "VERIFIED"], finished
+            assert finished[1]["result"]["receipt"] == receipt
+            print("PASS independent tools, two explicit approvals and actual external receipt recovered in the plan", flush=True)
+        revoked = request(API + "/devices/" + device["id"] + "/revoke", {}, owner)
+        assert revoked["revoked"] and not revoked["online"]
+        try:
+            request(API + "/worker/claim", {}, unprotect_token(configuration["token_dpapi"]))
+        except HTTPError as error:
+            assert error.code == 401
+            error.close()
+        else:
+            raise AssertionError("Revoked Windows credentials were still authorized")
 
     mode = "production account" if options.production else "development session"
     lookup = "explicit local handoff and retry" if options.retry_lookup else "two candidates"
     print(f"PASS {mode}, empty tasks and devices, installed Windows agent, DPAPI pairing, Blender {version}, "
-          f"{lookup}, approval, agent and API restart, persisted frame 7 and 32x24 PNG SHA-256 {digest}")
+          f"{lookup}, approval, agent and API restart, revoked credentials rejected, persisted frame 7 and 32x24 PNG SHA-256 {digest}")
 
 
 def main():
@@ -207,6 +241,7 @@ def main():
     parser.add_argument("--port", type=int, default=8178)
     parser.add_argument("--production", action="store_true", help="Exercise registration and sign-in in production mode.")
     parser.add_argument("--retry-lookup", action="store_true", help="Test the missing-file handoff and manual retry.")
+    parser.add_argument("--via-plan", action="store_true", help="Submit through the persisted assistant tool plan.")
     parser.add_argument("--database-url", default=os.getenv("TEST_TASKBRIDGE_DATABASE_URL"),
                         help="Isolated test database URL. Defaults to a temporary SQLite database.")
     options = parser.parse_args()

@@ -55,22 +55,22 @@ def pair_device(body: bridge.PairDevice, db: Database):
     owner = bridge.use_pairing(db, body.code, "windows", now)
     token = token_urlsafe(32)
     device = bridge.Device(id=str(uuid4()), user_id=owner, name=body.name,
-                           token_hash=sha256(token.encode()).hexdigest(), last_seen_at=now,
-                           capabilities=body.capabilities.model_dump() if body.capabilities else None)
+                           token_hash=sha256(token.encode()).hexdigest(), last_seen_at=0,
+                           capabilities=body.capabilities.model_dump(exclude_unset=True) if body.capabilities else None)
     db.add(device)
     db.commit()
     return {"id": device.id, "name": device.name, "token": token}
 
 
-@router.get("/devices", response_model=list[bridge.DeviceView])
+@router.get("/devices", response_model=list[bridge.DeviceView], response_model_exclude_unset=True)
 def devices(db: Database, actor: Actor):
     now = bridge.clock()
     nodes = db.scalars(select(bridge.Device).where(bridge.Device.user_id == actor.id)
                        .order_by(bridge.Device.last_seen_at.desc(), bridge.Device.id))
-    return [bridge.device_view(node, now) for node in nodes]
+    return [bridge.device_view(db, node, now) for node in nodes]
 
 
-@router.post("/devices/{device_id}/revoke", response_model=bridge.DeviceView)
+@router.post("/devices/{device_id}/revoke", response_model=bridge.DeviceView, response_model_exclude_unset=True)
 def revoke_device(device_id: UUID, db: Database, actor: Actor):
     now = bridge.clock()
     device = db.scalar(select(bridge.Device).where(
@@ -91,7 +91,7 @@ def revoke_device(device_id: UUID, db: Database, actor: Actor):
             else:
                 bridge.advance(db, task, "CANCELLED", now, error="设备已撤销")
     db.commit()
-    return bridge.device_view(device, now)
+    return bridge.device_view(db, device, now)
 
 
 def owner_task(db: Database, actor: Actor, task_id: UUID) -> bridge.Task:
@@ -140,9 +140,12 @@ def approve_task(task_id: UUID, body: bridge.ApproveTask, db: Database, actor: A
     selected = next((candidate for candidate in task.candidates if candidate["id"] == candidate_id), None)
     if selected is None:
         raise HTTPException(422, "请从当前候选中选择工程")
-    bridge.require_executor(db.get(bridge.Device, task.device_id, with_for_update=True), "blend.render.preview",
-                            allow_legacy=not request.app.state.production)
-    bridge.advance(db, task, "AUTHORIZED", bridge.clock(), selected=selected, frame=body.frame)
+    device = db.get(bridge.Device, task.device_id, with_for_update=True)
+    now = bridge.clock()
+    bridge.require_executor(device, "blend.render.preview", allow_legacy=not request.app.state.production)
+    if request.app.state.production and not bridge.device_online(device, now):
+        raise HTTPException(409, "Windows 代理离线。请启动代理并确认在线后重新批准渲染。")
+    bridge.advance(db, task, "AUTHORIZED", now, selected=selected, frame=body.frame)
     db.commit()
     return bridge.task_view(task)
 
@@ -201,6 +204,15 @@ def current_device(db: Database, auth: Bearer) -> str:
 Worker = Annotated[str, Depends(current_device)]
 
 
+@router.get("/worker/status", response_model=bridge.DeviceView, response_model_exclude_unset=True)
+def worker_status(db: Database, auth: Bearer):
+    device = db.scalar(select(bridge.Device).where(bridge.Device.token_hash == sha256(auth.credentials.encode()).hexdigest(),
+                       bridge.Device.revoked_at.is_(None))) if auth is not None else None
+    if device is None:
+        raise HTTPException(401, "设备未注册或已撤销", headers={"WWW-Authenticate": "Bearer"})
+    return bridge.device_view(db, device, bridge.clock())
+
+
 def job_view(task: bridge.Task) -> dict:
     return {"job": {
         "id": task.id, "lease": task.lease,
@@ -215,7 +227,7 @@ def claim_job(db: Database, worker: Worker, request: Request, body: bridge.Devic
     now = bridge.clock()
     device = db.get(bridge.Device, worker)
     if body is not None and body.capabilities is not None:
-        device.capabilities = body.capabilities.model_dump()
+        device.capabilities = body.capabilities.model_dump(exclude_unset=True)
     pending = db.scalars(select(bridge.Task).where(
         bridge.Task.device_id == worker,
         bridge.Task.status.in_((*bridge.ACTIVE, "CREATED", "AUTHORIZED")),

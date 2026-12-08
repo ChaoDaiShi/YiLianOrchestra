@@ -37,12 +37,12 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Block sample data, unavailable workflows and unverified success
         working-directory: server
-        run: uv run --locked python -m pytest -q tests/test_production_authenticity.py tests/test_build_info.py --junitxml="$RUNNER_TEMP/orchestra-server.xml"
+        run: uv run --locked python -m pytest -q tests/test_production_authenticity.py tests/test_build_info.py tests/test_assistant_plans.py --junitxml="$RUNNER_TEMP/orchestra-server.xml"
       - name: Verify Fabric receipt sources and reject forged results
         working-directory: server
         env:
           ORCHESTRA_MODE: development
-        run: uv run --locked python -m pytest -q tests/test_fabric.py tests/test_api.py --junitxml="$RUNNER_TEMP/orchestra-receipts.xml"
+        run: uv run --locked python -m pytest -q tests/test_fabric.py tests/test_api.py tests/test_taskbridge.py --junitxml="$RUNNER_TEMP/orchestra-receipts.xml"
       - name: Build Web and install Chromium
         working-directory: web
         run: |
@@ -136,6 +136,35 @@ jobs:
           ./gradlew --no-daemon :app:testDebugUnitTest :app:connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.orchestra_cloud=true
           find app/build/outputs/androidTest-results/connected -name 'TEST-*.xml' -print -quit | grep .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9e0e6760624f63f9ae48207244111c14cc836801
+          path: previous-android-source
+          persist-credentials: false
+      - name: Build the previous version for cover-install acceptance
+        run: |
+          mkdir -p previous-android-source/.local/sensevoice
+          cp .local/sensevoice/*.aar previous-android-source/.local/sensevoice/
+          cd previous-android-source/android
+          ORCHESTRA_BUILD_SHA=9e0e6760624f63f9ae48207244111c14cc836801 \
+            ORCHESTRA_MODE=development ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Cover-install the candidate over a populated old installation
+        shell: bash
+        run: |
+          adb -s emulator-5554 emu kill
+          echo no | avdmanager create avd --name OrchestraUpgrade --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd OrchestraUpgrade -port 5556 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/orchestra-upgrade-emulator.log" 2>&1 &
+          timeout 240 adb -s emulator-5556 wait-for-device
+          timeout 240 bash -c 'until [[ $(adb -s emulator-5556 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+          adb -s emulator-5556 shell input keyevent 82
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb -s emulator-5556 shell settings put global "$setting" 0
+          done
+          python -X utf8 tests/android_upgrade.py --serial emulator-5556 --avd OrchestraUpgrade \
+            --old-apk previous-android-source/android/app/build/outputs/apk/debug/app-debug.apk \
+            --old-test previous-android-source/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+            --new-apk android/app/build/outputs/apk/debug/app-debug.apk --output "$RUNNER_TEMP/orchestra-upgrade"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -144,5 +173,8 @@ jobs:
             ${{ runner.temp }}/orchestra-emulator.log
             ${{ runner.temp }}/orchestra-android-api.log
             ${{ runner.temp }}/orchestra-android-worker.log
+            ${{ runner.temp }}/orchestra-upgrade-emulator.log
+            ${{ runner.temp }}/orchestra-upgrade/upgrade.json
+            ${{ runner.temp }}/orchestra-upgrade/prior-installed-write.log
             android/app/build/outputs/androidTest-results/connected/
           if-no-files-found: ignore

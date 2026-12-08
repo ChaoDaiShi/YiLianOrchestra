@@ -1,5 +1,5 @@
 :8080 {
-	@api path /v1/* /health
+	@api path /v1/* /health /ready
 	handle @api {
 		reverse_proxy api:8174
 	}

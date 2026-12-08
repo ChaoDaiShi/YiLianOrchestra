@@ -1,3 +1,6 @@
+import { MODEL_VERSION, routineBaselines } from './lifeTwinAnalysis.ts'
+import type { LifeEvent } from './lifeTwin.ts'
+
 export const eventSources = { manual: '本人登记', social_feedback: '言涟自愿反馈' } as const
 export type EventSource = keyof typeof eventSources
 export type Feedback = 'helpful' | 'not_helpful'
@@ -24,6 +27,7 @@ export interface Prompt {
   eventIds: string[]
   shownAt: number
   status: 'open' | 'ignored' | 'stopped' | Feedback
+  basis?: { independentDays: number; modelVersion: string }
 }
 
 export interface MicroGoal extends GoalSettings {
@@ -116,13 +120,23 @@ export function offerPrompt(goal: MicroGoal, now = Date.now()): Prompt | null {
   const latest = goal.reminders.at(-1)
   const cutoff = now - windowDays * day
   if (latest?.status === 'open' && latest.shownAt >= cutoff) return latest
-  if (latest && now - latest.shownAt < goal.cooldownHours * hour) return null
+  if (latest && now - latest.shownAt < goal.cooldownHours * hour * (latest.status === 'not_helpful' ? 2 : 1)) return null
   const used = new Set(goal.reminders.flatMap(item => item.eventIds))
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
   for (const source of goal.sources) {
     const evidence = goal.events.filter(event => event.source === source && !used.has(event.id) && event.at >= cutoff && event.at <= now)
       .sort((left, right) => left.at - right.at)
-    if (evidence.length < 3 || evidence[evidence.length - 1].at - evidence[0].at < day) continue
-    const prompt: Prompt = { id: crypto.randomUUID(), source, eventIds: evidence.map(event => event.id), shownAt: now, status: 'open' }
+    const observations: LifeEvent[] = evidence.map(event => {
+      const occurredAt = new Date(event.at).toISOString()
+      return { id: event.id, domain: source === 'manual' ? 'D03' : 'D08', kind: 'observation', title: goal.title,
+        shape: 'point', occurredAt, observedAt: occurredAt, timezone, sourceType: 'manual', consentScope: 'manual',
+        evidenceKind: 'user_reported', privacyClass: 'local_private', retentionUntil: null, schemaVersion: 1 }
+    })
+    const baseline = routineBaselines(observations, new Date(now).toISOString()).find(item =>
+      item.period === 'all' && item.maturity !== 'early_observation')
+    if (!baseline) continue
+    const prompt: Prompt = { id: crypto.randomUUID(), source, eventIds: baseline.evidence.map(event => event.id),
+      shownAt: now, status: 'open', basis: { independentDays: baseline.days, modelVersion: MODEL_VERSION } }
     goal.reminders.push(prompt)
     return prompt
   }

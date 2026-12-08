@@ -156,6 +156,8 @@ export function twinExport(state: LifeTwin, at: string) {
     event_id: event.id, domain: event.domain, event_type: eventTypes[event.kind],
     occurred_at: event.occurredAt, observed_at: event.observedAt, timezone: event.timezone,
     source_type: event.sourceType, source_reference: event.sourceReference ?? event.id,
+    data_provenance: event.sourceType === 'spending_import' ? 'IMPORTED' :
+      ['manual', 'learning_feedback'].includes(event.sourceType) ? 'USER_CREATED' : 'UNKNOWN_PROVENANCE',
     evidence_kind: event.evidenceKind, shape: event.shape, ended_at: event.endedAt ?? null,
     value: event.cents === undefined ? event.minutes ?? null : event.cents / 100,
     unit: event.cents === undefined ? (event.minutes === undefined ? null : 'minutes') : 'CNY',

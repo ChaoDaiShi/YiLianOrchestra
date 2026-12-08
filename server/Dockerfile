@@ -8,6 +8,8 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY server/orchestra ./orchestra
 COPY contracts/fabric ./contracts/fabric
 ENV FABRIC_CONTRACTS=/app/contracts/fabric
+COPY contracts/product-release.json ./contracts/product-release.json
+ENV ORCHESTRA_RELEASE_MANIFEST=/app/contracts/product-release.json
 ARG ORCHESTRA_BUILD_SHA
 ENV ORCHESTRA_BUILD_SHA=$ORCHESTRA_BUILD_SHA
 LABEL org.opencontainers.image.revision=$ORCHESTRA_BUILD_SHA

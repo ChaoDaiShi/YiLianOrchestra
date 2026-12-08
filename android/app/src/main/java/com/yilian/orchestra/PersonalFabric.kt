@@ -260,7 +260,7 @@ internal class PersonalFabric(context: Context) {
                     current.copy(status = FabricActionPhase.AUTHORIZED.name, approvedAt = now).also { dao.save(it) }
                 }
                 "local.life.reschedule@1" -> {
-                    val entry = current.entryId?.let { assistant.find(it) }
+                    val entry = current.entryId?.let { assistant.find(it) }?.takeIf { it.profile == assistantEntryProfile(current.profile) }
                     if (entry == null || !current.matchesOriginal(entry)) {
                         dao.save(current.copy(status = FabricActionPhase.PLAN_CHANGED.name))
                     } else {
@@ -309,7 +309,8 @@ internal class PersonalFabric(context: Context) {
             val current = dao.find(run.id)?.takeIf { it.profile == run.profile } ?: return@withTransaction false
             if (!isActiveProfile(current.profile)) return@withTransaction false
             val phase = if (current.canUndo) {
-                val restored = current.entryId?.let { assistant.find(it) }?.let(current::restoreEntry)
+                val restored = current.entryId?.let { assistant.find(it) }
+                    ?.takeIf { it.profile == assistantEntryProfile(current.profile) }?.let(current::restoreEntry)
                 if (restored == null) {
                     dao.save(current.copy(status = FabricActionPhase.PLAN_CHANGED.name))
                     return@withTransaction false

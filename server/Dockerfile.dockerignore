@@ -6,5 +6,6 @@
 !server/orchestra/**
 server/**/__pycache__/
 !contracts/
+!contracts/product-release.json
 !contracts/fabric/
 !contracts/fabric/**

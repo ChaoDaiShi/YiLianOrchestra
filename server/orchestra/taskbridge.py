@@ -88,6 +88,8 @@ class DeviceCapabilities(BaseModel):
     agent_version: str = Field(min_length=1, max_length=32)
     blender_version: str | None = Field(default=None, min_length=1, max_length=32)
     actions: list[Literal["blend.lookup", "blend.render.preview"]] = Field(max_length=2)
+    directory_ready: bool | None = None
+    agent_commit_sha: str | None = Field(default=None, pattern="^[0-9a-f]{40}$")
 
 
 class DeviceClaim(BaseModel):
@@ -168,13 +170,27 @@ class PairingView(BaseModel):
     expires_at: datetime
 
 
+class ExecutionHealth(BaseModel):
+    state: Literal["SUPPORTED", "UNAVAILABLE", "DEGRADED", "READY", "BUSY"]
+    supported: bool = True
+    configured: bool
+    authorized: bool
+    online: bool
+    version: int = 1
+    reason: str | None
+
+
 class DeviceView(BaseModel):
     id: UUID
     name: str
     online: bool
-    last_seen_at: datetime
+    last_seen_at: datetime | None
     revoked: bool
     capabilities: DeviceCapabilities | None = None
+    execution: dict[str, ExecutionHealth]
+    active_tasks: int
+    last_verified_at: datetime | None
+    last_error: str | None
 
 
 class PairedDevice(BaseModel):
@@ -255,11 +271,45 @@ def use_pairing(db: Session, code: str, kind: str, now: int) -> str:
     return owner
 
 
-def device_view(device: Device, now: int) -> dict:
+def device_online(device: Device, now: int) -> bool:
+    return device.revoked_at is None and 0 < device.last_seen_at and now - device.last_seen_at <= PRESENCE_SECONDS
+
+
+def execution_health(device: Device, action: str, online: bool, busy: bool) -> ExecutionHealth:
+    configured = can_execute(device, action)
+    authorized = device.revoked_at is None
+    if not authorized:
+        state, reason = "UNAVAILABLE", "设备授权已撤销。"
+    elif device.capabilities is None:
+        state, reason = "SUPPORTED", "等待 Windows 代理报告能力。"
+    elif not configured:
+        state = "UNAVAILABLE"
+        reason = "请恢复 Windows 授权目录。" if device.capabilities.get("directory_ready") is False else "请配置实际 Blender 并启动 Windows 代理。"
+    elif not online:
+        state, reason = "DEGRADED", "Windows 代理离线。查找可以排队，渲染批准需要在线。"
+    elif busy:
+        state, reason = "BUSY", "Windows 代理正在处理另一项任务。"
+    else:
+        state, reason = "READY", None
+    return ExecutionHealth(state=state, configured=configured, authorized=authorized, online=online, reason=reason)
+
+
+def device_view(db: Session, device: Device, now: int) -> dict:
+    online = device_online(device, now)
+    tasks = select(Task).where(Task.device_id == device.id)
+    active = len(db.scalars(tasks.where(Task.status.in_(ACTIVE), Task.lease_until >= now)).all())
+    latest = tasks.order_by(Task.updated_at.desc(), Task.id).limit(1)
+    verified = db.scalar(latest.where(Task.status == "VERIFIED"))
+    failure = db.scalar(latest.where(Task.status.in_(("FAILED", "UNKNOWN"))))
     return {
-        "id": device.id, "name": device.name, "online": device.revoked_at is None and now - device.last_seen_at <= PRESENCE_SECONDS,
-        "last_seen_at": iso(device.last_seen_at), "revoked": device.revoked_at is not None,
+        "id": device.id, "name": device.name, "online": online,
+        "last_seen_at": iso(device.last_seen_at) if device.last_seen_at else None, "revoked": device.revoked_at is not None,
         "capabilities": device.capabilities,
+        "execution": {action: execution_health(device, action, online, bool(active))
+                      for action in ("blend.lookup", "blend.render.preview")},
+        "active_tasks": active,
+        "last_verified_at": iso(verified.updated_at) if verified else None,
+        "last_error": failure.error if failure else None,
     }
 
 
@@ -269,7 +319,9 @@ def can_execute(device, action, *, allow_legacy=False):
     report = device.capabilities
     if report is None:
         return allow_legacy
-    return action in report["actions"] and (action != "blend.render.preview" or bool(report.get("blender_version")))
+    return report.get("directory_ready") is not False and action in report["actions"] and (
+        action != "blend.render.preview" or bool(report.get("blender_version"))
+    )
 
 
 def require_executor(device, action, *, allow_legacy=False):

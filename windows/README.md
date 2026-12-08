@@ -14,6 +14,8 @@ $agentHome = Join-Path $env:LOCALAPPDATA 'YiLianOrchestra/TaskBridge'
 
 安装后可用 `python "$agentHome/taskbridge_agent.py"` 执行下节的 `pair` 和 `run`。选择其他安装目录时，将 `--config` 指定为该目录下的 `agent.json`。配对成功后，如需随当前 Windows 用户登录启动，再运行安装脚本并加上 `-StartAtLogon` 来注册 `YiLian-Orchestra-TaskBridge` 登录计划任务。
 
+已安装后，运行 `& "$agentHome/Manage-TaskBridge.ps1" -Action Status` 查看依赖探测、设备状态、构建版本和日志。`Pair` 支持按提示输入服务地址、一次性码和目录。`Start` 与 `Stop` 管理后台任务。关停后可用 `Configure -Directory 'D:/选定目录' -Blender 'D:/Blender/blender.exe'` 更新授权目录或实际软件路径。`EnableAtLogon` 和 `DisableAtLogon` 修改登录启动方式。`Uninstall` 移除程序和登录任务，保留设备配置、待交回执与日志。云端撤权在客户端涟桥中操作。
+
 ## 配对和启动
 
 先在已登录的涟桥界面生成一次性配对码。在 Windows 上指定要授权搜索的根目录和 Blender 可执行文件。

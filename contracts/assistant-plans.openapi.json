@@ -1,0 +1,33 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "YiLian ORCHESTRA assistant plans", "version": "1.2.0"},
+  "security": [{"account": []}],
+  "components": {"securitySchemes": {"account": {"type": "http", "scheme": "bearer"}}},
+  "paths": {
+    "/v1/assistant/tools": {"get": {"operationId": "discoverAssistantTools", "responses": {"200": {"description": "Authorized tool catalog and parameter schemas"}}}},
+    "/v1/assistant/plans": {
+      "get": {"operationId": "listAssistantPlans", "responses": {"200": {"description": "Plans for the signed-in account"}}},
+      "post": {"operationId": "createAssistantPlan", "responses": {"201": {"description": "Saved plan awaiting step approval"}}}
+    },
+    "/v1/assistant/plans/{plan_id}": {
+      "parameters": [{"name": "plan_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+      "get": {"operationId": "readAssistantPlan", "responses": {"200": {"description": "Plan and executor evidence"}}}
+    },
+    "/v1/assistant/plans/{plan_id}/advance": {
+      "parameters": [{"name": "plan_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+      "post": {"operationId": "approveAssistantStep", "responses": {"200": {"description": "Approved step with outcome or executor reference"}, "409": {"description": "Stale or unavailable step"}}}
+    },
+    "/v1/assistant/plans/{plan_id}/revise": {
+      "parameters": [{"name": "plan_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+      "post": {"operationId": "reviseAssistantPlan", "responses": {"200": {"description": "Plans with edited pending steps"}}}
+    },
+    "/v1/assistant/plans/{plan_id}/pause": {
+      "parameters": [{"name": "plan_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+      "post": {"operationId": "pauseAssistantPlan", "responses": {"200": {"description": "Plan paused or resumed"}}}
+    },
+    "/v1/assistant/plans/{plan_id}/cancel": {
+      "parameters": [{"name": "plan_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+      "post": {"operationId": "cancelAssistantPlan", "responses": {"200": {"description": "Pending steps cancelled"}}}
+    }
+  }
+}

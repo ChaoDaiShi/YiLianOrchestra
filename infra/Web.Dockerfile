@@ -3,6 +3,7 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+COPY contracts/product-release.json /contracts/product-release.json
 ARG ORCHESTRA_BUILD_SHA
 ARG ORCHESTRA_WEB_ENV=development
 ENV VITE_BUILD_SHA=$ORCHESTRA_BUILD_SHA

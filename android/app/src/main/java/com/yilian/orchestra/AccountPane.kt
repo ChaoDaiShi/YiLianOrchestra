@@ -138,6 +138,7 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
             Panel {
                 SectionTitle("版本信息")
                 Text("Android ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）· ${BuildConfig.BUILD_ENVIRONMENT}")
+                Hint("客户端 API 协议 ${BuildConfig.API_PROTOCOL}")
                 SelectionContainer { Text(BuildConfig.BUILD_SHA.takeUnless { it == "unmarked" } ?: "构建提交未标记") }
                 if (BuildConfig.API_URL.isBlank()) {
                     Hint("云端服务未连接。请使用已配置服务地址的安装包。")
@@ -150,7 +151,17 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
                     }) { Text("核对云端版本") }
                     serviceBuild?.let {
                         Text("服务端 ${it.getString("version")} · ${it.getString("environment")}")
-                        SelectionContainer { Text(it.getString("commit_sha")) }
+                        val serverSha = it.optString("commit_sha", "")
+                        SelectionContainer { Text(serverSha.takeUnless { sha -> sha.isBlank() || sha == "null" } ?: "服务构建提交未标记") }
+                        val protocol = it.optJSONObject("protocol")
+                        when {
+                            protocol == null -> Hint("服务端未提供协议范围。")
+                            BuildConfig.API_PROTOCOL !in protocol.optInt("min")..protocol.optInt("max") ->
+                                Hint("客户端协议与当前服务不兼容，请更新客户端或服务。")
+                            !it.optString("version").equals(BuildConfig.VERSION_NAME) ||
+                                (serverSha.length == 40 && BuildConfig.BUILD_SHA.length == 40 && serverSha != BuildConfig.BUILD_SHA) ->
+                                Hint("当前客户端与服务端构建不同，API 协议兼容。")
+                        }
                     }
                 }
             }

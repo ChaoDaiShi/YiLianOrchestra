@@ -19,6 +19,7 @@
 | Windows 接口 | 请求与行为 |
 | --- | --- |
 | `POST /worker/claim` | 返回 `job` 或 `null`，更新设备心跳。可选 `capabilities` 更新该设备的能力记录。任务通过 `id`、`lease` 绑定本次派发 |
+| `GET /worker/status` | 使用本设备凭据读取状态、当前负载、最近成功与最近错误。读状态不会续心跳。 |
 | `POST /worker/tasks/{id}/candidates` | 上传授权目录内同名工程的相对路径、大小和 SHA-256，或者可说明的查找失败 |
 | `POST /worker/tasks/{id}/ack` | 绑定已批准渲染派发，服务确认 ACK 后才运行 Blender |
 | `POST /worker/tasks/{id}/heartbeat` | 延长当前查找或已确认执行的租约。租约为 120 秒 |
@@ -29,6 +30,8 @@
 设备、任务、回执和 PNG 受账号权限约束。设备批准资源包含所选候选的摘要、大小和相对位置。服务收到成功回执时复核选定工程、帧、退出码及产物摘要再设为 `VERIFIED`。这条链路只传 .blend 的线索和渲染输出，工程文件在 Windows 目录中读取。网络部署通过 HTTPS 传输账号凭据、任务元数据和结果。
 
 Windows 能力记录包含 `platform: "windows"`、`agent_version`、`blender_version` 与 `actions`。代理在配对和启动时执行本机 `blender --version`。查找能力为 `blend.lookup`，识别 Blender 版本时增加 `blend.render.preview`。能力记录只含版本与操作类型，旧代理继续按原方式领取任务，未上报设备的 `capabilities` 为 `null`。
+
+V1.2 增加 `directory_ready` 和 `agent_commit_sha`。代理每 30 秒重查目录与 Blender。`last_seen_at` 等待首次运行时为 `null`。`execution` 汇总每个动作的支持、配置、授权、在线、版本与原因。`SUPPORTED` 表示服务支持但还缺设备报告，`READY` 表示有配置和授权且在线，`BUSY` 表示存在活动租约，`DEGRADED` 表示设备已登记但离线，`UNAVAILABLE` 表示权限失效或资源不可用。正式环境批准渲染前检查在线，离线时提交的查找只会进入 `CREATED` 排队。
 
 原位查找未发现同名文件时，任务为 `FAILED` 且 `can_retry_lookup` 为 `true`。操作者可以选择原件，经系统分享选择接收方式，或手动复制到 Windows 已授权目录。服务只处理任务状态、候选和回执。确认复制完成后重试沿用任务 ID 和原设备，旧租约失效。新候选仍由操作者选择工程、帧号并批准。查找错误和渲染失败沿用各自的失败状态。
 

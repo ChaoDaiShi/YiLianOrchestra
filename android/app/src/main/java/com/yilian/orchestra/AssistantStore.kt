@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import androidx.room.Dao
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -20,6 +21,11 @@ import java.time.OffsetDateTime
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 
+internal const val LOCAL_ASSISTANT_PROFILE = "device-local"
+internal fun assistantProfile(session: Session?): String = session?.let(::lifeTwinProfile) ?: LOCAL_ASSISTANT_PROFILE
+internal fun assistantEntryProfile(twinProfile: String): String =
+    if (twinProfile == lifeTwinProfile(null)) LOCAL_ASSISTANT_PROFILE else twinProfile
+
 @Entity(tableName = "assistant_entries")
 data class AssistantEntry(
     @PrimaryKey val id: String,
@@ -29,6 +35,8 @@ data class AssistantEntry(
     val endAt: String? = null,
     val details: String = "",
     val status: String = "active",
+    @ColumnInfo(defaultValue = "'device-local'") val profile: String = LOCAL_ASSISTANT_PROFILE,
+    @ColumnInfo(defaultValue = "'UNKNOWN_PROVENANCE'") val provenance: String = "USER_CREATED",
 )
 
 internal fun assistantEntryStatus(entry: AssistantEntry): String = when {
@@ -42,8 +50,8 @@ internal fun assistantEntryStatus(entry: AssistantEntry): String = when {
 
 @Dao
 interface AssistantDao {
-    @Query("SELECT * FROM assistant_entries ORDER BY COALESCE(startAt, '9999'), title")
-    fun entries(): Flow<List<AssistantEntry>>
+    @Query("SELECT * FROM assistant_entries WHERE profile = :profile ORDER BY COALESCE(startAt, '9999'), title")
+    fun entries(profile: String = LOCAL_ASSISTANT_PROFILE): Flow<List<AssistantEntry>>
 
     @Query("SELECT * FROM assistant_entries WHERE id = :id")
     suspend fun find(id: String): AssistantEntry?
@@ -74,8 +82,10 @@ internal object AssistantReminder {
 class AssistantReminderWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val id = inputData.getString("id") ?: return Result.failure()
-        val dao = OrchestraSync.get(applicationContext).assistantDao
+        val sync = OrchestraSync.get(applicationContext)
+        val dao = sync.assistantDao
         val entry = dao.find(id) ?: return Result.success()
+        if (entry.profile != assistantProfile(sync.sessions.load())) return Result.success()
         if (entry.status != "active" || entry.type != "reminder") return Result.success()
         val notifications = applicationContext.getSystemService(NotificationManager::class.java)
         val channel = "assistant.reminders"

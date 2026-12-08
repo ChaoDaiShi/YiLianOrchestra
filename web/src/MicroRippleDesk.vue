@@ -199,7 +199,7 @@ onUnmounted(() => {
         <ul v-if="model.goals.length" class="ripple-goals">
           <li v-for="item in model.goals" :key="item.id">
             <button type="button" :aria-current="item.id === goalId && !editing ? 'true' : undefined" @click="openGoal(item.id)">
-              <span>{{ item.title }}</span><small>{{ item.paused ? '已暂停' : item.prompts ? '重复记录时提示' : '仅记录' }}</small>
+              <span>{{ item.title }}</span><small>{{ item.paused ? '已暂停' : item.prompts ? '依据基线提示' : '仅记录' }}</small>
             </button>
           </li>
         </ul>
@@ -228,12 +228,12 @@ onUnmounted(() => {
             </label>
           </fieldset>
           <p v-if="draft.sources.includes('social_feedback')" class="muted">只记录你在言涟主动提交的反馈和时间。原稿及改写留在言涟页面。</p>
-          <label class="ripple-check"><input v-model="draft.prompts" type="checkbox"> 同一来源重复记录时提示</label>
+          <label class="ripple-check"><input v-model="draft.prompts" type="checkbox"> 同一来源形成初步基线时提示</label>
           <template v-if="draft.prompts">
             <label class="ripple-label ripple-narrow">提示冷却（小时）
               <input v-model.number="draft.cooldownHours" type="number" required min="1" max="720" step="1">
             </label>
-            <p class="muted">同一来源在 7 天内有至少 3 条记录且首尾相隔至少 24 小时，才在微涟页面显示提示。</p>
+            <p class="muted">过去 7 天的记录按独立日期建立基线。证据不足时仅保存记录。反馈「没有帮助」后，下次提示的冷却时长翻倍。</p>
           </template>
           <div class="ripple-actions">
             <button type="submit" class="button primary" :disabled="!draft.title.trim() || !draft.sources.length">保存目标</button>
@@ -263,7 +263,7 @@ onUnmounted(() => {
 
           <section v-if="prompt" class="panel ripple-panel ripple-prompt" aria-labelledby="ripple-prompt-title">
             <h2 id="ripple-prompt-title">要给下一次行动留个时间吗？</h2>
-            <p>过去 7 天同一来源有 {{ prompt.eventIds.length }} 条「{{ eventSources[prompt.source] }}」记录。</p>
+            <p>本次提示引用 {{ prompt.eventIds.length }} 条「{{ eventSources[prompt.source] }}」记录<span v-if="prompt.basis">，覆盖 {{ prompt.basis.independentDays }} 个独立日期</span>。</p>
             <div class="ripple-actions">
               <button type="button" class="button" @click="reply()">忽略</button>
               <button type="button" class="button" @click="reply('helpful')">提示有帮助</button>

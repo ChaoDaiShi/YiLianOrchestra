@@ -13,10 +13,16 @@ Status = Literal["CREATED", "PROPOSED", "APPROVED", "REPLANNING", "COMPLETED"]
 Role = Literal["owner", "member"]
 
 
+class ProtocolRange(BaseModel):
+    min: int
+    max: int
+
+
 class BuildInfo(BaseModel):
     commit_sha: str | None
-    environment: Literal["development", "production"]
+    environment: Literal["development", "test", "production"]
     version: str
+    protocol: ProtocolRange
 
 
 class RequestBody(BaseModel):

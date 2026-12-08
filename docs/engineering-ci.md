@@ -9,6 +9,7 @@
 | Web | 使用 Node.js 24 和 npm 锁文件运行 `node --test`，再执行 TypeScript 类型检查和 Vite 构建。 |
 | Android | 使用 JDK 21、SDK 36 和项目 Gradle Wrapper，运行 JUnit 和 `assembleDebug`。构建期间下载 [sherpa-onnx v2.0.3 官方 AAR](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3)并验证 SHA-256。 |
 | 生产真实性 | 正式模式的临时数据库、全新浏览器与新建 Android 模拟器一起验证零个人数据起步、受限能力不可直接执行、结果具有真实来源和可读回记录。常规 CI 与正式工件流程都运行候选提交的同一门禁。 |
+| V1.2 覆盖安装 | 单独的模拟器先安装固定 V0.7.1 APK，用旧版本实际写入待办、提醒和生活记录，再覆盖安装候选。比较 Room 迁移、原记录及对话摘要。保留源提交与各次验收输出。 |
 | Windows 涟桥 | 在 Windows runner 上执行 `windows/` 的代理单元测试。 |
 | 依赖与密钥 | OSV-Scanner 检查 `uv.lock`、`package-lock.json` 及 Android 构建时生成的 Gradle 依赖锁文件。Gitleaks 扫描提交历史，另查找被 Git 跟踪的签名密钥库。 |
 

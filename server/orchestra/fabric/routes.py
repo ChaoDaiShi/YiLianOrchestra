@@ -162,36 +162,37 @@ def list_runs(db: Database, actor: Actor):
 
 @router.post("/workflow-runs", status_code=201)
 def start(body: Start, db: Database, actor: Actor, command: Command, request: Request):
-    def create():
-        goal = goal_for(db, body.goal_id, actor, lock=True)
-        if role_for(goal, actor) != "owner":
-            raise engine.FabricError("DENIED", "只有目标发起人能启动工作流", 403)
-        if db.scalar(select(storage.Run).where(storage.Run.goal_id == goal.id)):
-            raise engine.FabricError("RUN_EXISTS", "此目标已有工作流")
-        definitions = storage.catalog(db, production=request.app.state.production)
-        key = (body.definition.id, body.definition.version)
-        graph = definitions.get(key)
-        if graph is None or graph["authority"] != "shared":
-            raise engine.FabricError("INVALID_DEFINITION", "请选用已发布的共享模板", 422)
-        if engine.legacy_departure(graph):
-            raise engine.FabricError("RETIRED_DEFINITION", engine.LEGACY_DEPARTURE_DETAIL, 422)
-        if key in storage.HISTORICAL or key in storage.SUBFLOWS:
-            raise engine.FabricError("INVALID_DEFINITION", "当前版本未开放此工作流。", 422)
-        members = [p.user_id for p in goal.participants]
-        grants = storage.device_grants(db, members)
-        specs = storage.registry()
-        status = storage.availability(graph, definitions, specs, grants[actor.id])
-        if status["status"] == "unavailable":
-            raise engine.FabricError("WORKFLOW_UNAVAILABLE", status["reason"], 422)
-        storage.validate_ports(graph["inputs"], body.inputs)
-        state = engine.make_run(graph, body.inputs, actor.id, members, goal.id)
-        engine.advance(state, specs, definitions, grants=grants)
-        row = storage.Run(id=state["run_id"], goal_id=goal.id)
-        storage.save(row, state)
-        db.add(row)
-        return storage.snapshot(state, actor.id)
+    return once(db, actor, command, lambda: create_run(body, db, actor, request.app.state.production))
 
-    return once(db, actor, command, create)
+
+def create_run(body, db, actor, production):
+    goal = goal_for(db, body.goal_id, actor, lock=True)
+    if role_for(goal, actor) != "owner":
+        raise engine.FabricError("DENIED", "只有目标发起人能启动工作流", 403)
+    if db.scalar(select(storage.Run).where(storage.Run.goal_id == goal.id)):
+        raise engine.FabricError("RUN_EXISTS", "此目标已有工作流")
+    definitions = storage.catalog(db, production=production)
+    key = (body.definition.id, body.definition.version)
+    graph = definitions.get(key)
+    if graph is None or graph["authority"] != "shared":
+        raise engine.FabricError("INVALID_DEFINITION", "请选用已发布的共享模板", 422)
+    if engine.legacy_departure(graph):
+        raise engine.FabricError("RETIRED_DEFINITION", engine.LEGACY_DEPARTURE_DETAIL, 422)
+    if key in storage.HISTORICAL or key in storage.SUBFLOWS:
+        raise engine.FabricError("INVALID_DEFINITION", "当前版本未开放此工作流。", 422)
+    members = [p.user_id for p in goal.participants]
+    grants = storage.device_grants(db, members)
+    specs = storage.registry()
+    status = storage.availability(graph, definitions, specs, grants[actor.id])
+    if status["status"] == "unavailable":
+        raise engine.FabricError("WORKFLOW_UNAVAILABLE", status["reason"], 422)
+    storage.validate_ports(graph["inputs"], body.inputs)
+    state = engine.make_run(graph, body.inputs, actor.id, members, goal.id)
+    engine.advance(state, specs, definitions, grants=grants)
+    row = storage.Run(id=state["run_id"], goal_id=goal.id)
+    storage.save(row, state)
+    db.add(row)
+    return storage.snapshot(state, actor.id)
 
 
 @router.get("/workflow-runs/{run_id}")

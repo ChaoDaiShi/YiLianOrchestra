@@ -3,7 +3,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, request, type Session } from './api'
 import { accountRequest, authorizedFetch, readIdentity, saveIdentity } from './identity'
 
-type Device = { id: string; name: string; online: boolean; revoked: boolean; last_seen_at: string;
+type Executor = { state: string; reason: string | null }
+type Device = { id: string; name: string; online: boolean; revoked: boolean; last_seen_at: string | null;
+  execution?: Record<string, Executor>; active_tasks?: number; last_verified_at?: string | null;
   capabilities?: { platform: 'windows'; agent_version: string; blender_version: string | null; actions: string[] } | null }
 type Evidence = { path: string; size_bytes: number; sha256: string }
 type Candidate = Evidence & { id: string }
@@ -18,11 +20,11 @@ type Task = {
 type Pairing = { code: string; expires_at: string }
 
 const emit = defineEmits<{ back: []; account: [] }>()
-defineProps<{ twinBack?: boolean }>()
+const props = defineProps<{ twinBack?: boolean; initialTask?: string }>()
 const route = '/taskbridge'
 const statuses: Record<Status, string> = {
   CREATED: '等待电脑接收', LOCATING: '正在查找', APPROVAL_REQUIRED: '待确认工程与帧号',
-  AUTHORIZED: '已批准，等待派发', DISPATCHED: '已派发，等待电脑确认', ACKNOWLEDGED: '电脑正在渲染',
+  AUTHORIZED: '已批准，等待派发', DISPATCHED: '已派发，等待电脑确认', ACKNOWLEDGED: '电脑已接收，等待执行回执',
   VERIFIED: '结果已核验', FAILED: '执行失败', UNKNOWN: '等待核对执行结果', CANCELLED: '已取消',
 }
 const cancellable = new Set<Status>(['CREATED', 'LOCATING', 'APPROVAL_REQUIRED', 'AUTHORIZED', 'DISPATCHED'])
@@ -54,7 +56,7 @@ const supports = (device: Device, name: string) => !device.revoked && device.cap
 const available = computed(() => devices.value.filter(device => supports(device, 'blend.lookup')))
 const task = computed(() => tasks.value.find(item => item.id === taskId.value))
 const taskDevice = computed(() => devices.value.find(device => device.id === task.value?.device_id))
-const canRender = computed(() => taskDevice.value !== undefined && supports(taskDevice.value, 'blend.render.preview'))
+const canRender = computed(() => taskDevice.value?.online === true && supports(taskDevice.value, 'blend.render.preview'))
 const selectedDevice = computed(() => available.value.find(item => item.id === deviceId.value))
 const frameNumber = computed(() => /^\d+$/.test(frame.value) && Number(frame.value) <= 1048574 ? Number(frame.value) : null)
 const formatSize = (size: number) => number.format(size) + ' 字节'
@@ -97,7 +99,8 @@ async function refresh() {
     if (session.value?.token !== account.token) return
     devices.value = nextDevices
     tasks.value = nextTasks
-    if (!taskId.value && nextTasks[0]) selectTask(nextTasks[0])
+    const initial = nextTasks.find(item => item.id === props.initialTask) ?? nextTasks[0]
+    if (!taskId.value && initial) selectTask(initial)
     syncError.value = ''
   } catch (failure) {
     syncError.value = failure instanceof Error && failure.message ? failure.message : '与服务的连接暂不可用。'
@@ -256,10 +259,11 @@ onUnmounted(() => {
         <ul v-if="devices.length" class="bridge-devices">
           <li v-for="device in devices" :key="device.id">
             <strong>{{ device.name }}</strong>
-            <span>{{ device.revoked ? '已撤销' : device.online ? '在线' : '离线' }}</span>
+            <span>{{ device.revoked ? '已撤销' : device.online ? (device.active_tasks ? '忙碌' : '在线') : '离线' }}</span>
             <small v-if="device.capabilities" class="muted">
               {{ device.capabilities.blender_version ?? '当前未检测到 Blender' }}
             </small>
+            <small v-if="device.execution?.['blend.lookup']?.reason && !device.revoked">{{ device.execution['blend.lookup'].reason }}</small>
             <button v-if="!device.revoked" type="button" class="button" :disabled="busy" @click="revoke(device)">撤销</button>
           </li>
         </ul>

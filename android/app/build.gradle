@@ -18,6 +18,7 @@ plugins {
     id 'com.google.devtools.ksp' version '2.3.15'
 }
 
+def releaseManifest = new groovy.json.JsonSlurper().parse(rootProject.file('../contracts/product-release.json'))
 def orchestraApiUrl = providers.gradleProperty('orchestraApiUrl')
 def checkOrchestraSource = providers.exec {
     workingDir rootProject.projectDir
@@ -32,7 +33,7 @@ def orchestraBuildSha = providers.environmentVariable('ORCHESTRA_BUILD_SHA').orE
         ignoreExitValue = true
     }.standardOutput.asText.get().trim() ?: 'unmarked'
 }).get()
-def orchestraEnvironment = providers.environmentVariable('ORCHESTRA_MODE')
+def orchestraEnvironment = providers.environmentVariable('ORCHESTRA_BUILD_ENV').orElse(providers.environmentVariable('ORCHESTRA_MODE'))
 def localSherpaAar = rootProject.file('../.local/sensevoice/sherpa-onnx-static-link-onnxruntime-2.0.3.aar')
 
 android {
@@ -43,12 +44,13 @@ android {
         applicationId = 'com.yilian.orchestra'
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = '0.7.1'
+        versionCode = releaseManifest.android_version_code as int
+        versionName = releaseManifest.version
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
         def serviceUrl = orchestraApiUrl.getOrElse('')
         buildConfigField 'String', 'API_URL', "\"${serviceUrl}\""
         buildConfigField 'String', 'BUILD_SHA', "\"${orchestraBuildSha}\""
+        buildConfigField 'int', 'API_PROTOCOL', releaseManifest.protocol.max.toString()
         buildConfigField 'String', 'BUILD_ENVIRONMENT', "\"${orchestraEnvironment.getOrElse('production')}\""
     }
 
@@ -74,6 +76,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
+def verifyReleaseIdentity = tasks.register('verifyReleaseIdentity') {
+    doLast {
+        def origin = new URI(orchestraApiUrl.getOrElse(''))
+        if (origin.scheme != 'https' || !origin.host || origin.userInfo || origin.query || origin.fragment ||
+            !(origin.path in ['', '/']) || origin.host.toLowerCase() in ['localhost', '10.0.2.2', '127.0.0.1', '[::1]']) {
+            throw new GradleException('Release APK requires -PorchestraApiUrl with a reachable HTTPS service origin.')
+        }
+        if (!(orchestraBuildSha ==~ /[0-9a-f]{40}/) || !(orchestraEnvironment.getOrElse('production') in ['test', 'production'])) {
+            throw new GradleException('Release APK requires a stamped commit and a test or production environment.')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn verifyReleaseIdentity }
 
 dependencies {
     constraints {

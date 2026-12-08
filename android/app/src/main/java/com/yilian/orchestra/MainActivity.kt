@@ -162,7 +162,7 @@ private fun OrchestraApp(
     var lifeDraft by remember { mutableStateOf<LifeDraft?>(null) }
     var lifeBridgeShare by remember { mutableStateOf<TaskBridgeShare?>(null) }
     var lifeKnowledgeId by rememberSaveable { mutableStateOf<String?>(null) }
-    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟")
+    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟", "工具计划")
     fun openAccount() {
         beforeFeature = page
         page = "账号"
@@ -252,14 +252,15 @@ private fun OrchestraApp(
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when {
                 detail != null -> GoalDetail(detail, state, model)
-                page == "助手" -> pages.SaveableStateProvider("assistant") {
+                page == "助手" -> pages.SaveableStateProvider("assistant:${assistantProfile(state.session)}") {
                     AssistantPane(model, openFabric = { page = "流程" }, openCinemaLive = {
                         beforeFeature = page
                         page = "影院场次"
-                    }, openScreenAssist = ::openScreenAssist, screenDraft = screenDraft,
+                    }, openScreenAssist = ::openScreenAssist, openPlans = { beforeFeature = page; page = "工具计划" }, screenDraft = screenDraft,
                         consumeScreenDraft = { screenDraft = null })
                 }
                 page == "流程" -> FabricPane(state.session, state.busyWindow)
+                page == "工具计划" -> AssistantPlansPane(state.session, ::openAccount, { page = "涟桥" }, { page = "流程" })
                 page == "本机" -> LocalSchedule(state, model)
                 page == "生活" -> pages.SaveableStateProvider("life-twin") {
                     LifeTwinPane(state.session, lifeDraft, { lifeDraft = null }, open = { feature ->

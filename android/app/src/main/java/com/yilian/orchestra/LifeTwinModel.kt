@@ -85,6 +85,11 @@ internal data class LifeEvent(
             ?: value?.takeIf { unit == "minutes" && (shape == LifeEventShape.DURATION || eventType == LifeEventTypes.APP_USAGE || eventType == LifeEventTypes.TRAVEL) }
 
     val weight: Double get() = confidence * evidenceKind.weight
+    val dataProvenance: String get() = when (sourceType) {
+        LifeSource.MANUAL, LifeSource.LOCAL_AGENDA, LifeSource.TRIP, LifeSource.LEARNING_FEEDBACK, LifeSource.SOCIAL_FEEDBACK -> "USER_CREATED"
+        LifeSource.SPENDING_IMPORT, LifeSource.SENSEVOICE, LifeSource.SCREEN_OCR -> "IMPORTED"
+        LifeSource.APP_USAGE -> "SYSTEM_OBSERVED"
+    }
 }
 
 internal data class LifeConsent(val source: LifeSource, val enabled: Boolean, val updatedAt: Instant)

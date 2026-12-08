@@ -179,6 +179,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B (Join-Path $install 'taskbridge_agent.py') --help | Tee-Object -FilePath $audit -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $identity = python -B (Join-Path $install 'taskbridge_agent.py') --version | ConvertFrom-Json
+          if ($identity.commit_sha -ne $env:CANDIDATE_SHA -or $identity.environment -ne 'production') { throw 'Installed Windows build identity mismatch' }
+          & (Join-Path $install 'Manage-TaskBridge.ps1') -Action Status | Tee-Object -FilePath $audit -Append
+          & (Join-Path $install 'Manage-TaskBridge.ps1') -Action Uninstall | Tee-Object -FilePath $audit -Append
+          if (Test-Path -LiteralPath (Join-Path $install 'taskbridge_agent.py')) { throw 'Windows uninstall left executable files installed' }
           "PASS: extracted ZIP, dry-run, temporary user-directory install, and installed CLI startup." |
             Add-Content -LiteralPath $audit -Encoding utf8
       - id: upload

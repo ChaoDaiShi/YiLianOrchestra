@@ -11,21 +11,24 @@ type Action = {kind:string; label?:string; data:Values}
 type Draft = {kind:string; data:Values}
 type Link = {label:string; url:string}
 type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string; cinema?:CinemaCatalog}
-type Entry = Values & {id:string; type:string; title:string; start_at?:string; end_at?:string; done?:boolean; canceled?:boolean; notified?:boolean}
+type Entry = Values & {id:string; type:string; title:string; start_at?:string; end_at?:string; done?:boolean; canceled?:boolean; notified?:boolean;
+  provenance?:'USER_CREATED'|'UNKNOWN_PROVENANCE'}
 type Purchase = {id:string; title:string; merchant:string; quantity:number; unit_minor:number; shipping_minor:number;
     total_minor:number; checkout_url?:string|null; status:'awaiting_merchant'|'merchant_reported'}
 type Invitation = { goal:Goal; schedule:Values; started?:boolean }
 type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string; receipt_kind?:string }
 type Run = { run_id:string; title:string; state:string; receipt_kind?:string; provenance?:keyof typeof workflowProvenanceLabel; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
 type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase; cinema?:CinemaCatalog }
-const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; capabilities:[]; microripple:[]; account:[]; about:[] }>()
+const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; capabilities:[]; microripple:[]; account:[]; about:[]; plans:[] }>()
+const ownerId = readIdentity()?.user_id
+const assistantKey = (key:string) => 'yilian-assistant-' + (ownerId ? `${ownerId}-` : '') + key
 function load<T>(key:string, fallback:T):T {
-  const item = localStorage.getItem('yilian-assistant-'+key)
+  const item = localStorage.getItem(assistantKey(key))
   try { return item ? JSON.parse(item) as T : fallback } catch { return fallback }
 }
 
 const history = ref<Message[]>(load('transcript', []))
-const entries = ref<Entry[]>(load('entries', []))
+const entries = ref<Entry[]>(load<Entry[]>('entries', []).map(row => ({ ...row, provenance: row.provenance ?? 'UNKNOWN_PROVENANCE' })))
 const draft = ref<Draft|null>(load('draft', null))
 const buffer = ref<number>(load('buffer', 10))
 const editing = ref<string|null>(load('editing', null))
@@ -46,15 +49,15 @@ const active = computed(() => [...history.value].reverse().find(row => row.actio
 const stateLabel:Record<string,string> = {READY:'准备中',WAITING:'等待参与',RUNNING:'进行中',PAUSED:'已暂停',BLOCKED:'待处理',SUCCEEDED:'工作流已结束',CANCELLED:'已取消'}
 
 watch(history, value => {
-  localStorage.setItem('yilian-assistant-transcript', JSON.stringify(value))
+  localStorage.setItem(assistantKey('transcript'), JSON.stringify(value))
   const last = value.at(-1)
   void nextTick(() => {
     if (last?.cinema) document.getElementById('assistant-message-' + last.id)?.scrollIntoView({block:'start'})
     else scrollAnchor.value?.scrollIntoView({block:'end'})
   })
 }, {deep:true})
-watch(draft, value => localStorage.setItem('yilian-assistant-draft', JSON.stringify(value)), {deep:true})
-watch(editing, value => localStorage.setItem('yilian-assistant-editing', JSON.stringify(value)))
+watch(draft, value => localStorage.setItem(assistantKey('draft'), JSON.stringify(value)), {deep:true})
+watch(editing, value => localStorage.setItem(assistantKey('editing'), JSON.stringify(value)))
 
 const uid = () => globalThis.crypto.randomUUID()
 function append(role:Message['role'], text:string, rest:Partial<Message> = {}) {
@@ -67,7 +70,7 @@ function requireActor() {
   return current
 }
 function saveEntries(next: Entry[]) {
-  localStorage.setItem('yilian-assistant-entries', JSON.stringify(next))
+  localStorage.setItem(assistantKey('entries'), JSON.stringify(next))
   entries.value = next
 }
 function markEntry(item: Entry, change: { done?: boolean; canceled?: boolean; notified?: boolean }) {
@@ -158,7 +161,9 @@ async function send(value = writing.value, useModel = false) {
   })
 }
 function save(data:Values) {
-  const item = {...data, id:editing.value || uid(), type:String(data.type), title:String(data.title)} as Entry
+  const previous = entries.value.find(row => row.id === editing.value)
+  const item = {...data, id:previous?.id || uid(), type:String(data.type), title:String(data.title),
+    provenance:previous?.provenance ?? 'USER_CREATED'} as Entry
   if (item.type==='agenda' && item.start_at && item.end_at) {
     const clash=entries.value.find(other=>other.id!==item.id && !other.canceled && other.type==='agenda' && other.start_at && other.end_at &&
       Date.parse(other.start_at)<Date.parse(item.end_at!) && Date.parse(item.start_at!)<Date.parse(other.end_at))
@@ -200,7 +205,7 @@ async function confirm(row:Message) {
       if(!save(action.data)){delete row.action;return}
     } else if(action.kind==='preference') {
       const next = Number(action.data.buffer)
-      localStorage.setItem('yilian-assistant-buffer', JSON.stringify(next))
+      localStorage.setItem(assistantKey('buffer'), JSON.stringify(next))
       buffer.value = next
       append('assistant','已保存出发缓冲 '+buffer.value+' 分钟。')
     } else if(action.kind==='order') {
@@ -338,6 +343,7 @@ function keydown(event:KeyboardEvent) {
         <button class="assistant-detail" type="button" @click="emit('lifeatlas')">知涟</button>
         <button class="assistant-detail" type="button" @click="emit('taskbridge')">涟桥</button>
         <button class="assistant-detail" type="button" @click="emit('capabilities')">能力枢纽</button>
+        <button class="assistant-detail" type="button" @click="emit('plans')">工具计划</button>
         <button class="assistant-detail" type="button" @click="emit('socialmirror')">言涟</button>
         <button class="assistant-detail" type="button" @click="emit('microripple')">微涟</button>
         <button class="assistant-detail" type="button" @click="emit('lifemodel')">生活孪生</button>

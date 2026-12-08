@@ -198,6 +198,7 @@ class GoalApi(
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 12_000
                 connection.setRequestProperty("Accept", accept)
+                connection.setRequestProperty("X-Orchestra-Protocol", BuildConfig.API_PROTOCOL.toString())
                 connection.requestMethod = method
                 signed?.let { connection.setRequestProperty("Authorization", "Bearer ${it.token}") }
                 if (body != null) {

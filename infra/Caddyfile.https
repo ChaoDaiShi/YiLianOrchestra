@@ -1,5 +1,5 @@
 {$ORCHESTRA_PUBLIC_HOST} {
-	@api path /v1/* /health
+	@api path /v1/* /health /ready
 	handle @api {
 		reverse_proxy api:8174
 	}
@@ -11,7 +11,8 @@
 }
 
 :8080 {
-	handle /health {
+	@health path /health /ready
+	handle @health {
 		reverse_proxy api:8174
 	}
 }

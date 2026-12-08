@@ -449,8 +449,9 @@ private fun BridgeTaskCard(
                 isError = frameText.isNotBlank() && frame == null,
                 supportingText = { Text("0–1048574 的整数") })
             val selected = candidate
-            if (device?.canRenderPreview != true) Hint("等待 Windows 涟桥代理报告可用的 Blender 后，可批准渲染。")
-            Button(enabled = !working && device?.canRenderPreview == true && selected != null && frame != null, onClick = {
+            if (device?.online != true) Hint("Windows 代理离线。请启动代理后再批准渲染。")
+            else if (!device.canRenderPreview) Hint("等待 Windows 涟桥代理报告可用的 Blender 后，可批准渲染。")
+            Button(enabled = !working && device?.online == true && device.canRenderPreview && selected != null && frame != null, onClick = {
                 if (selected != null && frame != null) approve(selected, frame)
             }) { Text("批准在 Windows 渲染") }
         }

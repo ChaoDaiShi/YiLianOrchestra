@@ -6,3 +6,5 @@ web/dist/
 !infra/
 !infra/Caddyfile
 !infra/Web.Dockerfile
+!contracts/
+!contracts/product-release.json

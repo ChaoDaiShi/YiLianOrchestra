@@ -88,6 +88,7 @@ internal fun AssistantPane(
     openFabric: () -> Unit,
     openCinemaLive: () -> Unit,
     openScreenAssist: () -> Unit,
+    openPlans: () -> Unit,
     screenDraft: String?,
     consumeScreenDraft: () -> Unit,
 ) {
@@ -95,10 +96,17 @@ internal fun AssistantPane(
     val app = context.applicationContext
     val sync = remember(app) { OrchestraSync.get(app) }
     val api = sync.remote
-    val prefs = remember(app) { app.getSharedPreferences("assistant-transcript", Context.MODE_PRIVATE) }
-    val scope = rememberCoroutineScope()
-    val entries by sync.assistantDao.entries().collectAsState(initial = emptyList())
     val modelState by model.state.collectAsState()
+    val profile = assistantProfile(modelState.session)
+    val prefs = remember(app, profile) {
+        val name = if (profile == LOCAL_ASSISTANT_PROFILE) "assistant-transcript" else "assistant-transcript-${lifeStableId(profile)}"
+        app.getSharedPreferences(name, Context.MODE_PRIVATE)
+    }
+    val scope = rememberCoroutineScope()
+    val entries by sync.assistantDao.entries(profile).collectAsState(initial = emptyList())
+    LaunchedEffect(entries) {
+        entries.filter { it.type == "reminder" && it.status == "active" }.forEach { AssistantReminder.update(app, it) }
+    }
     val rows = remember {
         val data = JSONArray(prefs.getString("rows", "[]") ?: "[]")
         mutableStateListOf<ChatRow>().apply { for (i in 0 until data.length()) add(ChatRow.decode(data.getJSONObject(i))) }
@@ -161,7 +169,7 @@ internal fun AssistantPane(
         val session = sync.sessions.load()
         val life = sync.lifeTwin(lifeTwinProfile(session))
         return sync.privateDatabase.withTransaction {
-            val current = sync.assistantDao.find(item.id) ?: return@withTransaction false
+            val current = sync.assistantDao.find(item.id)?.takeIf { it.profile == profile } ?: return@withTransaction false
             if (!isActive(current) || current.type != "task") return@withTransaction false
             val now = Instant.now()
             sync.assistantDao.save(current.copy(status = "reported_done"))
@@ -178,7 +186,7 @@ internal fun AssistantPane(
     }
     fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
     suspend fun review(day: String) {
-        val matching = sync.assistantDao.entries().first().filter { item -> isActive(item) &&
+        val matching = sync.assistantDao.entries(profile).first().filter { item -> isActive(item) &&
             (item.startAt?.let(::localDate) == day || item.startAt == null && item.type == "task") }
         val previous = sync.fabricDao.agenda().first().filter { localDate(it.startAt) == day }
         val minutes = matching.filter { it.type == "agenda" && it.startAt != null && it.endAt != null }.sumOf {
@@ -218,7 +226,7 @@ internal fun AssistantPane(
                 when (local.operation) {
                     "review" -> review(local.value ?: LocalDate.now().toString())
                     "done" -> {
-                        val item = sync.assistantDao.entries().first().find { it.type == "task" && isActive(it) && !local.value.isNullOrBlank() && it.title.contains(local.value) }
+                        val item = sync.assistantDao.entries(profile).first().find { it.type == "task" && isActive(it) && !local.value.isNullOrBlank() && it.title.contains(local.value) }
                         if (item == null) append("没有找到这项未完成的待办。你可以说「查看待办」。")
                         else if (completeTask(item)) append("已记录你报告「${item.title}」已完成。")
                     }
@@ -255,7 +263,7 @@ internal fun AssistantPane(
     }
     suspend fun save(data: JSONObject): Boolean {
         val item = AssistantEntry(editing ?: UUID.randomUUID().toString(), data.getString("type"),
-            data.getString("title"), data.stringOrNull("start_at"), data.stringOrNull("end_at"), data.optString("details"))
+            data.getString("title"), data.stringOrNull("start_at"), data.stringOrNull("end_at"), data.optString("details"), profile = profile)
         if (item.type == "agenda" && item.startAt != null && item.endAt != null) {
             val start = OffsetDateTime.parse(item.startAt)
             val end = OffsetDateTime.parse(item.endAt)
@@ -264,7 +272,7 @@ internal fun AssistantPane(
                 return false
             }
             fun intersects(a:String,b:String) = start.isBefore(OffsetDateTime.parse(b)) && OffsetDateTime.parse(a).isBefore(end)
-            val overlap = sync.assistantDao.entries().first().firstOrNull {
+            val overlap = sync.assistantDao.entries(profile).first().firstOrNull {
                 it.id != item.id && it.type == "agenda" && isActive(it) && it.startAt != null && it.endAt != null && intersects(it.startAt,it.endAt)
             }?.title ?: sync.fabricDao.agenda().first().firstOrNull { intersects(it.startAt,it.endAt) }?.title
             if (overlap != null) {
@@ -454,6 +462,9 @@ internal fun AssistantPane(
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=16.dp))
         TextButton(onClick = openScreenAssist, enabled = !busy, modifier = Modifier.padding(horizontal = 11.dp)) {
             Text("截图识字")
+        }
+        TextButton(onClick = openPlans, enabled = !busy, modifier = Modifier.padding(horizontal = 11.dp)) {
+            Text("工具计划")
         }
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(11.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {

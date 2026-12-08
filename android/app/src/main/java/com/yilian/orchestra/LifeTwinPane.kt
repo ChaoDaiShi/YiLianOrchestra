@@ -68,7 +68,7 @@ internal fun LifeTwinPane(
     val collector = remember(profile) { LifeEventCollector(context, store) }
     val fabric = remember(context) { PersonalFabric(context) }
     val runs by remember(profile) { fabric.runs(profile) }.collectAsStateWithLifecycle(emptyList())
-    val assistantEntries by remember { sync.assistantDao.entries() }.collectAsStateWithLifecycle(emptyList())
+    val assistantEntries by remember(profile) { sync.assistantDao.entries(assistantProfile(session)) }.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     var page by rememberSaveable(profile) { mutableStateOf(LifePage.TODAY) }
     var domain by rememberSaveable(profile) { mutableStateOf(LifeDomain.RHYTHM) }
@@ -122,7 +122,7 @@ internal fun LifeTwinPane(
     suspend fun refreshSensors() {
         collector.collectUsage()
         collector.collectCalendar()
-        val active = sync.assistantDao.entries().first()
+        val active = sync.assistantDao.entries(assistantProfile(session)).first()
         refreshSelectedAssistantEntries(store, active)
         fabric.resume(profile)
     }
@@ -324,12 +324,12 @@ internal fun LifeTwinPane(
                                 LifeFeedback(UUID.randomUUID().toString(), finding.id, LifeFeedbackKind.ACCEPTED, Instant.now()),
                             )
                             if (phase == FabricActionPhase.VERIFIED && run.effect == "RESCHEDULE") {
-                                refreshSelectedAssistantEntries(store, sync.assistantDao.entries().first())
+                                refreshSelectedAssistantEntries(store, sync.assistantDao.entries(assistantProfile(session)).first())
                             }
                         }
                     }, cancel = { work {
                         fabric.cancel(run)
-                        if (run.effect == "RESCHEDULE") refreshSelectedAssistantEntries(store, sync.assistantDao.entries().first())
+                        if (run.effect == "RESCHEDULE") refreshSelectedAssistantEntries(store, sync.assistantDao.entries(assistantProfile(session)).first())
                     } }, askPermission = {
                         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))

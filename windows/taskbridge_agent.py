@@ -25,8 +25,14 @@ from taskbridge_credentials import protect_token, unprotect_token
 
 
 ARTIFACT_LIMIT = 20 * 1024 * 1024
-AGENT_VERSION = "0.1.0"
+PACKAGE = Path(__file__).resolve().parent
+RELEASE_MANIFEST = PACKAGE / "product-release.json"
+if not RELEASE_MANIFEST.is_file():
+    RELEASE_MANIFEST = PACKAGE.parent / "contracts" / "product-release.json"
+RELEASE = json.loads(RELEASE_MANIFEST.read_text(encoding="utf-8"))
+AGENT_VERSION = RELEASE["version"]
 HEARTBEAT_INTERVAL = 15
+CAPABILITY_REFRESH = 30
 LEASE_SECONDS = 120
 MAX_DELIVERY_DELAY = 60
 
@@ -47,13 +53,17 @@ class Client:
         loopback = address.hostname in {"localhost", "127.0.0.1", "::1"}
         if not address.hostname or (address.scheme != "https" and not (address.scheme == "http" and loopback)):
             raise ValueError("请使用 HTTPS 服务地址。本机环回调试可使用 HTTP。")
-        self.base_url = base_url.rstrip("/") + "/v1/taskbridge"
-        self.headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        self.api_url = base_url.rstrip("/") + "/v1"
+        self.headers = {"Content-Type": "application/json", "Accept": "application/json",
+                        "X-Orchestra-Protocol": str(RELEASE["protocol"]["max"])}
         if token:
             self.headers["Authorization"] = "Bearer " + token
 
     def post(self, path, payload):
-        request = Request(self.base_url + path, json.dumps(payload).encode("utf-8"), self.headers)
+        return self.request("/taskbridge" + path, payload)
+
+    def request(self, path, payload=None):
+        request = Request(self.api_url + path, json.dumps(payload).encode("utf-8") if payload is not None else None, self.headers)
         try:
             with urlopen(request, timeout=10) as response:
                 return json.load(response)
@@ -75,6 +85,15 @@ def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def build_info():
+    packaged = PACKAGE / "build-info.json"
+    if packaged.is_file():
+        return load_json(packaged)
+    sha = os.environ.get("ORCHESTRA_BUILD_SHA", "")
+    return {"version": AGENT_VERSION, "commit_sha": sha if re.fullmatch(r"[a-f0-9]{40}", sha) else None,
+            "environment": os.environ.get("ORCHESTRA_BUILD_ENV", "development"), "protocol": RELEASE["protocol"]}
+
+
 def save_json(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:
@@ -91,7 +110,14 @@ def load_agent_config(path):
     return config, unprotect_token(config["token_dpapi"])
 
 
-def discover_capabilities(blender):
+def discover_capabilities(blender, directory=None):
+    directory_ready = directory is None
+    if directory is not None:
+        try:
+            with os.scandir(directory):
+                directory_ready = True
+        except OSError:
+            pass
     version = None
     try:
         result = subprocess.run([blender, "--version"], capture_output=True, text=True,
@@ -102,10 +128,11 @@ def discover_capabilities(blender):
         match = re.search(r"^Blender (\d+\.\d+\.\d+)", result.stdout, re.MULTILINE)
         if match:
             version = match.group(1)
-    actions = ["blend.lookup"]
-    if version:
+    actions = ["blend.lookup"] if directory_ready else []
+    if directory_ready and version:
         actions.append("blend.render.preview")
     return {"platform": "windows", "agent_version": AGENT_VERSION,
+            "agent_commit_sha": build_info()["commit_sha"], "directory_ready": directory_ready,
             "blender_version": version, "actions": actions}
 
 
@@ -295,17 +322,21 @@ class Agent:
 
     def run(self, poll_interval, once):
         self.recover()
-        claim = {"capabilities": discover_capabilities(self.blender)}
+        refresh_at = 0.0
+        claim = {}
         while True:
             try:
                 self.deliver_pending()
+                if time.monotonic() >= refresh_at:
+                    claim = {"capabilities": discover_capabilities(self.blender, self.directory)}
+                    refresh_at = time.monotonic() + CAPABILITY_REFRESH
                 request_started = time.monotonic()
                 job = self.api.post("/worker/claim", claim)["job"]
                 claim = {}
                 if job and self.handle_job(job, request_started):
                     self.deliver_pending()
             except ApiError as error:
-                if error.status == 401 or once:
+                if error.status in {401, 426} or once:
                     raise
                 log(f"暂时不能领取任务：{error}")
             if once:
@@ -321,11 +352,9 @@ def pair_device(arguments):
     directory = arguments.directory.resolve()
     if not directory.is_dir():
         raise ValueError("授权目录不存在。")
-    blender = shutil.which(arguments.blender)
-    if blender is None:
-        raise ValueError("找不到 Blender 可执行文件，请通过 --blender 指定。")
+    blender = shutil.which(arguments.blender) or arguments.blender
     device = Client(arguments.api_url).post("/devices/pair", {
-        "code": arguments.code, "name": arguments.name, "capabilities": discover_capabilities(blender),
+        "code": arguments.code, "name": arguments.name, "capabilities": discover_capabilities(blender, directory),
     })
     save_json(arguments.config, {
         "api_url": arguments.api_url,
@@ -333,7 +362,7 @@ def pair_device(arguments):
         "name": device["name"],
         "token_dpapi": protect_token(device["token"]),
         "directory": str(directory),
-        "blender": str(Path(blender).resolve()),
+        "blender": blender,
         "render_timeout": arguments.render_timeout,
     })
     print(json.dumps({"id": device["id"], "name": device["name"], "config": str(arguments.config)}))
@@ -341,6 +370,7 @@ def pair_device(arguments):
 
 def main():
     parser = argparse.ArgumentParser(description="启动涟桥 Windows 执行代理。")
+    parser.add_argument("--version", action="version", version=json.dumps(build_info(), ensure_ascii=False))
     commands = parser.add_subparsers(dest="command", required=True)
     pair = commands.add_parser("pair", help="用一次性代码绑定此 Windows 设备。")
     pair.add_argument("--api-url", required=True)
@@ -355,12 +385,43 @@ def main():
     run.add_argument("--poll-interval", type=int, choices=range(1, 61), default=3, metavar="SECONDS")
     run.add_argument("--once", action="store_true", help="检查并处理一个任务后退出。")
     run.add_argument("--render-timeout", type=timeout_seconds, metavar="SECONDS", help="覆盖此轮预览超时时长。")
+    status = commands.add_parser("status", help="核对本机配置、可用软件和云端设备状态。")
+    status.add_argument("--config", type=Path, default=default_config())
+    configure = commands.add_parser("configure", help="更改授权目录或 Blender 路径，保留设备身份。")
+    configure.add_argument("--config", type=Path, default=default_config())
+    configure.add_argument("--directory", type=Path)
+    configure.add_argument("--blender")
     arguments = parser.parse_args()
 
     try:
+        if arguments.command == "status":
+            result = {"build": build_info(), "paired": arguments.config.is_file()}
+            if result["paired"]:
+                config = load_json(arguments.config)
+                result["directory"] = config["directory"]
+                result["local_capabilities"] = discover_capabilities(config["blender"], Path(config["directory"]))
+                try:
+                    token = unprotect_token(config["token_dpapi"]) if "token_dpapi" in config else config["token"]
+                    client = Client(config["api_url"], token)
+                    result["service"] = client.request("/build-info")
+                    result["device"] = client.request("/taskbridge/worker/status")
+                except ApiError as error:
+                    result["connection_error"] = str(error)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         with agent_lock(arguments.config):
             if arguments.command == "pair":
                 pair_device(arguments)
+            elif arguments.command == "configure":
+                config, _ = load_agent_config(arguments.config)
+                if arguments.directory is not None:
+                    directory = arguments.directory.resolve()
+                    if not directory.is_dir():
+                        raise ValueError("授权目录不存在。")
+                    config["directory"] = str(directory)
+                if arguments.blender is not None:
+                    config["blender"] = shutil.which(arguments.blender) or arguments.blender
+                save_json(arguments.config, config)
             else:
                 config, token = load_agent_config(arguments.config)
                 outbox = arguments.config.with_suffix(".outbox") / str(UUID(config["device_id"]))

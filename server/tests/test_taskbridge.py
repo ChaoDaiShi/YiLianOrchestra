@@ -40,6 +40,33 @@ def payload(device_id):
     return {"device_id": device_id, "filename": "CampusScene.blend", "size_bytes": 150, "request_id": str(uuid4())}
 
 
+def test_presence_tracks_worker_without_status_probes_extending_it(tmp_path, monkeypatch):
+    now = [1_000_000]
+    monkeypatch.setattr(taskbridge, "clock", lambda: now[0])
+    with TestClient(create_app(f"sqlite:///{tmp_path / 'presence.db'}")) as client:
+        owner = auth(account(client, "操作者")["token"])
+        paired = new_device(client, owner)
+        worker = auth(paired["token"])
+        path = API + "/worker/status"
+        assert client.get(path, headers=owner).status_code == 401
+        report = {"platform": "windows", "agent_version": "1.2.0", "directory_ready": True,
+                  "actions": ["blend.lookup"]}
+        assert client.post(API + "/worker/claim", headers=worker, json={"capabilities": report}).status_code == 200
+        assert client.get(path, headers=worker).json()["execution"]["blend.lookup"]["state"] == "READY"
+        task = client.post(API + "/tasks", headers=owner, json=payload(paired["id"])).json()
+        claim = client.post(API + "/worker/claim", headers=worker, json={}).json()["job"]
+        assert claim["id"] == task["id"]
+        reading = client.get(API + "/devices", headers=owner).json()[0]
+        assert reading["execution"]["blend.lookup"]["state"] == "BUSY"
+        now[0] += taskbridge.PRESENCE_SECONDS + 1
+        assert client.get(path, headers=worker).json()["online"] is False
+        assert client.get(path, headers=worker).json()["execution"]["blend.lookup"]["state"] == "DEGRADED"
+        lost = {**report, "directory_ready": False, "actions": []}
+        assert client.post(API + "/worker/claim", headers=worker, json={"capabilities": lost}).json()["job"] is None
+        view = client.get(path, headers=worker).json()
+        assert view["online"] and view["execution"]["blend.lookup"]["state"] == "UNAVAILABLE"
+
+
 def png():
     def chunk(name, data):
         raw = name + data

@@ -10,11 +10,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from . import accounts, goals, schemas
 from .migrations import require_current_revision, upgrade_database
+from .release import PROTOCOL, PROTOCOL_HEADER, SUPPORTED_PROTOCOLS, VERSION
 from .storage import User, execute_once, session_secret
 
 
@@ -106,6 +108,9 @@ def create_app(database_url: str | None = None) -> FastAPI:
     mode = environ.get("ORCHESTRA_MODE", "development").strip().lower()
     if mode not in {"development", "production"}:
         raise ValueError("ORCHESTRA_MODE 需设为 development 或 production")
+    build_environment = environ.get("ORCHESTRA_BUILD_ENV", mode).strip().lower()
+    if build_environment not in {"development", "test", "production"}:
+        raise ValueError("ORCHESTRA_BUILD_ENV 需设为 development、test 或 production")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -122,8 +127,20 @@ def create_app(database_url: str | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="YiLian ORCHESTRA", version="0.7.1", lifespan=lifespan)
+    app = FastAPI(title="YiLian ORCHESTRA", version=VERSION, lifespan=lifespan)
     app.state.production = mode == "production"
+
+    @app.middleware("http")
+    async def check_protocol(request: Request, call_next):
+        path = request.url.path
+        requested = request.headers.get(PROTOCOL_HEADER)
+        if path.startswith("/v1/") and path != "/v1/build-info" and requested is not None:
+            if requested not in SUPPORTED_PROTOCOLS:
+                return JSONResponse(status_code=426, content={
+                    "code": "INCOMPATIBLE_PROTOCOL", "detail": "客户端协议与当前服务不兼容，请更新客户端或服务。",
+                    "protocol": PROTOCOL,
+                })
+        return await call_next(request)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, error: RequestValidationError):
@@ -134,6 +151,14 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def health():
         return {"status": "ok"}
 
+    @app.get("/ready")
+    def ready(db: Database):
+        try:
+            db.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unavailable"})
+        return {"status": "ready", "database": "available"}
+
     build_sha = environ.get("ORCHESTRA_BUILD_SHA", "").lower()
     if len(build_sha) != 40 or any(character not in "0123456789abcdef" for character in build_sha):
         build_sha = None
@@ -142,8 +167,9 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def build_info():
         return schemas.BuildInfo(
             commit_sha=build_sha,
-            environment=mode,
+            environment=build_environment,
             version=app.version,
+            protocol=PROTOCOL,
         )
 
     @app.post("/v1/sessions", status_code=201, response_model=schemas.SessionView)
@@ -223,6 +249,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     from .socialmirror import router as socialmirror_router
     from .account_routes import router as account_router
     from .capability_hub import router as capability_hub_router
+    from .assistant_plans import router as assistant_plans_router
     from .personal_sync import router as personal_sync_router, summary_router
 
     app.include_router(router)
@@ -233,6 +260,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(socialmirror_router)
     app.include_router(account_router)
     app.include_router(capability_hub_router)
+    app.include_router(assistant_plans_router)
     app.include_router(personal_sync_router)
     app.include_router(summary_router)
     return app
