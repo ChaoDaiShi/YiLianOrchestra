@@ -131,10 +131,16 @@ def read_task(task_id: UUID, db: Database, actor: Actor):
 
 @router.post("/tasks/{task_id}/approve", response_model=bridge.TaskView)
 def approve_task(task_id: UUID, body: bridge.ApproveTask, db: Database, actor: Actor, request: Request):
+    task = authorize_render(task_id, body, db, actor, request.app.state.production)
+    db.commit()
+    return bridge.task_view(task)
+
+
+def authorize_render(task_id, body, db, actor, production):
     task = owner_task(db, actor, task_id)
     candidate_id = str(body.candidate_id)
     if task.selected and task.selected["id"] == candidate_id and task.frame == body.frame:
-        return bridge.task_view(task)
+        return task
     if task.revision != body.expected_revision or task.status != "APPROVAL_REQUIRED":
         raise HTTPException(409, "任务已更新或当前无法批准")
     selected = next((candidate for candidate in task.candidates if candidate["id"] == candidate_id), None)
@@ -142,12 +148,11 @@ def approve_task(task_id: UUID, body: bridge.ApproveTask, db: Database, actor: A
         raise HTTPException(422, "请从当前候选中选择工程")
     device = db.get(bridge.Device, task.device_id, with_for_update=True)
     now = bridge.clock()
-    bridge.require_executor(device, "blend.render.preview", allow_legacy=not request.app.state.production)
-    if request.app.state.production and not bridge.device_online(device, now):
+    bridge.require_executor(device, "blend.render.preview", allow_legacy=not production)
+    if production and not bridge.device_online(device, now):
         raise HTTPException(409, "Windows 代理离线。请启动代理并确认在线后重新批准渲染。")
     bridge.advance(db, task, "AUTHORIZED", now, selected=selected, frame=body.frame)
-    db.commit()
-    return bridge.task_view(task)
+    return task
 
 
 @router.post("/tasks/{task_id}/cancel", response_model=bridge.TaskView)

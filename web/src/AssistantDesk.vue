@@ -3,6 +3,10 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, ApiError, request, type Goal, type Session } from './api'
 import { authorizedFetch, readIdentity, responseData } from './identity'
 import CinemaDecision from './CinemaDecision.vue'
+import AssistantPlanCard from './AssistantPlanCard.vue'
+import { lifeProposals, twinActor } from './lifeTwin'
+import { updateStoredTwin } from './lifeTwinStore'
+import { readLifeModel, searchMemories } from './lifeModel'
 import type { CinemaCatalog } from './cinema'
 import { receiptKindLabel, workflowProvenanceLabel } from './presentation'
 
@@ -10,7 +14,7 @@ type Values = Record<string, unknown>
 type Action = {kind:string; label?:string; data:Values}
 type Draft = {kind:string; data:Values}
 type Link = {label:string; url:string}
-type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string; cinema?:CinemaCatalog}
+type Turn = {text:string; draft:Draft|null; action:Action|null; links:Link[]; source?:string; cinema?:CinemaCatalog; plan_id?:string}
 type Entry = Values & {id:string; type:string; title:string; start_at?:string; end_at?:string; done?:boolean; canceled?:boolean; notified?:boolean;
   provenance?:'USER_CREATED'|'UNKNOWN_PROVENANCE'}
 type Purchase = {id:string; title:string; merchant:string; quantity:number; unit_minor:number; shipping_minor:number;
@@ -18,8 +22,8 @@ type Purchase = {id:string; title:string; merchant:string; quantity:number; unit
 type Invitation = { goal:Goal; schedule:Values; started?:boolean }
 type Step = { node_id:string; can_vote?:boolean; can_evaluate?:boolean; summary?:string; approval_id?:string; effect_digest?:string; receipt_kind?:string }
 type Run = { run_id:string; title:string; state:string; receipt_kind?:string; provenance?:keyof typeof workflowProvenanceLabel; run_revision:number; graph_revision:number; owner:boolean; nodes:Step[]; signals:{kind:string; correlation:string}[] }
-type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase; cinema?:CinemaCatalog }
-const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; capabilities:[]; microripple:[]; account:[]; about:[]; plans:[] }>()
+type Message = { id:string; role:'user'|'assistant'; text:string; action?:Action; links?:Link[]; entries?:string[]; invite?:Invitation; source?:string; purchase?:Purchase; cinema?:CinemaCatalog; planId?:string }
+const emit = defineEmits<{ workspace:[]; taskbridge:[]; lifeatlas:[]; socialmirror:[]; lifemodel:[]; capabilities:[]; microripple:[]; account:[]; about:[]; plans:[]; bridge:[task:string] }>()
 const ownerId = readIdentity()?.user_id
 const assistantKey = (key:string) => 'yilian-assistant-' + (ownerId ? `${ownerId}-` : '') + key
 function load<T>(key:string, fallback:T):T {
@@ -46,6 +50,7 @@ const composer = ref<HTMLTextAreaElement|null>(null)
 
 const canAskModel = computed(() => history.value.at(-1)?.text.startsWith("你想安排什么？"))
 const active = computed(() => [...history.value].reverse().find(row => row.action)?.id)
+const recentPlanId = computed(() => history.value.filter(row=>row.planId).at(-1)?.planId)
 const stateLabel:Record<string,string> = {READY:'准备中',WAITING:'等待参与',RUNNING:'进行中',PAUSED:'已暂停',BLOCKED:'待处理',SUCCEEDED:'工作流已结束',CANCELLED:'已取消'}
 
 watch(history, value => {
@@ -121,20 +126,58 @@ function review(day:string) {
     : minutes ? ' 还可以为临时事项留一点余量。' : ''
   append('assistant', visible.length ? day+' 有 '+visible.length+' 项安排。'+hint : day+' 暂无安排。', {entries:visible.map(item=>item.id)})
 }
+function pendingTasks(day?: string) {
+  const visible=entries.value.filter(item=>item.type==='task' && !item.done && !item.canceled &&
+    (!day || !item.start_at || localDay(item.start_at)===day))
+  append('assistant',visible.length ? '本机有 '+visible.length+' 项未完成的待办。' : '本机没有未完成的待办。',
+    {entries:visible.map(item=>item.id)})
+}
+type PendingTurn = { text: string; useModel: boolean; id: string }
+let pendingTurn = load<PendingTurn | undefined>('pending-turn', undefined)
+
+async function replyFromLocalContext(text: string) {
+  if (/^(?:帮我)?(?:查询?|检索|搜索)本机记忆/.test(text)) {
+    const query=text.replace(/^.*?本机记忆[：: ]*/, '')
+    if (!query) return '请告诉我想查找的记忆关键词。'
+    const hits=searchMemories(readLifeModel(),query)
+    return hits.length ? '来源 · 本浏览器的私人记忆\n'+hits.slice(0,5).map(hit=>hit.record.content).join('\n') : '没有找到匹配的本机记忆。'
+  }
+  if (/^(?:帮我)?检查.*(?:近期|生活|我的)?安排.*(?:问题|冲突)?/.test(text)) {
+    const state=await updateStoredTwin(twinActor())
+    const proposals=lifeProposals(state,new Date().toISOString()).filter(item=>item.kind==='schedule_overlap')
+    if(proposals.length)return '来源 · 本浏览器生活孪生\n'+proposals.map(item=>[item.title,item.why,
+      item.revision ? '可选时间 '+dateLine(item.revision.start)+' 至 '+dateLine(item.revision.end)+'，可在生活孪生核对并确认。' : undefined,
+    ].filter(Boolean).join('\n')).join('\n')
+    const windows=entries.value.filter(row=>row.type==='agenda' && !row.canceled && row.start_at && row.end_at && Date.parse(row.end_at)>Date.now())
+    const conflicts=windows.flatMap((a,i)=>windows.slice(i+1).filter(b=>Date.parse(a.start_at!)<Date.parse(b.end_at!) && Date.parse(b.start_at!)<Date.parse(a.end_at!)).map(b=>`${a.title} 与 ${b.title} 的时段重叠`))
+    if(conflicts.length)return '来源 · 本浏览器安排\n'+conflicts.join('\n')
+    return windows.length?'当前本机安排没有查到时段重叠。未登记的安排无法核对。':'本机没有足够的时段证据。可以先在这里记下安排，或启用生活孪生来源。'
+  }
+  return undefined
+}
+
 async function send(value = writing.value, useModel = false) {
   const text = value.trim()
   if (!text || busy.value) return
   await work(async () => {
+    const local=await replyFromLocalContext(text)
+    if(local!==undefined){writing.value='';clearCards();draft.value=null;append('user',text);append('assistant',local);return}
+    const current = pendingTurn?.text===text && pendingTurn.useModel===useModel ? pendingTurn : {text,useModel,id:uid()}
+    pendingTurn=current
+    localStorage.setItem(assistantKey('pending-turn'),JSON.stringify(current))
     const out = await responseData<Turn>(await authorizedFetch('/assistant/turn', {
       method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, draft: draft.value, now: now(), buffer: buffer.value, use_model: useModel }),
+      body: JSON.stringify({ text, draft: draft.value, now: now(), buffer: buffer.value, use_model: useModel, plan_tools: true, request_id:current.id }),
     }, actor()))
+    pendingTurn=undefined
+    localStorage.removeItem(assistantKey('pending-turn'))
     writing.value = ''
     append('user', text)
     clearCards()
     draft.value=out.draft
     if (!out.draft) editing.value=null
     if (out.action?.kind === 'review') return review(String(out.action.data.day))
+    if (out.action?.kind === 'pending') return pendingTasks(typeof out.action.data.day==='string' ? out.action.data.day : undefined)
     if (out.action?.kind === 'done') {
       const item=entries.value.find(row=>row.type==='task' && !row.done && !row.canceled && row.title.includes(String(out.action?.data.title)))
       if (item) {
@@ -157,7 +200,7 @@ async function send(value = writing.value, useModel = false) {
       append('assistant',runs.value.length ? '已读取你的协作进度。' : '还没有协作记录。')
       return
     }
-    append('assistant',out.text,{action:out.action??undefined,links:out.links,source:out.source,cinema:out.cinema})
+    append('assistant',out.text,{action:out.action??undefined,links:out.links,source:out.source,cinema:out.cinema,planId:out.plan_id})
   })
 }
 function save(data:Values) {
@@ -360,6 +403,8 @@ function keydown(event:KeyboardEvent) {
       <section class="assistant-history" aria-label="对话" aria-live="polite">
         <article v-for="row in history" :key="row.id" :id="'assistant-message-'+row.id" class="assistant-message" :class="row.role==='user'?'assistant-mine':'assistant-answer'">
           <p class="assistant-text">{{ row.text }}</p>
+          <AssistantPlanCard v-if="row.planId && actor()" :plan-id="row.planId" :actor="actor()!" :eager="row.planId === recentPlanId"
+            @bridge="task => emit('bridge',task)" @fabric="emit('workspace')" />
           <small v-if="row.source === 'deepseek'" class="assistant-source">DeepSeek 理解</small>
           <CinemaDecision v-if="row.cinema" :catalog="row.cinema" :today="utcDay" />
           <div v-if="row.links?.length" class="assistant-links">
@@ -396,7 +441,7 @@ function keydown(event:KeyboardEvent) {
               <p>{{ dateLine(resolveEntry(id)?.start_at) }}{{ resolveEntry(id)?.end_at ? ' 至 '+dateLine(resolveEntry(id)?.end_at) : '' }}</p>
               <div v-if="!resolveEntry(id)?.done&&!resolveEntry(id)?.canceled" class="assistant-actions">
                 <button v-if="resolveEntry(id)?.type==='task'" type="button" :disabled="busy" @click="updateEntry(resolveEntry(id)!, { done: true })">完成待办</button>
-                <button v-else type="button" @click="modify(resolveEntry(id)!)">修改</button>
+                <button v-else type="button" :disabled="busy" @click="modify(resolveEntry(id)!)">修改</button>
                 <button type="button" :disabled="busy" @click="updateEntry(resolveEntry(id)!, { canceled: true })">取消安排</button>
               </div>
               <p v-else>{{ resolveEntry(id)?.done?'已完成':'已取消' }}</p>

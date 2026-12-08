@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -91,7 +92,7 @@ def smoke(options, temporary):
             return response.read() if binary else json.load(response)
 
     database = options.database_url or "sqlite:///" + (temporary / "taskbridge-sample.db").as_posix()
-    server_env = {**os.environ, "DATABASE_URL": database,
+    server_env = {**os.environ, "DATABASE_URL": database, "LIFEATLAS_LIBRARY_DB": str(temporary / "lifeatlas.sqlite3"),
                   "ORCHESTRA_MODE": "production" if options.production else "development"}
     python = str(options.server_python.resolve())
     if options.production:
@@ -103,8 +104,8 @@ def smoke(options, temporary):
     with process(server_command, server_log, cwd=SERVER, env=server_env) as service:
         server_observer = (service, server_log)
         wait_for(lambda: request("/health"), "service did not start", [server_observer])
+        build = request("/v1/build-info")
         if expected_sha := os.environ.get("ORCHESTRA_BUILD_SHA"):
-            build = request("/v1/build-info")
             assert build["commit_sha"] == expected_sha, build
             assert build["environment"] == server_env["ORCHESTRA_MODE"], build
         if options.production:
@@ -142,7 +143,16 @@ def smoke(options, temporary):
         assert detected["blender_version"] == version, detected
         assert detected["actions"] == ["blend.lookup", "blend.render.preview"], detected
         submission = {"device_id": device["id"], "filename": source.name, "size_bytes": source.stat().st_size}
-        if options.via_plan:
+        if options.via_chat:
+            chat = {"text": f"请用电脑渲染 {source.name} 第 7 帧", "now": datetime.now(UTC).isoformat(),
+                    "plan_tools": True, "request_id": str(uuid4())}
+            reply = request("/v1/assistant/turn", chat, owner)
+            assert request("/v1/assistant/turn", chat, owner)["plan_id"] == reply["plan_id"]
+            plan_route = "/v1/assistant/plans/" + reply["plan_id"]
+            before = request(plan_route, token=owner)
+            assert [step["tool"] for step in before["steps"]] == ["bridge.lookup", "bridge.render"]
+            assert request(API + "/tasks", token=owner) == []
+        elif options.via_plan:
             plan = request("/v1/assistant/plans", {"intent": "Compare IMAX and find the approved Blender project",
                 "steps": [{"tool": "knowledge.search", "arguments": {"query": "IMAX"}},
                           {"tool": "bridge.lookup", "arguments": submission}]}, owner)
@@ -166,13 +176,16 @@ def smoke(options, temporary):
         agent_log = temporary / "agent-lookup.log"
         with process(run, agent_log) as worker:
             observers = [server_observer, (worker, agent_log)]
-            if options.via_plan:
+            if options.via_plan or options.via_chat:
                 def online():
                     return next((item for item in request(API + "/devices", token=owner)
                                  if item["id"] == device["id"] and item["online"]), None)
                 wait_for(online, "Windows agent did not report presence", observers)
-                submitted = request(plan_route + "/advance", {"expected_revision": before["revision"], "approve": True}, owner)
-                planned = submitted["steps"][1]
+                advance = {"expected_revision": before["revision"], "approve": True}
+                if options.via_chat:
+                    advance.update(step_index=0, request_id=str(uuid4()), arguments=submission)
+                submitted = request(plan_route + "/advance", advance, owner)
+                planned = submitted["steps"][0 if options.via_chat else 1]
                 assert planned["state"] == "SUBMITTED" and not planned["result"].get("receipt"), planned
                 route = API + "/tasks/" + planned["result"]["task_id"]
             if options.retry_lookup:
@@ -187,8 +200,20 @@ def smoke(options, temporary):
             assert not list(authorized.rglob("*.png"))
 
         candidate = next(item for item in candidate_state["candidates"] if item["sha256"] == source_hash)
-        approved = request(route + "/approve", {"candidate_id": candidate["id"], "frame": 7,
-                                                  "expected_revision": candidate_state["revision"]}, owner)
+        approval = {"candidate_id": candidate["id"], "frame": 7, "expected_revision": candidate_state["revision"]}
+        if options.via_chat:
+            found = request(plan_route, token=owner)
+            assert found["steps"][0]["state"] == "VERIFIED" and found["steps"][1]["depends_on"] == [0]
+            assert any(option["value"] == candidate["id"] for option in found["steps"][1]["form"]["choices"]["candidate_id"])
+            approve_step = {"expected_revision": found["revision"], "approve": True, "step_index": 1,
+                            "request_id": str(uuid4()), "arguments": approval}
+            dispatch = request(plan_route + "/advance", approve_step, owner)
+            assert dispatch["steps"][1]["state"] == "SUBMITTED" and not dispatch["steps"][1]["result"].get("receipt")
+            replay = request(plan_route + "/advance", approve_step, owner)
+            assert replay["revision"] == dispatch["revision"]
+            approved = request(route, token=owner)
+        else:
+            approved = request(route + "/approve", approval, owner)
         assert approved["status"] == "AUTHORIZED", approved
         agent_log = temporary / "agent-render.log"
         with process(run, agent_log) as worker:
@@ -213,7 +238,7 @@ def smoke(options, temporary):
         restored = request(route, token=owner)
         assert restored["status"] == "VERIFIED" and restored["receipt"] == receipt
         assert request(route + "/artifact", token=owner, binary=True) == image
-        if options.via_plan:
+        if options.via_plan or options.via_chat:
             finished = request(plan_route, token=owner)["steps"]
             assert [step["state"] for step in finished] == ["VERIFIED", "VERIFIED"], finished
             assert finished[1]["result"]["receipt"] == receipt
@@ -230,6 +255,12 @@ def smoke(options, temporary):
 
     mode = "production account" if options.production else "development session"
     lookup = "explicit local handoff and retry" if options.retry_lookup else "two candidates"
+    if options.evidence_dir:
+        options.evidence_dir.mkdir(parents=True, exist_ok=True)
+        (options.evidence_dir / "preview.png").write_bytes(image)
+        evidence = {"build": build, "task_id": verified["id"], "receipt": receipt, "restored": True,
+                    "revoked_token_http_status": 401, "via_chat": options.via_chat}
+        (options.evidence_dir / "receipt.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
     print(f"PASS {mode}, empty tasks and devices, installed Windows agent, DPAPI pairing, Blender {version}, "
           f"{lookup}, approval, agent and API restart, revoked credentials rejected, persisted frame 7 and 32x24 PNG SHA-256 {digest}")
 
@@ -242,9 +273,13 @@ def main():
     parser.add_argument("--production", action="store_true", help="Exercise registration and sign-in in production mode.")
     parser.add_argument("--retry-lookup", action="store_true", help="Test the missing-file handoff and manual retry.")
     parser.add_argument("--via-plan", action="store_true", help="Submit through the persisted assistant tool plan.")
+    parser.add_argument("--via-chat", action="store_true", help="Create and approve a bound lookup/render plan through the assistant chat API.")
+    parser.add_argument("--evidence-dir", type=Path, help="Save the verified PNG and a receipt from the isolated test.")
     parser.add_argument("--database-url", default=os.getenv("TEST_TASKBRIDGE_DATABASE_URL"),
                         help="Isolated test database URL. Defaults to a temporary SQLite database.")
     options = parser.parse_args()
+    if options.via_chat and options.via_plan:
+        parser.error("Choose one assistant entry point.")
     with tempfile.TemporaryDirectory(prefix="taskbridge-smoke-") as temporary:
         smoke(options, Path(temporary))
 

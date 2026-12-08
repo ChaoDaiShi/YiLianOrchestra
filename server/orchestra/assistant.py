@@ -7,6 +7,7 @@ from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
 from xml.etree.ElementTree import ParseError
+from uuid import UUID as RequestId
 from pydantic import AwareDatetime, BaseModel, Field
 
 from .lifeatlas import cinema_intent, current_cinema_catalog
@@ -20,6 +21,8 @@ class TurnRequest(BaseModel):
     now: AwareDatetime
     buffer: int = Field(default=10, ge=0, le=180)
     use_model: bool = False
+    plan_tools: bool = False
+    request_id: RequestId | None = None
 
 
 CLOCK = re.compile(r"(上午|中午|下午|晚上|早上|凌晨)?\s*(\d{1,2})(?:[:：](\d{2})|[点时](?:(半)|(\d{1,2})分?)?)")
@@ -98,7 +101,10 @@ def title_from(text, kind):
     text = DAY.sub("", text)
     text = CLOCK.sub("", DURATION.sub("", text)).replace("半小时", "")
     text = re.sub(r"^(?:请|帮我|给我|我要|请帮我|我想|把|记一下|记下|提醒我|提醒一下|添加待办|待办|记个待办|安排|创建|组织|发起|约上|和大家|大家一起|一起|我们)+", "", text.strip("，。 、：: "))
-    return text.strip("，。 、：: 到")[:80] or ("多人活动" if kind == "share" else "")
+    name = text.strip("，。 、：: 到")[:80]
+    if re.fullmatch(r"(?:上午|中午|下午|晚上|早上)?的?(?:一些|一件)?(?:事情|事|安排|日程)?", name):
+        name = ""
+    return name or ("多人活动" if kind == "share" else "")
 
 
 def result(text, kind=None, data=None, action=None, links=None):
@@ -127,6 +133,8 @@ def identify(text, raw):
         return "join"
     if re.search(r"(查看|查查|看看|帮我看).*(协作|活动|进度|邀请)|协作进度", raw):
         return "collaboration"
+    if re.search(r"待办|任务", raw) and re.search(r"没完成|未完成|没做完|未办完|还没做", raw):
+        return "pending"
     if re.search(r"完结|完成|办完", raw) and re.search(r"待办|任务", raw):
         return "done"
     if cinema_intent(raw) and not re.search(r"提醒|待办|记一下|记下", raw):
@@ -156,7 +164,7 @@ def identify(text, raw):
 
 def timetable(kind, text, data, now, initial):
     details(text, data, now)
-    if initial or (not data.get("title") and not CLOCK.search(text)):
+    if initial or not data.get("title"):
         name = title_from(text, kind)
         if name:
             data["title"] = name
@@ -445,6 +453,10 @@ def turn(raw, draft, now, buffer=10, use_model=False):
             day = DAY.search(text)
             target = date_token(day[0], now.date()).isoformat() if day else now.date().isoformat()
             return result("", action={"kind": "review", "data": {"day": target}})
+        if kind == "pending":
+            day = DAY.search(text)
+            target = date_token(day[0], now.date()).isoformat() if day else None
+            return result("", action={"kind": "pending", "data": {"day": target}})
         if kind == "collaboration":
             return result("", action={"kind": "collaboration", "data": {}})
         if kind == "done":

@@ -32,8 +32,18 @@ internal object InterventionPolicyEngine {
     ): LifeInterventionDecision {
         if (dismissed || !executable) return LifeInterventionDecision.NO_ACTION
         if (authorized) return LifeInterventionDecision.EXECUTE_AUTHORIZED
-        if (settings.paused || prediction.kind in settings.disabled || prediction.evidenceIds.isEmpty() ||
-            notices.any { it.predictionId == prediction.id }) return LifeInterventionDecision.NO_ACTION
+        return decideNotice(prediction.kind, prediction.id, prediction.evidenceIds.isNotEmpty(),
+            prediction.needsConfirmation, settings, now, zone, notices)
+    }
+
+    fun decideNotice(
+        kind: LifeFindingKind, id: String, hasEvidence: Boolean, needsConfirmation: Boolean,
+        settings: LifeInterventionSettings, now: Instant, zone: ZoneId, notices: List<LifeNotice>,
+        reopening: Boolean = false,
+    ): LifeInterventionDecision {
+        val alreadyShown = notices.any { it.predictionId == id }
+        if (settings.paused || kind in settings.disabled || !hasEvidence ||
+            (alreadyShown && !reopening)) return LifeInterventionDecision.NO_ACTION
         val local = now.atZone(zone)
         val hour = local.toLocalTime()
         val quiet = when {
@@ -43,9 +53,9 @@ internal object InterventionPolicyEngine {
         }
         if (quiet || settings.mutedUntil?.isAfter(now) == true) return LifeInterventionDecision.DEFER
         val dailyCount = notices.count { it.at.atZone(zone).toLocalDate() == local.toLocalDate() }
-        if (dailyCount >= settings.dailyBudget ||
-            notices.any { it.kind == prediction.kind && it.at > now.minus(Duration.ofHours(4)) })
+        if (!alreadyShown && (dailyCount >= settings.dailyBudget ||
+            notices.any { it.kind == kind && it.at > now.minus(Duration.ofHours(4)) }))
             return LifeInterventionDecision.DEFER
-        return if (prediction.needsConfirmation) LifeInterventionDecision.REQUEST_CONFIRMATION else LifeInterventionDecision.SUGGEST
+        return if (needsConfirmation) LifeInterventionDecision.REQUEST_CONFIRMATION else LifeInterventionDecision.SUGGEST
     }
 }

@@ -4,9 +4,13 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.Instant
@@ -51,11 +55,12 @@ class ProductionCleanInstallTest {
             assertTrue(sync.fabricDao.agenda().first().isEmpty())
             assertTrue(sync.fabricDao.results(profile).first().isEmpty())
             assertTrue(sync.privateDatabase.personalFabricDao().list(profile).isEmpty())
+            saveEvidence("android-clean-assistant")
 
             click("生活")
             awaitNode { it.text?.toString() == "这台设备还没有生活记录。" }
             click("知涟")
-            awaitNode { it.text?.toString() == "输入关键词、选择主题，或浏览公共知识。" }
+            awaitNode { it.text?.toString() == "浏览公共知识" }
             assertFalse(findNode { it.text?.toString() == "查看条目" } != null)
             click("返回")
             click("助手")
@@ -68,6 +73,10 @@ class ProductionCleanInstallTest {
             assertEquals("active", task.status)
             assertEquals("USER_CREATED", task.provenance)
             assertTrue(sync.assistantDao.entries("another-account").first().isEmpty())
+            enterText("今天哪些任务还没完成")
+            click("发送")
+            awaitNode { it.text?.toString() == "本机有 1 项未完成的待办。" }
+            assertEquals("active", sync.assistantDao.find(task.id)?.status)
             enterText("完成待办核对交接原件")
             click("发送")
             awaitNode { it.text?.toString() == "已记录你报告「核对交接原件」已完成。" }
@@ -112,9 +121,50 @@ class ProductionCleanInstallTest {
             println("P0 readback: task=user_reported, budget=100 CNY, expense=120 CNY, prediction=2 persisted evidence IDs, reminder=system_accepted with active Android notification")
             if (InstrumentationRegistry.getArguments().getString("orchestra_cloud") == "true") {
                 verifyCloudDispatch(sync, notifications)
+                instrumentation.runOnMainSync { activity.finish() }
+                verifyMainChatPlan(sync)
             }
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    private suspend fun verifyMainChatPlan(sync: OrchestraSync) {
+        val actor = checkNotNull(sync.sessions.load())
+        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        val planId = try {
+            awaitNode { it.text?.toString() == "你想完成什么？" }
+            enterText("查询知涟 IMAX")
+            click("发送")
+            scrollToText("批准并执行此步")
+            click("批准并执行此步")
+            val plans = JSONArray(sync.remote.fabricGet(actor, "/assistant/plans"))
+            val plan = (0 until plans.length()).map(plans::getJSONObject).single { it.getString("intent") == "查询知涟 IMAX" }
+            val id = plan.getString("id")
+            val verified = withTimeout(15_000) {
+                var last = plan
+                while (last.getJSONArray("steps").getJSONObject(0).getString("state") != "VERIFIED") {
+                    delay(200)
+                    last = JSONObject(sync.remote.fabricGet(actor, "/assistant/plans/$id"))
+                }
+                last
+            }
+            val items = verified.getJSONArray("steps").getJSONObject(0).getJSONObject("result").getJSONArray("items")
+            assertTrue(items.length() > 0)
+            scrollToText("查看知识来源（${items.length()}）")
+            id to items.length()
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+        val reopened = instrumentation.startActivitySync(intent)
+        try {
+            scrollToText("查看知识来源（${planId.second}）")
+            saveEvidence("android-chat-result-reopened")
+            assertEquals(planId.first, JSONObject(sync.remote.fabricGet(actor, "/assistant/plans/${planId.first}")).getString("id"))
+            println("V1.3 Android main chat: reviewed and authorized public knowledge, verified sources read back after reopening (${planId.first})")
+        } finally {
+            instrumentation.runOnMainSync { reopened.finish() }
         }
     }
 
@@ -195,6 +245,54 @@ class ProductionCleanInstallTest {
     private fun click(text: String) {
         val node = awaitNode { it.text?.toString() == text && clickable(it) != null }
         assertTrue("Click failed for $text", clickable(node)!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    private fun scrollToText(text: String, preferForward: Boolean = true) {
+        val forward = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        val backward = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        val directions = if (preferForward) listOf(forward, backward) else listOf(backward, forward)
+        for (action in directions) {
+            repeat(12) {
+                if (findNode { it.text?.toString() == text } != null) return
+                val scroller = findNode { it.isScrollable }
+                val area = Rect()
+                scroller?.getBoundsInScreen(area)
+                if (area.height() > 24) swipeConversation(area, action == forward)
+                SystemClock.sleep(250)
+            }
+        }
+        awaitNode { it.text?.toString() == text }
+    }
+
+    private fun swipeConversation(area: Rect, forward: Boolean) {
+        val x = area.exactCenterX()
+        val first = area.top + area.height() * if (forward) 0.78f else 0.22f
+        val last = area.top + area.height() * if (forward) 0.22f else 0.78f
+        val started = SystemClock.uptimeMillis()
+        for (step in 0..10) {
+            val action = when (step) {
+                0 -> MotionEvent.ACTION_DOWN
+                10 -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_MOVE
+            }
+            val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, x, first+(last-first)*step/10, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            automation.injectInputEvent(event, true)
+            event.recycle()
+            SystemClock.sleep(16)
+        }
+    }
+
+    private fun saveEvidence(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("orchestra_evidence") != "true") return
+        val bitmap = checkNotNull(automation.takeScreenshot())
+        try {
+            context.openFileOutput("$name.png", Context.MODE_PRIVATE).use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun enterText(text: String) {

@@ -32,9 +32,11 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,12 +52,14 @@ private data class ChatRow(
     val purchase: JSONObject? = null,
     val cinema: JSONObject? = null,
     val cinemaInput: CinemaInput? = null,
+    val planId: String? = null,
 ) {
     fun encode() = JSONObject().apply {
         put("id", id); put("text", text); put("user", user); put("action", action); put("links", links)
         put("entries", JSONArray(entryIds)); put("invite", invite); put("model", model); put("purchase", purchase)
         put("cinema", cinema)
         put("cinema_input", cinemaInput?.encode())
+        put("plan_id", planId)
     }
     companion object {
         fun decode(row: JSONObject): ChatRow {
@@ -63,7 +67,7 @@ private data class ChatRow(
             return ChatRow(row.getString("id"), row.getString("text"), row.optBoolean("user"),
                 row.optJSONObject("action"), row.optJSONArray("links"), List(ids.length()) { ids.getString(it) },
                 row.optJSONObject("invite"), row.optBoolean("model"), row.optJSONObject("purchase"),
-                row.optJSONObject("cinema"), row.optJSONObject("cinema_input")?.let(CinemaInput::decode))
+                row.optJSONObject("cinema"), row.optJSONObject("cinema_input")?.let(CinemaInput::decode), row.stringOrNull("plan_id"))
         }
     }
 }
@@ -74,7 +78,7 @@ private fun PrivateDraftState.serialize() = JSONObject().apply {
 }
 private fun JSONObject.stringOrNull(key: String) = optString(key).takeIf { has(key) && !isNull(key) && it.isNotBlank() }
 private fun JSONObject.privateDraft() = PrivateDraftState(getString("kind"), optString("title"),
-    stringOrNull("day"), stringOrNull("clock"), optLong("minutes", 60), stringOrNull("endClock"))
+    stringOrNull("day"), stringOrNull("clock"), stringOrNull("minutes")?.toLongOrNull(), stringOrNull("endClock"))
 
 private fun AssistantEntry.action(): JSONObject = json("kind" to "save", "label" to when (type) {
     "agenda" -> "保存日程"; "reminder" -> "设置提醒"; else -> "记下待办"
@@ -89,6 +93,7 @@ internal fun AssistantPane(
     openCinemaLive: () -> Unit,
     openScreenAssist: () -> Unit,
     openPlans: () -> Unit,
+    openBridge: (String) -> Unit,
     screenDraft: String?,
     consumeScreenDraft: () -> Unit,
 ) {
@@ -145,8 +150,8 @@ internal fun AssistantPane(
     }
     fun append(message: String, user: Boolean = false, action: JSONObject? = null, links: JSONArray? = null,
                ids: List<String> = emptyList(), invite: JSONObject? = null, source: Boolean = false,
-               purchase: JSONObject? = null, cinema: JSONObject? = null) {
-        rows.add(ChatRow(UUID.randomUUID().toString(), message, user, action, links, ids, invite, source, purchase, cinema))
+               purchase: JSONObject? = null, cinema: JSONObject? = null, planId: String? = null) {
+        rows.add(ChatRow(UUID.randomUUID().toString(), message, user, action, links, ids, invite, source, purchase, cinema, planId = planId))
         persist()
     }
     fun clearCards() {
@@ -185,17 +190,33 @@ internal fun AssistantPane(
         }
     }
     fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
+    suspend fun calendarSlots(): List<LifeEvent> {
+        val session = sync.sessions.load()
+        val store = sync.lifeTwin(lifeTwinProfile(session), session)
+        if (!context.lifeCalendarAllowed() || store.consent(LifeSource.LOCAL_AGENDA)?.enabled != true) return emptyList()
+        return CalendarLifeSensor(context).collect(Instant.now(), ZoneId.systemDefault())
+    }
+    suspend fun pendingTasks(day: String?) {
+        val matching = sync.assistantDao.entries(profile).first().filter {
+            it.type == "task" && isActive(it) && (day == null || it.startAt?.let(::localDate) == day || it.startAt == null)
+        }
+        append(if (matching.isEmpty()) "本机没有未完成的待办。" else "本机有 ${matching.size} 项未完成的待办。",
+            ids = matching.map { it.id })
+    }
     suspend fun review(day: String) {
         val matching = sync.assistantDao.entries(profile).first().filter { item -> isActive(item) &&
             (item.startAt?.let(::localDate) == day || item.startAt == null && item.type == "task") }
         val previous = sync.fabricDao.agenda().first().filter { localDate(it.startAt) == day }
+        val calendar = calendarSlots().filter { it.occurredAt.atZone(ZoneId.systemDefault()).toLocalDate().toString() == day }
         val minutes = matching.filter { it.type == "agenda" && it.startAt != null && it.endAt != null }.sumOf {
             Duration.between(OffsetDateTime.parse(it.startAt), OffsetDateTime.parse(it.endAt)).toMinutes()
         }
-        val summary = if (matching.isEmpty() && previous.isEmpty()) "$day 暂无安排。" else "$day 有 ${matching.size + previous.size} 项安排。" +
+        val summary = if (matching.isEmpty() && previous.isEmpty() && calendar.isEmpty()) "$day 暂无安排。" else "$day 有 ${matching.size + previous.size + calendar.size} 项安排。" +
             (if (minutes >= 240) " 已安排较多，可留出转场或休息时间。" else "")
-        val old = previous.joinToString("\n") { "• ${it.title} ${formatTime(OffsetDateTime.parse(it.startAt))}" }
-        append(summary + if(old.isBlank()) "" else "\n" + old, ids = matching.map { it.id })
+        val details = previous.map { "• ${it.title} ${formatTime(OffsetDateTime.parse(it.startAt))}" } + calendar.map {
+            "• ${it.label} ${formatTime(it.occurredAt.atZone(ZoneId.systemDefault()).toOffsetDateTime())} · 系统日历"
+        }
+        append((listOf(summary) + details).joinToString("\n"), ids = matching.map { it.id })
     }
     suspend fun showRuns() {
         val actor = sync.sessions.load()
@@ -211,20 +232,59 @@ internal fun AssistantPane(
         }
         append("当前协作进度\n" + rows.joinToString("\n"), action=json("kind" to "details", "label" to "查看评估和审批", "data" to JSONObject()))
     }
+    suspend fun replyFromLocalContext(message: String): String? {
+        val memory = Regex("^(?:帮我)?(?:查询?|检索|搜索)本机记忆[：: ]*").find(message)
+        if (memory != null) {
+            val query = message.substring(memory.range.last + 1).trim()
+            if (query.isBlank()) return "请告诉我想查找的记忆关键词。"
+            val session = sync.sessions.load()?.takeIf { it.isAccount } ?: return "登录对应账号后可以查找这个设备上的私人记忆。"
+            val store = PersonalModelStore(app, sync.profile(session))
+            val files = PersonalEmbeddingFiles(app)
+            val model = if (store.semanticSearchEnabled() && files.isInstalled()) {
+                try { files.load() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+            } else null
+            val hits = withContext(Dispatchers.Default) { PersonalMemoryIndex(store.load().records, store.memoryExpirations(), LocalDate.now(), model).search(query, 5) }
+            return if (hits.isEmpty()) "没有找到匹配的本机记忆。" else "来源 · 本机私人记忆\n" + hits.joinToString("\n") { it.record.content }
+        }
+        if (Regex("^(?:帮我)?检查.*(?:近期|生活|我的)?安排.*(?:问题|冲突)?").containsMatchIn(message)) {
+            val session = sync.sessions.load()
+            val view = LifeAnalysisCoordinator.evaluate(sync.lifeTwin(lifeTwinProfile(session),session))
+            val conflicts = view.findings.filter { it.kind == LifeFindingKind.GOAL_CONFLICT && LifeDomain.SCHEDULE in it.domains }
+            if (conflicts.isNotEmpty()) return "来源 · 本机生活孪生\n" + conflicts.take(5).joinToString("\n") { finding ->
+                val options = finding.options.filter { it.at != null }.joinToString("；") { it.title }
+                listOf("${finding.title} · ${finding.explanation}", options).filter(String::isNotBlank).joinToString("\n")
+            }
+            val now = OffsetDateTime.now()
+            val slots = sync.assistantDao.entries(profile).first().filter { entry -> entry.type == "agenda" && isActive(entry) &&
+                entry.startAt != null && entry.endAt?.let { OffsetDateTime.parse(it) > now } == true }
+            val overlaps = slots.flatMapIndexed { index, a -> slots.drop(index+1).filter { b ->
+                OffsetDateTime.parse(a.startAt) < OffsetDateTime.parse(b.endAt) && OffsetDateTime.parse(b.startAt) < OffsetDateTime.parse(a.endAt)
+            }.map { b -> "${a.title} 与 ${b.title} 的时段重叠" } }
+            if (overlaps.isNotEmpty()) return "来源 · 万象序本机安排\n" + overlaps.joinToString("\n")
+            return if (slots.isEmpty() && view.snapshot.events.none { it.domain == LifeDomain.SCHEDULE }) "本机没有足够的时段证据。可以先记下安排，或开启生活孪生来源。"
+                else "按已登记的本机安排，当前没有查到时段重叠。未登记的安排无法核对。"
+        }
+        return null
+    }
+
     fun send(input: String = text, allowModel: Boolean = false) {
         val message = input.trim()
         if (message.isBlank() || busy) return
-        text = ""
         work {
-            append(message, user = true)
+            replyFromLocalContext(message)?.let { local ->
+                text = ""; clearCards(); cloudDraft = null; privateDraft = null
+                append(message, user = true); append(local); return@work
+            }
             val local = if (allowModel) null else privateAssistantTurn(message, privateDraft, OffsetDateTime.now())
             if (local != null) {
+                text = ""; append(message,user = true)
                 clearCards()
                 cloudDraft = null
                 privateDraft = local.draft
                 if (local.draft == null) editing = null
                 when (local.operation) {
                     "review" -> review(local.value ?: LocalDate.now().toString())
+                    "pending" -> pendingTasks(local.value)
                     "done" -> {
                         val item = sync.assistantDao.entries(profile).first().find { it.type == "task" && isActive(it) && !local.value.isNullOrBlank() && it.title.contains(local.value) }
                         if (item == null) append("没有找到这项未完成的待办。你可以说「查看待办」。")
@@ -237,9 +297,16 @@ internal fun AssistantPane(
                     else -> append(local.text, action = local.action?.action())
                 }
             } else {
-                val body = json("text" to message, "now" to apiTime(OffsetDateTime.now()), "buffer" to buffer, "use_model" to allowModel)
+                val key = "$allowModel:$message"
+                val requestId = prefs.getString("pending_turn_id", null)?.takeIf { prefs.getString("pending_turn_key", null) == key }
+                    ?: UUID.randomUUID().toString()
+                prefs.edit().putString("pending_turn_key", key).putString("pending_turn_id", requestId).apply()
+                val body = json("text" to message, "now" to apiTime(OffsetDateTime.now()), "buffer" to buffer, "use_model" to allowModel,
+                    "plan_tools" to true, "request_id" to requestId)
                 cloudDraft?.let { body.put("draft", it) }
                 val response = api.assistantTurn(body, sync.sessions.load())
+                prefs.edit().remove("pending_turn_key").remove("pending_turn_id").apply()
+                text = ""; append(message,user = true)
                 clearCards()
                 privateDraft = null
                 cloudDraft = response.optJSONObject("draft")
@@ -255,8 +322,10 @@ internal fun AssistantPane(
                     }
                     "collaboration" -> showRuns()
                     "review" -> review(action.getJSONObject("data").getString("day"))
+                    "pending" -> pendingTasks(action.getJSONObject("data").stringOrNull("day"))
                     else -> append(response.getString("text"), action = action, links = response.optJSONArray("links"),
-                        source = response.optString("source") == "deepseek", cinema = response.optJSONObject("cinema"))
+                        source = response.optString("source") == "deepseek", cinema = response.optJSONObject("cinema"),
+                        planId = response.stringOrNull("plan_id"))
                 }
             }
         }
@@ -275,6 +344,8 @@ internal fun AssistantPane(
             val overlap = sync.assistantDao.entries(profile).first().firstOrNull {
                 it.id != item.id && it.type == "agenda" && isActive(it) && it.startAt != null && it.endAt != null && intersects(it.startAt,it.endAt)
             }?.title ?: sync.fabricDao.agenda().first().firstOrNull { intersects(it.startAt,it.endAt) }?.title
+                ?: calendarSlots().firstOrNull { it.endedAt?.let(start.toInstant()::isBefore) == true &&
+                    it.occurredAt.isBefore(end.toInstant()) }?.let { "${it.label}（系统日历）" }
             if (overlap != null) {
                 append("这个时间与「$overlap」重叠。告诉我另一个时间。")
                 return false
@@ -380,6 +451,11 @@ internal fun AssistantPane(
                         modifier=Modifier.fillMaxWidth(if (row.user) 0.79f else 0.94f)) {
                         Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             Text(row.text)
+                            val owner = modelState.session
+                            if (row.planId != null && owner != null) {
+                                AssistantPlanCard(owner, row.planId, openBridge, openFabric,
+                                    eager = rows.lastOrNull { it.planId != null }?.id == row.id)
+                            }
                             if (row.model) Text("DeepSeek 理解",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                             row.action?.let { action ->
                                 Button(enabled=!busy,onClick={confirm(row)}) {
@@ -437,7 +513,7 @@ internal fun AssistantPane(
                                     if(item.type in setOf("agenda","reminder")) TextButton(onClick={
                                         clearCards(); editing=item.id; cloudDraft=null
                                         val minutes=if(item.startAt!=null && item.endAt!=null)
-                                            Duration.between(OffsetDateTime.parse(item.startAt),OffsetDateTime.parse(item.endAt)).toMinutes() else 60L
+                                            Duration.between(OffsetDateTime.parse(item.startAt),OffsetDateTime.parse(item.endAt)).toMinutes() else null
                                         privateDraft=PrivateDraftState(item.type,item.title,minutes=minutes)
                                         append("「${item.title}」改到什么时候？")
                                     }) {Text("修改")}
@@ -460,11 +536,9 @@ internal fun AssistantPane(
             TextButton(enabled=!busy,onClick={send(previous.text,true)}) {Text("用 DeepSeek 理解这句话")}
         }
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=16.dp))
-        TextButton(onClick = openScreenAssist, enabled = !busy, modifier = Modifier.padding(horizontal = 11.dp)) {
-            Text("屏幕识别")
-        }
-        TextButton(onClick = openPlans, enabled = !busy, modifier = Modifier.padding(horizontal = 11.dp)) {
-            Text("工具计划")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = openScreenAssist, enabled = !busy) { Text("屏幕识别") }
+            TextButton(onClick = openPlans, enabled = !busy) { Text("工具计划") }
         }
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(11.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {

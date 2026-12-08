@@ -18,7 +18,21 @@ class PrivateAssistantTest {
 
     @Test fun privateReviewDoesNotNeedServerDraft() {
         assertEquals("review", privateAssistantTurn("今天有什么安排", null, now)!!.operation)
+        val pending = privateAssistantTurn("今天哪些任务还没完成", null, now)!!
+        assertEquals("pending", pending.operation)
+        assertEquals("2026-12-05", pending.value)
         assertNull(privateAssistantTurn("明天下午3点和大家开读书会", null, now))
+    }
+
+    @Test fun aVagueAgendaKeepsTheDayWhileAskingForTitle() {
+        val draft = privateAssistantTurn("帮我安排明天上午的事情", null, now)!!
+        assertNull(draft.action)
+        assertTrue(draft.text.contains("叫什么"))
+        val waiting = privateAssistantTurn("校对出版原稿，上午9点", draft.draft, now)!!
+        assertNull(waiting.action)
+        assertTrue(waiting.text.contains("持续时长"))
+        val entry = privateAssistantTurn("半小时", waiting.draft, now)!!.action!!
+        assertEquals("2026-12-06T09:00:00+08:00", entry.startAt)
     }
 
     @Test fun trafficAndNewPurchaseLeaveAnInProgressPrivateDraft() {

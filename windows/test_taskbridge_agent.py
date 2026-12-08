@@ -24,10 +24,11 @@ class AgentTests(unittest.TestCase):
 
     def test_installed_agent_reports_product_version_without_a_paired_device(self):
         script = Path(__file__).with_name("taskbridge_agent.py")
+        manifest = json.loads((script.parent.parent / "contracts" / "product-release.json").read_text(encoding="utf-8"))
         result = subprocess.run([sys.executable, str(script), "--version"], capture_output=True, text=True, check=True)
         build = json.loads(result.stdout)
-        self.assertEqual(build["version"], "1.2.0")
-        self.assertEqual(build["protocol"], {"min": 1, "max": 1})
+        self.assertEqual(build["version"], manifest["version"])
+        self.assertEqual(build["protocol"], manifest["protocol"])
 
     def test_agent_reports_missing_authorized_directory_as_unavailable(self):
         report = discover_capabilities("nonexistent-blender", self.root / "missing")

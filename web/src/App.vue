@@ -35,7 +35,7 @@ function backFromCapability() {
 </script>
 
 <template>
-  <AssistantDesk v-if="view === 'assistant'" @workspace="view = 'workspace'" @taskbridge="view = 'taskbridge'"
+  <AssistantDesk v-if="view === 'assistant'" @workspace="view = 'workspace'" @taskbridge="view = 'taskbridge'" @bridge="openBridgeTask"
     @lifeatlas="view = 'lifeatlas'" @socialmirror="view = 'socialmirror'" @lifemodel="view = 'lifemodel'"
     @capabilities="view = 'capability-hub'" @microripple="view = 'microripple'" @account="openAccount" @about="view = 'about'" @plans="view = 'plans'" />
   <TaskBridgeDesk v-else-if="view === 'taskbridge'" :twin-back="twinBack" :initial-task="bridgeTask" @back="backFromCapability" @account="openAccount" />

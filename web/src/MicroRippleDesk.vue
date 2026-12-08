@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { readIdentity } from './identity'
 import { readLifeModel, type LifeRecord } from './lifeModel'
+import { currentZone, type Proposal } from './lifeTwin'
+import { defaultPolicy, planNotices } from './lifeTwinPolicy'
+import { storageMessage, updateStoredTwin } from './lifeTwinStore'
 import {
   addGoal, configureGoal, deleteGoal, dismissPrompt, eventSources, microRippleKey, offerPrompt,
   readMicroRipple, recordEvent, recordFeedback, saveMicroRipple, summarizeGoal,
@@ -74,14 +77,41 @@ function change(action: (next: MicroRipple) => boolean | void) {
   }
 }
 
-function present() {
-  if (!goalId.value || editing.value) return
-  change(next => {
-    const selected = next.goals.find(item => item.id === goalId.value)
-    const before = selected?.reminders.length
-    currentPrompt.value = (selected && offerPrompt(selected))?.id ?? ''
-    return selected?.reminders.length !== before
-  })
+async function present() {
+  const selected = goal.value
+  if (!selected || editing.value || !selected.prompts) return
+  const actor = actorId.value
+  try {
+    const stored = readMicroRipple(localStorage, actor).goals.find(item => item.id === selected.id)
+    const observed = stored && offerPrompt(stored)
+    currentPrompt.value = ''
+    if (!observed) return
+    const now = new Date().toISOString()
+    const candidate: Proposal = {
+      key: JSON.stringify(['micro', selected.id, observed.eventIds]), kind: 'duration_shift',
+      domains: [observed.source === 'manual' ? 'D03' : 'D08'], evidenceIds: observed.eventIds,
+      title: selected.title, why: '以本人登记的多个独立日期为依据', uncertainty: '初步行为基线',
+    }
+    let allowed = false
+    await updateStoredTwin(actor, current => {
+      if (current.paused || actor !== account() || selected.id !== goalId.value || editing.value) return current
+      const planned = planNotices([candidate], current.policy ?? defaultPolicy(), now, currentZone(), current.notices ?? [])
+      allowed = planned.displayed.length > 0
+      return allowed && planned.notices.length !== (current.notices?.length ?? 0) ? { ...current, notices: planned.notices } : current
+    })
+    if (!allowed || actor !== account() || selected.id !== goalId.value || editing.value) return
+    const next = readMicroRipple(localStorage, actor)
+    const fresh = next.goals.find(item => item.id === selected.id)
+    if (!fresh) return
+    const before = fresh.reminders.length
+    const available = offerPrompt(fresh)
+    if (!available || JSON.stringify(available.eventIds) !== JSON.stringify(observed.eventIds)) return
+    if (fresh.reminders.length !== before) saveMicroRipple(localStorage, actor, next)
+    model.value = next
+    currentPrompt.value = available.id
+  } catch (failure) {
+    error.value = storageMessage(failure)
+  }
 }
 
 function openGoal(id: string) {

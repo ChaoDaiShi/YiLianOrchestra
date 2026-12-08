@@ -186,13 +186,20 @@ internal fun MicroRipplePane(session: Session?, back: () -> Unit) {
                     baseline.intervalsMinutes?.changePoint == true
                 val evidence = baseline?.evidenceIds.orEmpty().sorted()
                 val source = if (baseline?.domain == LifeDomain.SOCIAL) MicroSource.SocialFeedback else MicroSource.Manual
+                val noticeId = remember(selected.id, evidence) { lifeStableId("micro:${selected.id}:${evidence.joinToString()}") }
+                var admitted by remember(noticeId, changed) { mutableStateOf(false) }
                 LaunchedEffect(selected.id, changed, evidence) {
-                    if (changed) applyGoal { it.offerBaseline(now.toEpochMilli(), source, evidence) }
+                    if (!changed) return@LaunchedEffect
+                    val next = selected.offerBaseline(now.toEpochMilli(), source, evidence)
+                    if (next.visiblePrompt(now.toEpochMilli())?.eventIds == evidence &&
+                        lifeStore.presentBehaviorNotice(noticeId, evidence, now, ZoneId.systemDefault())) {
+                        admitted = applyGoal { it.offerBaseline(now.toEpochMilli(), source, evidence) }
+                    }
                 }
                 if (baseline != null) LifeBaselineCard(baseline)
                 Panel {
                     SectionTitle("个人规律与建议")
-                    val prompt = selected.visiblePrompt(now.toEpochMilli())?.takeIf { changed && it.eventIds == evidence }
+                    val prompt = selected.visiblePrompt(now.toEpochMilli())?.takeIf { admitted && it.eventIds == evidence }
                     if (baseline != null && prompt != null) {
                         Text("这项目标的两次行动间隔最近有变化。")
                         Hint("以本人确认的 " + baseline.sampleCount + " 条记录为依据，可检查当前目标或调整下次记录时间。")

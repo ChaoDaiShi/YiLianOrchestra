@@ -1,4 +1,4 @@
-"""Verify a real 0.7.1 -> 1.2.0 cover installation on a dedicated QA emulator."""
+"""Verify a populated 0.7.1 installation upgrades to the current candidate."""
 
 import argparse
 import hashlib

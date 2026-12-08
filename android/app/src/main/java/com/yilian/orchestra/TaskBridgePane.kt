@@ -71,6 +71,7 @@ internal fun TaskBridgePane(
     openAccount: () -> Unit,
     adoptSession: (Session) -> Unit,
     submitLookup: (Session, String, BlendClue, String?) -> Unit,
+    requestedTaskId: String? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
@@ -320,7 +321,7 @@ internal fun TaskBridgePane(
                 }) { Text(if (failure == null) "取消待发" else "清除失败记录") }
             }
         }
-        if (session != null) items(tasks, key = BridgeTask::id) { task ->
+        if (session != null) items(tasks.sortedBy { it.id != requestedTaskId }, key = BridgeTask::id) { task ->
             BridgeTaskCard(
                 task, devices.firstOrNull { it.id == task.deviceId }, working,
                 preview?.takeIf { it.taskId == task.id },

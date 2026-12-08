@@ -14,10 +14,10 @@ def test_build_info_identifies_the_running_candidate(monkeypatch, tmp_path):
         assert response.json() == {
             "commit_sha": sha,
             "environment": "production",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "protocol": {"min": 1, "max": 1},
         }
-        assert client.get("/openapi.json").json()["info"]["version"] == "1.2.0"
+        assert client.get("/openapi.json").json()["info"]["version"] == "1.3.0"
 
 
 def test_build_info_reports_unstamped_sources(monkeypatch, tmp_path):

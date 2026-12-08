@@ -414,6 +414,18 @@ internal class LifeTwinStore(
         save("notice", prediction.id, LifeNotice(prediction.id, prediction.kind, now).encode())
     }
 
+    suspend fun presentBehaviorNotice(id: String, evidence: List<String>, now: Instant, zone: ZoneId): Boolean =
+        database.withTransaction {
+            val kind = LifeFindingKind.TREND_CHANGE
+            val notices = dao.recordsByType(profile, "notice").map { it.json().toNotice() }
+            val hasEvidence = evidence.isNotEmpty() && evidence.all { dao.event(profile, it)?.payload != null }
+            val decision = InterventionPolicyEngine.decideNotice(kind, id, hasEvidence, false,
+                interventionSettings(), now, zone, notices, reopening = true)
+            if (decision != LifeInterventionDecision.SUGGEST) return@withTransaction false
+            if (notices.none { it.predictionId == id }) save("notice", id, LifeNotice(id, kind, now).encode())
+            true
+        }
+
     suspend fun snapshot(now: Instant = Instant.now()): LifeSnapshot = database.withTransaction {
         val rows = dao.events(profile)
         val expired = mutableListOf<LifeEventRow>()

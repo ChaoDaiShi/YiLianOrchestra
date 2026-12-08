@@ -10,7 +10,7 @@ internal data class PrivateDraftState(
     val title: String = "",
     val day: String? = null,
     val clock: String? = null,
-    val minutes: Long = 60,
+    val minutes: Long? = null,
     val endClock: String? = null,
 )
 
@@ -71,6 +71,10 @@ internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now
     if (Regex("^(取消|算了|重新开始)[。！! ]*$").matches(text)) return PrivateReply("好的，已清除这次草案。", operation = "clear")
     if (cinemaFormat.containsMatchIn(text) && cinemaQuestion.containsMatchIn(text) &&
         !Regex("提醒|待办|记一下|记下").containsMatchIn(text)) return null
+    if (Regex("待办|任务").containsMatchIn(text) && Regex("没完成|未完成|没做完|未办完|还没做").containsMatchIn(text)) {
+        val day = dayPattern.find(text)?.value?.let { assistantDay(it, now.toLocalDate()) }
+        return PrivateReply("", operation = "pending", value = day?.toString())
+    }
     val review = Regex("(今天|明天|后天).*(有什么|安排吗|忙不忙|有什么事)|查看.*(安排|待办|提醒)|生活节奏|回顾今天")
     if (review.containsMatchIn(text)) {
         val day = dayPattern.find(text)?.value?.let { assistantDay(it, now.toLocalDate()) } ?: now.toLocalDate()
@@ -103,9 +107,10 @@ internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now
             val clean = dayPattern.replace(clockPattern.replace(durationPattern.replace(text, ""), ""), "").replace("半小时", "")
             clean.trim().replace(Regex("^(?:请|帮我|给我|我想|我要|提醒我|提醒|安排|添加待办|待办|记个待办|记下|记一下|创建)+"), "")
                 .trim(' ', '，', '。', '、', '：', ':').take(80)
+                .takeUnless { Regex("^(?:上午|中午|下午|晚上|早上)?(?:的)?(?:一些|一件)?(?:事情|事|安排|日程)?$").matches(it) }.orEmpty()
         }
         state = state.copy(title = title, day = day ?: state.day, clock = first?.first?.toString() ?: state.clock,
-            minutes = duration.coerceIn(1, 1440), endClock = if (first != null) second?.first?.toString() else state.endClock)
+            minutes = duration?.coerceIn(1, 1440), endClock = if (first != null) second?.first?.toString() else state.endClock)
         if (title.isBlank()) return PrivateReply("这件事叫什么？", state)
         if (detected == "task" && state.clock == null)
             return PrivateReply("记下待办「$title」。",state,AssistantEntry("", detected, title))
@@ -113,8 +118,11 @@ internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now
         val localDay = state.day?.let(LocalDate::parse) ?: now.toLocalDate()
         val start = OffsetDateTime.of(localDay, LocalTime.parse(time), now.offset)
         if (!start.isAfter(now)) return PrivateReply("这个时间已经过去。请告诉我下一个日期和时间。",state.copy(clock=null))
-        val end = if (detected == "agenda") state.endClock?.let { OffsetDateTime.of(localDay, LocalTime.parse(it), now.offset) }
-            ?: start.plusMinutes(state.minutes) else null
+        val end = if (detected == "agenda") {
+            state.endClock?.let { OffsetDateTime.of(localDay, LocalTime.parse(it), now.offset) }
+                ?: state.minutes?.let(start::plusMinutes)
+                ?: return PrivateReply("预计多长时间？请补充结束时间或持续时长。", state)
+        } else null
         if (end != null && !end.isAfter(start)) return PrivateReply("结束时间需要晚于开始时间。",state.copy(endClock=null))
         val line = "「$title」\n${formatTime(start)}" + (end?.let { " 至 ${formatTime(it)}" } ?: "")
         PrivateReply(line,state,AssistantEntry("",detected,title,apiTime(start),end?.let(::apiTime)))

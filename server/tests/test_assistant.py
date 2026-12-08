@@ -31,6 +31,17 @@ def test_schedule_collects_missing_end_instead_of_inventing_one():
     assert completed["action"]["data"]["end_at"].startswith("2026-12-06T15:30")
 
 
+def test_pending_tasks_is_a_read_and_vague_schedule_needs_a_title():
+    assert turn("今天哪些任务还没完成", None, NOW)["action"] == {
+        "kind": "pending", "data": {"day": "2026-12-05"},
+    }
+    draft = turn("帮我安排明天上午的事情", None, NOW)
+    assert draft["action"] is None
+    assert "叫什么" in draft["text"]
+    reply = turn("校对出版原稿，上午9点，半小时", draft["draft"], NOW)
+    assert reply["action"]["data"]["start_at"].startswith("2026-12-06T09:00")
+
+
 def test_comparison_and_departure_without_workspace():
     result = turn("比较汤面18元、套餐24元，预算20元", None, NOW)
     assert "汤面" in result["text"] and "超预算" in result["text"]
