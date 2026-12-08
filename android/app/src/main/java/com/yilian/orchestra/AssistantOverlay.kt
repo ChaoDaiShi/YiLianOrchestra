@@ -7,6 +7,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -24,6 +26,10 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.Button
+import android.widget.TextView
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +49,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private const val OVERLAY_CHANNEL = "assistant-overlay"
@@ -59,6 +70,9 @@ private fun notificationsAvailable(context: Context): Boolean {
 class AssistantOverlayService : Service() {
     private var button: ImageButton? = null
     private var windows: WindowManager? = null
+    private var menu: View? = null
+    private var buttonPosition: WindowManager.LayoutParams? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val appOps by lazy { getSystemService(AppOpsManager::class.java) }
     private val permissionChange = AppOpsManager.OnOpChangedListener { _, app ->
         if (app == packageName && !Settings.canDrawOverlays(this)) stopSelf()
@@ -92,13 +106,13 @@ class AssistantOverlayService : Service() {
         val metrics = visualContext.resources.displayMetrics
         val density = metrics.density
         val view = ImageButton(visualContext).apply {
-            contentDescription = "打开万象序助手"
+            contentDescription = "展开助手快捷面板"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.rgb(37, 93, 76))
             }
             setImageResource(R.drawable.ic_tile_assistant)
-            setOnClickListener { startActivity(assistantIntent()) }
+            setOnClickListener { if (menu == null) showMenu() else closeMenu() }
             setOnLongClickListener { stopSelf(); true }
         }
         val size = (52 * density).roundToInt()
@@ -119,9 +133,106 @@ class AssistantOverlayService : Service() {
         }
         windows = manager
         button = view
+        buttonPosition = position
         appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, permissionChange)
         activeState.value = true
+        scope.launch {
+            CurrentScreen.state.collect { scan ->
+                if (scan.fromOverlay && scan.running) {
+                    closeMenu()
+                    button?.visibility = View.GONE
+                } else {
+                    button?.visibility = View.VISIBLE
+                    if (scan.fromOverlay && scan.stage in setOf(ScreenScanStage.Ready, ScreenScanStage.Failed)) {
+                        closeMenu()
+                        showMenu()
+                    }
+                }
+            }
+        }
         return START_NOT_STICKY
+    }
+
+    private fun closeMenu() {
+        menu?.let { windows?.removeViewImmediate(it) }
+        menu = null
+    }
+
+    private fun showMenu() {
+        val anchor = button ?: return
+        val position = buttonPosition ?: return
+        val manager = windows ?: return
+        val context = anchor.context
+        val density = anchor.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).roundToInt()
+        val width = dp(252).coerceAtMost(anchor.resources.displayMetrics.widthPixels - dp(16))
+        val scan = CurrentScreen.state.value.takeIf { it.fromOverlay }
+        val panel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.rgb(255, 254, 249))
+                setStroke(dp(1), Color.rgb(178, 199, 187))
+            }
+            elevation = dp(6).toFloat()
+        }
+        fun item(title: String, primary: Boolean = false, action: () -> Unit) {
+            panel.addView(Button(context).apply {
+                text = title
+                setAllCaps(false)
+                setTextColor(if (primary) Color.WHITE else Color.rgb(37, 93, 76))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(9).toFloat()
+                    setColor(if (primary) Color.rgb(37, 93, 76) else Color.rgb(231, 240, 233))
+                }
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(4) })
+        }
+        panel.addView(TextView(context).apply {
+            text = when (scan?.stage) {
+                ScreenScanStage.Ready -> "屏幕识别结果"
+                ScreenScanStage.Failed -> scan.content
+                else -> "万象序快捷面板"
+            }
+            setTextColor(Color.rgb(37, 93, 76))
+            textSize = 15f
+        })
+        if (scan?.stage == ScreenScanStage.Ready) {
+            panel.addView(TextView(context).apply {
+                text = scan.content.take(220)
+                maxLines = 4
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(Color.rgb(32, 43, 36))
+            })
+            item("复制识别文字") {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("屏幕识别文字", scan.content))
+                closeMenu()
+            }
+            item("查看和编辑全文") {
+                closeMenu()
+                startActivity(assistantIntent(OPEN_SCREEN_ASSIST))
+            }
+        }
+        item(if (scan?.stage == ScreenScanStage.Ready) "重新识别当前屏幕" else "识别当前屏幕", primary = true) {
+            CurrentScreen.start(this, fromOverlay = true)
+        }
+        item("打开万象序助手") { closeMenu(); startActivity(assistantIntent()) }
+        item("收起快捷面板") { closeMenu() }
+        val metrics = anchor.resources.displayMetrics
+        val params = WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = (position.x - width - dp(6)).takeIf { it >= dp(8) }
+                ?: (position.x + position.width + dp(6)).coerceIn(dp(8), (metrics.widthPixels - width - dp(8)).coerceAtLeast(dp(8)))
+            y = position.y.coerceIn(0, (metrics.heightPixels - dp(300)).coerceAtLeast(0))
+        }
+        try {
+            manager.addView(panel, params)
+            menu = panel
+        } catch (_: WindowManager.BadTokenException) {
+            stopSelf()
+        }
     }
 
     private fun attachGestures(view: ImageButton, manager: WindowManager, position: WindowManager.LayoutParams) {
@@ -137,6 +248,7 @@ class AssistantOverlayService : Service() {
 
             override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
                 if (first == null || !view.isAttachedToWindow) return false
+                closeMenu()
                 val display = view.resources.displayMetrics
                 position.x = (fromX + (current.rawX - first.rawX).roundToInt())
                     .coerceIn(0, (display.widthPixels - position.width).coerceAtLeast(0))
@@ -153,6 +265,9 @@ class AssistantOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
+        closeMenu()
+        if (CurrentScreen.state.value.fromOverlay) CurrentScreen.clear()
         button?.let { view ->
             appOps.stopWatchingMode(permissionChange)
             windows?.removeViewImmediate(view)
@@ -162,8 +277,8 @@ class AssistantOverlayService : Service() {
         super.onDestroy()
     }
 
-    private fun assistantIntent() = Intent(this, MainActivity::class.java)
-        .setAction(OPEN_ASSISTANT)
+    private fun assistantIntent(action: String = OPEN_ASSISTANT) = Intent(this, MainActivity::class.java)
+        .setAction(action)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
     private fun overlayNotification(): Notification {
@@ -176,7 +291,7 @@ class AssistantOverlayService : Service() {
         return Notification.Builder(this, OVERLAY_CHANNEL)
             .setSmallIcon(R.drawable.ic_tile_assistant)
             .setContentTitle("助手悬浮入口已开启")
-            .setContentText("点按打开助手，长按隐藏")
+            .setContentText("点悬浮按钮打开快捷面板，长按停止")
             .setContentIntent(show)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -221,7 +336,7 @@ internal fun AssistantOverlaySettings() {
                 else context.stopService(intent)
             })
         }
-        Hint("点按打开助手，拖动改变位置，长按隐藏。也可在本页或通知中停止。")
+        Hint("点按展开快捷面板，可直接识别当前屏幕。拖动改变位置，长按或从通知停止。")
         if (!overlayAllowed) TextButton(onClick = {
             openSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
         }) { Text("授权显示在其他应用上层") }

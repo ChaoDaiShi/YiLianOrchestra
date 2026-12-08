@@ -33,7 +33,6 @@ type Knowledge = {
   details: string | null
   applies_when: string | null
   steps: { title: string; description: string }[]
-  examples: { question: string; answer: string }[]
   interactive_spec: { question: string; choices: string[]; answer: number; explanation: string } | null
   version: { revision: number; status: keyof typeof versionLabels; reviewer: string | null; change_reason: string }
   sources: { publisher: string; url: string; accessed_at: string; validity: string; license: string }[]
@@ -59,7 +58,6 @@ const region = ref('')
 const items = ref<Knowledge[]>([])
 const selected = ref<Knowledge | null>(null)
 const searched = ref(false)
-const showExamples = ref(false)
 const panel = ref<HTMLElement | null>(null)
 const busy = ref(false)
 const error = ref('')
@@ -126,7 +124,6 @@ function display(item: Knowledge | null) {
   stopSpeech()
   const unchanged = item && selected.value?.id === item.id && selected.value.version.revision === item.version.revision
   selected.value = item
-  showExamples.value = false
   twinNotice.value = ''
   choice.value = null
   checked.value = false
@@ -343,16 +340,6 @@ onUnmounted(() => {
                 </p>
               </form>
             </details>
-            <section v-if="selected.examples.length" class="atlas-section" aria-label="示例问答">
-              <button type="button" class="button" :aria-expanded="showExamples" @click="showExamples = !showExamples">
-                {{ showExamples ? '收起示例问答' : '查看示例问答' }}
-              </button>
-              <template v-if="showExamples">
-                <dl v-for="example in selected.examples" :key="example.question" class="atlas-example">
-                  <dt>{{ example.question }}</dt><dd>{{ example.answer }}</dd>
-                </dl>
-              </template>
-            </section>
             <div class="atlas-section atlas-study">
               <label><span id="atlas-study-label">学习状态（仅此浏览器）</span>
                 <select :value="studyStatus" aria-labelledby="atlas-study-label" @change="setStudy(($event.target as HTMLSelectElement).value as StudyStatus)">
@@ -441,10 +428,9 @@ onUnmounted(() => {
 .atlas-steps { display: grid; padding-inline-start: 22px; gap: 8px; margin-top: 8px; }
 .atlas-steps li { padding: 8px 11px; border-radius: 8px; background: var(--surface-soft); }
 .atlas-steps li::marker { color: var(--accent); font-weight: 700; }
-.atlas-quiz, .atlas-example { margin-top: 9px; }
+.atlas-quiz { margin-top: 9px; }
 .atlas-quiz fieldset { margin: 0 0 9px; padding: 8px 12px; min-inline-size: 0; border: 1px solid var(--border); border-radius: 8px; }
 .atlas-quiz label { display: flex; align-items: baseline; gap: 8px; margin-block: 4px; }
-.atlas-example dt { font-weight: 650; }
 .atlas-study label { width: min(230px, 100%); }
 .atlas-sources p { margin-top: 6px; }
 .atlas-sources li { margin-top: 8px; }

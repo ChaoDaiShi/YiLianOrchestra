@@ -10,6 +10,8 @@ import time
 
 from android_smoke import Device, PACKAGE
 
+manifest = json.loads((Path(__file__).resolve().parents[1] / "contracts/product-release.json").read_text(encoding="utf-8"))
+candidate_version = manifest.get("android_version_name", manifest["version"])
 
 def snapshot(device, output, stage, version):
     device.command("shell", "am", "force-stop", PACKAGE)
@@ -38,7 +40,7 @@ def inspect_snapshot(folder, version):
             "entries": connection.execute("SELECT id,type,title,startAt,endAt,details,status FROM assistant_entries ORDER BY id").fetchall(),
             "events": connection.execute("SELECT profile,id,payload FROM life_twin_events ORDER BY profile,id").fetchall(),
             "transcript_sha256": hashlib.sha256(transcript.encode()).hexdigest(),
-            "scopes": connection.execute("SELECT profile,provenance FROM assistant_entries ORDER BY id").fetchall() if version == "1.2.0" else [],
+            "scopes": connection.execute("SELECT profile,provenance FROM assistant_entries ORDER BY id").fetchall() if version != "0.7.1" else [],
         }
 
 
@@ -63,7 +65,7 @@ def verify(options):
     device.start()
     device.text("助手")
     time.sleep(2)
-    after = snapshot(device, output, "after", "1.2.0")
+    after = snapshot(device, output, "after", candidate_version)
     assert after["schema"] == 7
     for key in ("entries", "events", "transcript_sha256"):
         assert before[key] == after[key], key
@@ -71,7 +73,7 @@ def verify(options):
     with new_apk.open("rb") as artifact:
         sha256 = hashlib.file_digest(artifact, "sha256").hexdigest()
     report = {"apk_sha256": sha256,
-              "from_version": "0.7.1", "to_version": "1.2.0", "from_room": 6, "to_room": 7,
+              "from_version": "0.7.1", "to_version": candidate_version, "from_room": 6, "to_room": 7,
               "preserved_entries": len(after["entries"]), "preserved_events": len(after["events"]),
               "transcript_sha256": after["transcript_sha256"], "result": "pass"}
     (output / "upgrade.json").write_text(json.dumps(report, indent=2), encoding="utf8")

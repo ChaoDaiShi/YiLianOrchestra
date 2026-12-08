@@ -68,6 +68,8 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
     var retainTrial by remember(session?.userId) { mutableStateOf(true) }
     var working by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var submitted by remember(action) { mutableStateOf(false) }
+    val issue = validateAccountInput(action.route, handle, password, displayName, recoveryInput).takeIf { submitted }
     var serviceBuild by remember { mutableStateOf<JSONObject?>(null) }
     var devices by remember(session?.sessionId) { mutableStateOf<List<AccountDevice>>(emptyList()) }
     var accountName by remember(session?.sessionId) { mutableStateOf("") }
@@ -136,40 +138,7 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
     LazyColumn(Modifier.imePadding(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Panel {
-                SectionTitle("版本信息")
-                Text("Android ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）· ${BuildConfig.BUILD_ENVIRONMENT}")
-                Hint("客户端 API 协议 ${BuildConfig.API_PROTOCOL}")
-                SelectionContainer { Text(BuildConfig.BUILD_SHA.takeUnless { it == "unmarked" } ?: "构建提交未标记") }
-                if (BuildConfig.API_URL.isBlank()) {
-                    Hint("云端服务未连接。请使用已配置服务地址的安装包。")
-                } else {
-                    OutlinedButton(enabled = !working, onClick = {
-                        perform {
-                            serviceBuild = null
-                            serviceBuild = api.publicGet("/build-info")
-                        }
-                    }) { Text("核对云端版本") }
-                    serviceBuild?.let {
-                        Text("服务端 ${it.getString("version")} · ${it.getString("environment")}")
-                        val serverSha = it.optString("commit_sha", "")
-                        SelectionContainer { Text(serverSha.takeUnless { sha -> sha.isBlank() || sha == "null" } ?: "服务构建提交未标记") }
-                        val protocol = it.optJSONObject("protocol")
-                        when {
-                            protocol == null -> Hint("服务端未提供协议范围。")
-                            BuildConfig.API_PROTOCOL !in protocol.optInt("min")..protocol.optInt("max") ->
-                                Hint("客户端协议与当前服务不兼容，请更新客户端或服务。")
-                            !it.optString("version").equals(BuildConfig.VERSION_NAME) ||
-                                (serverSha.length == 40 && BuildConfig.BUILD_SHA.length == 40 && serverSha != BuildConfig.BUILD_SHA) ->
-                                Hint("当前客户端与服务端构建不同，API 协议兼容。")
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            Panel {
                 SectionTitle(if (session?.isAccount == true) session.displayName else "协作账号")
-                OutlinedButton(onClick = { microRippleOpen = true }, enabled = !working) { Text("微涟行为辅助") }
                 if (session?.isAccount == true) {
                     if (accountName.isNotBlank()) Hint(accountName)
                     Button(onClick = openPersonalModel, enabled = !working) { Text("个人模型") }
@@ -200,10 +169,16 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
                         }
                     }
                     OutlinedTextField(handle, { handle = it }, Modifier.fillMaxWidth(),
-                        label = { Text("账号名") }, singleLine = true, enabled = !working)
+                        label = { Text("登录账号名") }, singleLine = true, enabled = !working,
+                        isError = issue?.field == "handle", supportingText = {
+                            Text(if (issue?.field == "handle") issue.message else "字母或数字开头，可用下划线、点和连字符。")
+                        })
                     if (action == AccountAction.Register) {
                         OutlinedTextField(displayName, { displayName = it }, Modifier.fillMaxWidth(),
-                            label = { Text("协作显示名称") }, singleLine = true, enabled = !working)
+                            label = { Text("协作显示名称") }, singleLine = true, enabled = !working,
+                            isError = issue?.field == "display_name", supportingText = {
+                                Text(if (issue?.field == "display_name") issue.message else "可填写中文。")
+                            })
                         if (session != null) Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = retainTrial, onCheckedChange = { retainTrial = it }, enabled = !working)
                             Text("保留当前临时身份的协作数据")
@@ -212,15 +187,21 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
                     if (action == AccountAction.Recover) {
                         OutlinedTextField(recoveryInput, { recoveryInput = it }, Modifier.fillMaxWidth(),
                             label = { Text("恢复码") }, singleLine = true, enabled = !working,
+                            isError = issue?.field == "recovery_code",
+                            supportingText = { if (issue?.field == "recovery_code") Text(issue.message) },
                             visualTransformation = PasswordVisualTransformation())
                     }
                     OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), singleLine = true,
                         label = { Text(if (action == AccountAction.Recover) "新密码" else "密码") },
+                        isError = issue?.field == "password",
+                        supportingText = { if (issue?.field == "password") Text(issue.message) else if (action != AccountAction.Login) Text("至少 12 位。") },
                         enabled = !working, visualTransformation = PasswordVisualTransformation())
-                    if (action != AccountAction.Login) Hint("密码至少 12 位。")
-                    Button(enabled = !working && handle.isNotBlank() && password.isNotEmpty() &&
-                        (action != AccountAction.Register || displayName.isNotBlank()) &&
-                        (action != AccountAction.Recover || recoveryInput.isNotBlank()), onClick = {
+                    Button(enabled = !working, onClick = {
+                        submitted = true
+                        validateAccountInput(action.route, handle, password, displayName, recoveryInput)?.let {
+                            message = it.message
+                            return@Button
+                        }
                         perform {
                             val trial = session?.takeIf { action == AccountAction.Register && retainTrial }
                             val body = json("handle" to handle.trim(), "password" to password,
@@ -249,6 +230,7 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
                 if (message.isNotBlank()) Hint(message)
             }
         }
+        item { OutlinedButton(onClick = { microRippleOpen = true }, enabled = !working) { Text("微涟行为辅助") } }
         if (session?.isAccount == true) {
             item { SectionTitle("登录设备") }
             items(devices, key = AccountDevice::id) { device ->
@@ -264,6 +246,38 @@ internal fun AccountPane(session: Session?, model: OrchestraViewModel, openPerso
                             }
                         }) { Text("撤销会话") }
                     } else Hint("已失效")
+                }
+            }
+        }
+        item {
+            Panel {
+                SectionTitle("版本信息")
+                Text("Android ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）· ${BuildConfig.BUILD_ENVIRONMENT}")
+                Hint("客户端 API 协议 ${BuildConfig.API_PROTOCOL}")
+                SelectionContainer { Text(BuildConfig.BUILD_SHA.takeUnless { it == "unmarked" } ?: "构建提交未标记") }
+                if (BuildConfig.API_URL.isBlank()) {
+                    Hint("云端服务未连接。请使用已配置服务地址的安装包。")
+                } else {
+                    OutlinedButton(enabled = !working, onClick = {
+                        perform {
+                            serviceBuild = null
+                            serviceBuild = api.publicGet("/build-info")
+                        }
+                    }) { Text("核对云端版本") }
+                    serviceBuild?.let {
+                        Text("服务端 ${it.getString("version")} · ${it.getString("environment")}")
+                        val serverSha = it.optString("commit_sha", "")
+                        SelectionContainer { Text(serverSha.takeUnless { sha -> sha.isBlank() || sha == "null" } ?: "服务构建提交未标记") }
+                        val protocol = it.optJSONObject("protocol")
+                        when {
+                            protocol == null -> Hint("服务端未提供协议范围。")
+                            BuildConfig.API_PROTOCOL !in protocol.optInt("min")..protocol.optInt("max") ->
+                                Hint("客户端协议与当前服务不兼容，请更新客户端或服务。")
+                            !it.optString("version").equals(BuildConfig.VERSION_NAME) ||
+                                (serverSha.length == 40 && BuildConfig.BUILD_SHA.length == 40 && serverSha != BuildConfig.BUILD_SHA) ->
+                                Hint("当前客户端与服务端构建不同，API 协议兼容。")
+                        }
+                    }
                 }
             }
         }

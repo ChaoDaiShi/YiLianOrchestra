@@ -1,5 +1,6 @@
 {
   "version": "1.2.0",
-  "android_version_code": 9,
+  "android_version_code": 10,
+  "android_version_name": "1.2.1",
   "protocol": {"min": 1, "max": 1}
 }

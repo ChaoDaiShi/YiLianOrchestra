@@ -71,7 +71,6 @@ private class KnowledgeCard(private val data: JSONObject) {
     val appliesWhen: String get() = data.getString("applies_when")
     val sources: JSONArray get() = data.getJSONArray("sources")
     val steps: List<JSONObject> get() = data.getJSONArray("steps").objects()
-    val examples: List<JSONObject> get() = data.getJSONArray("examples").objects()
     val exercise: JSONObject? get() = data.optJSONObject("interactive_spec")
 
     fun available(today: LocalDate): Boolean = data.getString("availability") == "available" &&
@@ -316,7 +315,6 @@ private fun LifeKnowledgeFeedback(card: KnowledgeCard, attempt: Int?, store: Lif
 
 @Composable
 private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?, submit: (Int) -> Unit) {
-    var examplesOpen by rememberSaveable(card.progressKey) { mutableStateOf(false) }
     var exerciseOpen by rememberSaveable(card.progressKey) { mutableStateOf(false) }
     Panel {
         SectionTitle(card.title)
@@ -332,15 +330,6 @@ private fun KnowledgeDetail(card: KnowledgeCard, today: LocalDate, answer: Int?,
                 for ((index, step) in card.steps.withIndex()) {
                     Text("${index + 1}. ${step.getString("title")}")
                     Hint(step.getString("description"))
-                }
-            }
-            if (card.examples.isNotEmpty()) {
-                TextButton(onClick = { examplesOpen = !examplesOpen }) {
-                    Text(if (examplesOpen) "收起公共知识示例" else "查看公共知识示例")
-                }
-                if (examplesOpen) for (example in card.examples) {
-                    Text(example.getString("question"))
-                    Hint(example.getString("answer"))
                 }
             }
             card.exercise?.let {

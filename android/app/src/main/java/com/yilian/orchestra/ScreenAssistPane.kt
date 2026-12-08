@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -38,6 +39,8 @@ import kotlinx.coroutines.launch
 internal fun ScreenAssistPane(
     shared: ScreenImageSelection?, consumeShared: () -> Unit, fillDraft: (String) -> Unit, lifeDraft: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scan by CurrentScreen.state.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<ScreenImageSelection?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) selected = ScreenImageSelection(uri)
@@ -52,11 +55,31 @@ internal fun ScreenAssistPane(
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Panel {
-                Hint("可在系统截图的分享菜单中选择万象序，或从本机选图。")
+                SectionTitle("当前屏幕")
+                Hint("系统每次单独确认，万象序只在本机识别一帧。识别其他应用时，可先打开该应用，再使用悬浮窗。")
+                Button(enabled = !scan.running, onClick = { selected = null; CurrentScreen.start(context) }) {
+                    Text(if (scan.running) "正在处理当前屏幕" else "识别当前屏幕")
+                }
+                if (scan.stage == ScreenScanStage.Failed) Hint(scan.content)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("选择图片") }
+                    OutlinedButton(onClick = { CurrentScreen.clear(); picker.launch(arrayOf("image/*")) }) { Text("从本机选择图片") }
                     if (selected != null) TextButton(onClick = { selected = null }) { Text("清除") }
                 }
+            }
+        }
+        if (scan.stage == ScreenScanStage.Ready && selected == null) item(key = scan.content) {
+            var text by remember { mutableStateOf(scan.content) }
+            Panel {
+                SectionTitle("屏幕识别结果")
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("识别结果，可编辑") }, minLines = 3, maxLines = 10)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = text.isNotBlank(), onClick = {
+                        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("屏幕识别文字", text))
+                    }) { Text("复制文字") }
+                    Button(enabled = text.isNotBlank(), onClick = { CurrentScreen.clear(); fillDraft(text) }) { Text("填入助手草稿") }
+                }
+                TextButton(enabled = text.isNotBlank(), onClick = { CurrentScreen.clear(); lifeDraft(text) }) { Text("核对并加入生活孪生") }
+                TextButton(onClick = CurrentScreen::clear) { Text("清除识别结果") }
             }
         }
         selected?.let { source ->

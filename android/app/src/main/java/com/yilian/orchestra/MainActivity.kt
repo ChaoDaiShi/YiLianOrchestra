@@ -6,19 +6,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -41,9 +41,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +50,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+
+internal const val OPEN_SCREEN_ASSIST = "com.yilian.orchestra.OPEN_SCREEN_ASSIST"
+
+private val mainTabs = listOf(
+    "助手" to R.drawable.ic_nav_chat, "生活" to R.drawable.ic_nav_life, "目标" to R.drawable.ic_nav_goal,
+    "本机" to R.drawable.ic_nav_device, "流程" to R.drawable.ic_nav_flow, "涟桥" to R.drawable.ic_nav_bridge,
+)
 
 private val orchestraColors = lightColorScheme(
     primary = Color(0xFF255D4C),
@@ -121,6 +127,7 @@ class MainActivity : ComponentActivity() {
             OPEN_ASSISTANT, Intent.ACTION_ASSIST -> entryPage = "助手"
             OPEN_TASK_BRIDGE -> entryPage = "涟桥"
             OPEN_LIFE_TWIN -> entryPage = "生活"
+            OPEN_SCREEN_ASSIST -> entryPage = "屏幕辅助"
             Intent.ACTION_SEND -> {
                 if (intent.type?.startsWith("image/", ignoreCase = true) == true) {
                     incomingScreenImage = screenImageFromShare(intent)
@@ -162,7 +169,7 @@ private fun OrchestraApp(
     var lifeDraft by remember { mutableStateOf<LifeDraft?>(null) }
     var lifeBridgeShare by remember { mutableStateOf<TaskBridgeShare?>(null) }
     var lifeKnowledgeId by rememberSaveable { mutableStateOf<String?>(null) }
-    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟", "工具计划")
+    val featureOpen = page in listOf("知涟", "言涟", "影院场次", "账号", "个人模型", "屏幕辅助", "微涟", "工具计划", "权限中心")
     fun openAccount() {
         beforeFeature = page
         page = "账号"
@@ -227,6 +234,9 @@ private fun OrchestraApp(
                         TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
                     }
                     if (detail == null && !featureOpen) {
+                        IconButton(onClick = { beforeFeature = page; page = "权限中心" }) {
+                            Icon(painterResource(R.drawable.ic_permission), contentDescription = "权限中心")
+                        }
                         TextButton(onClick = { beforeFeature = page; page = "知涟" }) { Text("知涟") }
                         TextButton(onClick = { beforeFeature = page; page = "言涟" }) { Text("言涟") }
                         TextButton(onClick = ::openAccount) { Text("账号") }
@@ -237,11 +247,11 @@ private fun OrchestraApp(
         snackbarHost = { SnackbarHost(messages) },
         bottomBar = {
             if (detail == null && !featureOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                for (tab in listOf("助手", "生活", "目标", "本机", "流程", "涟桥")) {
+                for ((tab, icon) in mainTabs) {
                     NavigationBarItem(
                         selected = page == tab,
                         onClick = { page = tab },
-                        icon = { TabMark(centered = tab in setOf("助手", "生活", "目标")) },
+                        icon = { Icon(painterResource(icon), contentDescription = null) },
                         label = { Text(tab) },
                     )
                 }
@@ -291,6 +301,7 @@ private fun OrchestraApp(
                         ::openAccount, model::adoptSession, model::queueTaskBridgeLookup)
                 }
                 page == "账号" -> AccountPane(state.session, model) { beforeModel = "账号"; page = "个人模型" }
+                page == "权限中心" -> PermissionCenter(::openScreenAssist) { page = "生活" }
                 page == "个人模型" -> PersonalModelPane(state.session)
                 page == "微涟" -> MicroRipplePane(state.session, ::closeFeature)
                 page == "屏幕辅助" -> ScreenAssistPane(
@@ -327,23 +338,6 @@ private fun OrchestraApp(
         },
         dismissButton = { TextButton(onClick = consumeMirrorText) { Text("取消") } },
     )
-}
-
-@Composable
-private fun TabMark(centered: Boolean) {
-    val color = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.size(20.dp)) {
-        val line = 1.7.dp.toPx()
-        if (centered) {
-            drawCircle(color, radius = size.width * 0.42f, style = Stroke(line))
-            drawCircle(color, radius = size.width * 0.17f)
-        } else {
-            val inset = size.width * 0.16f
-            for (y in listOf(0.25f, 0.50f, 0.75f)) {
-                drawLine(color, Offset(inset, size.height * y), Offset(size.width - inset, size.height * y), line)
-            }
-        }
-    }
 }
 
 internal val contentPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 26.dp)

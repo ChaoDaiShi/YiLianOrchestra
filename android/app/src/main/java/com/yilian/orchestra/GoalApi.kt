@@ -216,7 +216,15 @@ class GoalApi(
                 } else {
                     if (body != null && commandId == null && status in 400..499) pendingPost = null
                     val response = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    val detail = response?.let { runCatching { JSONObject(it).opt("detail") as? String }.getOrNull() }
+                    val detail = response?.let { raw -> runCatching {
+                        val value = JSONObject(raw).opt("detail")
+                        if (value is JSONArray && accountEntry) {
+                            (0 until value.length()).firstNotNullOfOrNull { index ->
+                                val location = value.optJSONObject(index)?.optJSONArray("loc")
+                                location?.optString(location.length() - 1)?.let(accountFieldMessages::get)
+                            } ?: "请核对账号表单中的字段格式。"
+                        } else value as? String
+                    }.getOrNull() }
                     if (status == 401 && signed != null && !accountEntry) {
                         if (!signed.isAccount) throw SignInRequired()
                         unauthorized(signed)

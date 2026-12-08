@@ -461,7 +461,7 @@ internal fun AssistantPane(
         }
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=16.dp))
         TextButton(onClick = openScreenAssist, enabled = !busy, modifier = Modifier.padding(horizontal = 11.dp)) {
-            Text("截图识字")
+            Text("屏幕识别")
         }
         TextButton(onClick = openPlans, enabled = !busy, modifier = Modifier.padding(horizontal = 11.dp)) {
             Text("工具计划")

@@ -45,7 +45,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = releaseManifest.android_version_code as int
-        versionName = releaseManifest.version
+        versionName = releaseManifest.android_version_name ?: releaseManifest.version
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
         def serviceUrl = orchestraApiUrl.getOrElse('')
         buildConfigField 'String', 'API_URL', "\"${serviceUrl}\""
@@ -81,8 +81,8 @@ def verifyReleaseIdentity = tasks.register('verifyReleaseIdentity') {
     doLast {
         def origin = new URI(orchestraApiUrl.getOrElse(''))
         if (origin.scheme != 'https' || !origin.host || origin.userInfo || origin.query || origin.fragment ||
-            !(origin.path in ['', '/']) || origin.host.toLowerCase() in ['localhost', '10.0.2.2', '127.0.0.1', '[::1]']) {
-            throw new GradleException('Release APK requires -PorchestraApiUrl with a reachable HTTPS service origin.')
+            origin.normalize().path != origin.path || origin.host.toLowerCase() in ['localhost', '10.0.2.2', '127.0.0.1', '[::1]']) {
+            throw new GradleException('Release APK requires -PorchestraApiUrl with a reachable HTTPS service URL.')
         }
         if (!(orchestraBuildSha ==~ /[0-9a-f]{40}/) || !(orchestraEnvironment.getOrElse('production') in ['test', 'production'])) {
             throw new GradleException('Release APK requires a stamped commit and a test or production environment.')

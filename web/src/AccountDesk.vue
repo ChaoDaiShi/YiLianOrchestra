@@ -42,6 +42,11 @@ async function submit() {
   await run(async () => {
     const operation = mode.value
     const input = { handle: handle.value.trim(), password: password.value, device_name: 'Web 浏览器' }
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{2,39}$/.test(input.handle)) {
+      throw new Error('账号名须为 3–40 位英文字母、数字、下划线、点或连字符，并以字母或数字开头。中文可以填写在显示名称。')
+    }
+    if (operation === 'register' && !name.value.trim()) throw new Error('请填写显示名称。')
+    if (operation !== 'login' && Array.from(input.password).length < 12) throw new Error('新密码至少需要 12 位。')
     const body = operation === 'register' ? { ...input, display_name: name.value.trim(), adopt_trial: adopt.value }
       : operation === 'recover' ? { ...input, recovery_code: recovery.value.trim() } : input
     const result = await accountRequest<AccountEnrollment>('/' + operation, 'POST', body,
@@ -116,6 +121,7 @@ onMounted(() => { if (identity.value?.session_id) void run(loadSessions) })
       <form class="fields" @submit.prevent="submit">
         <label for="account-handle">账号名</label>
         <input id="account-handle" v-model="handle" autocomplete="username" maxlength="40" required>
+        <small v-if="mode === 'register'" class="muted">用字母或数字开头。中文可以填写在显示名称。</small>
         <template v-if="mode === 'register'">
           <label for="account-name">显示名称</label>
           <input id="account-name" v-model="name" maxlength="80" autocomplete="nickname" required>
