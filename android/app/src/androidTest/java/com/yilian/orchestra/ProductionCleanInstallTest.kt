@@ -329,8 +329,16 @@ class ProductionCleanInstallTest {
     }
 
     private fun enterText(text: String) {
-        val editor = awaitNode { it.isEditable }
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+        repeat(120) {
+            val editor = findNode { it.isEditable && it.isEnabled &&
+                it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_SET_TEXT } }
+            if (editor?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) == true) {
+                awaitNode { it.isEditable && it.text?.toString() == text }
+                return
+            }
+            SystemClock.sleep(125)
+        }
+        throw AssertionError("Assistant input did not accept $text")
     }
 }
