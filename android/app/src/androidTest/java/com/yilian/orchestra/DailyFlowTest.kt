@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.view.accessibility.AccessibilityNodeInfo
@@ -36,6 +37,38 @@ class DailyFlowTest {
 
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(test.uiAutomation.executeShellCommand(command))
         .bufferedReader().use { it.readText() }
+
+    private suspend fun assertAssistantReadsOriginal(original: String) {
+        val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            suspend fun waitForNode(match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+                fun search(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                    if (match(node)) return node
+                    return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::search) }
+                }
+                return withTimeout(15_000) {
+                    var node = test.uiAutomation.rootInActiveWindow?.let(::search)
+                    while (node == null) {
+                        delay(100)
+                        node = test.uiAutomation.rootInActiveWindow?.let(::search)
+                    }
+                    node
+                }
+            }
+            val editor = waitForNode { it.isEditable }
+            val input = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "看看刚收到的通知")
+            }
+            assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input))
+            val send = waitForNode { it.text?.toString() == "发送" && (it.isClickable || it.parent?.isClickable == true) }
+            val button = if (send.isClickable) send else send.parent
+            assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            waitForNode { it.text?.toString() == "通知原文" }
+            waitForNode { it.text?.toString() == original }
+        } finally {
+            test.runOnMainSync { activity.finish() }
+        }
+    }
 
     @Test fun a_operatingSystemNotificationToPersistedReminderAndRevocation() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("orchestra_daily") == "true")
@@ -79,6 +112,8 @@ class DailyFlowTest {
                 assertEquals("Android 受控验收来源", source.label)
                 assertTrue(source.postedAt.toEpochMilli() > 0)
             }
+            assertAssistantReadsOriginal(originalOnly)
+            assertTrue(store.dao.items(profile).first().isEmpty())
             post(tag)
             val observed = withTimeout(15_000) { store.dao.items(profile).first { it.isNotEmpty() }.single() }
             assertEquals("ANDROID_NOTIFICATION", observed.provenance)

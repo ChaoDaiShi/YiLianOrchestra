@@ -24,15 +24,30 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import java.time.Instant
 import java.time.ZoneId
 
-internal data class NotificationOriginalRequest(val sourcePackage: String? = null)
+internal data class NotificationOriginalRequest(val sourcePackage: String? = null) {
+    val sourceName: String?
+        get() = when (sourcePackage) {
+            "com.tencent.mobileqq" -> "QQ"
+            "com.tencent.mm" -> "微信"
+            else -> null
+        }
+}
 
-private val originalRequest = Regex(
-    """^(?:请帮我|请|帮我)?(?:查看|读取|显示|返回|看看|给我看|读)(?:一下)?\s*(?:(?:当前|最近|最新|刚收到的?)的?)?\s*(?:(QQ|微信|WeChat)的?)?\s*(?:消息|通知)(?:的)?(?:原文|原始(?:内容|文本))(?:给我)?[。！!？?\s]*$""",
+private const val MESSAGE_APP = "(QQ|微信|WeChat)"
+private const val RECENT_MESSAGE = """(?:(?:当前|最近|最新|新|刚收到)的?)?\s*(?:消息|通知)"""
+private val readRequest = Regex(
+    """(?:请帮我|请|帮我|你能不能|你能|你)?\s*(?:查看|读取|显示|返回|看看|给我看|看|读)(?:一下)?\s*(?:当前|最近|最新)?\s*(?:${MESSAGE_APP}的?)?\s*(?:有没有|有什么|有哪些)?\s*${RECENT_MESSAGE}(?:的?(?:原文|原始(?:内容|文本)))?(?:给我|看看|吗)?""",
     RegexOption.IGNORE_CASE,
 )
+private val unreadQuestion = Regex(
+    """(?:请问|帮我看看)?\s*${MESSAGE_APP}\s*(?:有|有没有|有什么|有哪些)\s*${RECENT_MESSAGE}(?:吗)?""",
+    RegexOption.IGNORE_CASE,
+)
+private val requestClause = Regex("[，,。！!？?；;\\n]")
 
 internal fun notificationOriginalRequest(text: String): NotificationOriginalRequest? {
-    val match = originalRequest.matchEntire(text.trim()) ?: return null
+    val clause = text.split(requestClause).lastOrNull { it.isNotBlank() }?.trim() ?: return null
+    val match = readRequest.matchEntire(clause) ?: unreadQuestion.matchEntire(clause) ?: return null
     return NotificationOriginalRequest(when (match.groupValues[1].lowercase()) {
         "qq" -> "com.tencent.mobileqq"
         "微信", "wechat" -> "com.tencent.mm"
@@ -50,12 +65,14 @@ internal data class NotificationOriginal(
 internal data class NotificationOriginals(
     val items: List<NotificationOriginal> = emptyList(),
     val explanation: String = "",
+    val needsSources: Boolean = false,
 )
 
 @Composable
 internal fun NotificationOriginalsDialog(
     profile: String,
     request: NotificationOriginalRequest,
+    openSources: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -66,7 +83,7 @@ internal fun NotificationOriginalsDialog(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { onDismiss() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("通知原文") },
+        title = { Text(request.sourceName?.let { "${it}通知原文" } ?: "通知原文") },
         text = {
             Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -91,5 +108,10 @@ internal fun NotificationOriginalsDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        dismissButton = {
+            if (openSources != null && result?.needsSources == true) {
+                TextButton(onClick = { onDismiss(); openSources() }) { Text("打开来源与提醒") }
+            }
+        },
     )
 }

@@ -10,8 +10,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -167,7 +172,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun OrchestraApp(
     model: OrchestraViewModel,
@@ -264,7 +269,10 @@ private fun OrchestraApp(
         if (detail != null) model.leaveGoal() else closeFeature()
     }
 
+    val assistantOpen = page == "助手" && detail == null
+    val typingInAssistant = assistantOpen && WindowInsets.isImeVisible
     Scaffold(
+        modifier = if (assistantOpen) Modifier.imePadding() else Modifier,
         topBar = {
             TopAppBar(
                 title = {
@@ -304,7 +312,7 @@ private fun OrchestraApp(
         },
         snackbarHost = { SnackbarHost(messages) },
         bottomBar = {
-            if (detail == null && !featureOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            if (detail == null && !featureOpen && !typingInAssistant) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 for ((tab, icon) in mainTabs) {
                     val destination = if (tab == "事务") "事务收件箱" else tab
                     NavigationBarItem(
@@ -322,13 +330,14 @@ private fun OrchestraApp(
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding)) {
+        Column(Modifier.padding(padding).consumeWindowInsets(padding)) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when {
                 detail != null -> GoalDetail(detail, state, model)
                 page == "助手" -> pages.SaveableStateProvider("assistant:${assistantProfile(state.session)}") {
                     AssistantPane(model, openFabric = { openFeature("流程") }, openCinemaLive = { openFeature("影院场次") },
                         openScreenAssist = ::openScreenAssist, openBridge = ::openBridgeTask, openDaily = { openDaily() },
+                        openNotificationSources = { openDaily(showSources = true) },
                         openConnection = { openFeature("服务与版本") }, openAccount = ::openAccount, screenDraft = screenDraft,
                         consumeScreenDraft = { screenDraft = null })
                 }

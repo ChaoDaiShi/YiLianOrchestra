@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
@@ -93,6 +94,7 @@ internal fun AssistantPane(
     openScreenAssist: () -> Unit,
     openBridge: (String) -> Unit,
     openDaily: () -> Unit,
+    openNotificationSources: () -> Unit,
     openConnection: () -> Unit,
     openAccount: () -> Unit,
     screenDraft: String?,
@@ -109,6 +111,7 @@ internal fun AssistantPane(
         app.getSharedPreferences(name, Context.MODE_PRIVATE)
     }
     val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
     val entries by sync.assistantDao.entries(profile).collectAsState(initial = emptyList())
     val daily = remember(app) { DailyStore(app) }
     val intake by remember(profile) { daily.dao.items(profile) }.collectAsState(initial = emptyList())
@@ -133,7 +136,7 @@ internal fun AssistantPane(
     var busy by remember { mutableStateOf(false) }
     var notificationPreview by remember(profile) { mutableStateOf<NotificationOriginalRequest?>(null) }
     var error by remember { mutableStateOf("") }
-    var retry by remember { mutableStateOf<Pair<String,Boolean>?>(null) }
+    var retry by remember { mutableStateOf<String?>(null) }
     var signIn by remember { mutableStateOf(false) }
     var connectionIssue by remember { mutableStateOf(false) }
     val addressProblem = remember { serviceAddressProblem(BuildConfig.API_URL, isOrchestraEmulator()) }
@@ -290,10 +293,11 @@ internal fun AssistantPane(
         return null
     }
 
-    fun send(input: String = text, allowModel: Boolean = false) {
+    fun send(input: String = text) {
         val message = input.trim()
         if (message.isBlank() || busy) return
         notificationOriginalRequest(message)?.let { request ->
+            keyboard?.hide()
             text = ""
             error = ""
             retry = null
@@ -301,7 +305,7 @@ internal fun AssistantPane(
             return
         }
         work {
-            if (!allowModel && isAssistantGreeting(message)) {
+            if (isAssistantGreeting(message)) {
                 acceptInput(message)
                 append("你好。你可以在这里记待办、查看日程，也可以打开事务收件箱整理通知和文件。")
                 return@work
@@ -340,7 +344,7 @@ internal fun AssistantPane(
                 clearCards(); cloudDraft = null; privateDraft = null
                 acceptInput(message); append(local); return@work
             }
-            val local = if (allowModel) null else privateAssistantTurn(message, privateDraft, OffsetDateTime.now())
+            val local = privateAssistantTurn(message, privateDraft, OffsetDateTime.now())
             if (local != null) {
                 acceptInput(message)
                 clearCards()
@@ -362,16 +366,16 @@ internal fun AssistantPane(
                     else -> append(local.text, action = local.action?.action())
                 }
             } else {
-                val key = "$allowModel:$message"
+                val key = "true:$message"
                 val requestId = prefs.getString("pending_turn_id", null)?.takeIf { prefs.getString("pending_turn_key", null) == key }
                     ?: UUID.randomUUID().toString()
                 prefs.edit().putString("pending_turn_key", key).putString("pending_turn_id", requestId).apply()
-                val body = json("text" to message, "now" to apiTime(OffsetDateTime.now()), "buffer" to buffer, "use_model" to allowModel,
+                val body = json("text" to message, "now" to apiTime(OffsetDateTime.now()), "buffer" to buffer, "use_model" to true,
                     "plan_tools" to true, "request_id" to requestId)
                 cloudDraft?.let { body.put("draft", it) }
                 val response = try { api.assistantTurn(body, sync.sessions.load()) }
                 catch (failure: ServiceConnectionFailed) {
-                    retry = message to allowModel
+                    retry = message
                     throw failure
                 }
                 acceptInput(message)
@@ -400,7 +404,7 @@ internal fun AssistantPane(
     }
 
     notificationPreview?.let { request ->
-        NotificationOriginalsDialog(profile, request, onDismiss = { notificationPreview = null })
+        NotificationOriginalsDialog(profile, request, openSources = openNotificationSources, onDismiss = { notificationPreview = null })
     }
     suspend fun save(data: JSONObject): Boolean {
         val original = editing?.let { sync.assistantDao.find(it)?.takeIf { row -> row.profile == profile } }
@@ -513,7 +517,7 @@ internal fun AssistantPane(
         }
     }
     LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.scrollToItem(rows.lastIndex) }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state=list, contentPadding=PaddingValues(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             if (rows.isEmpty() && (intake.any { it.processingStatus in DailyStore.reviewable } || entries.any { it.type in setOf("task","agenda") && isActive(it) })) item {
@@ -620,11 +624,6 @@ internal fun AssistantPane(
                 }
             }
         }
-        val current=rows.lastOrNull()
-        val previous=rows.lastOrNull { it.user }
-        if(current != null && current.text.startsWith("你想安排什么？") && previous != null) {
-            TextButton(enabled=!busy,onClick={send(previous.text,true)}) {Text("用 DeepSeek 理解这句话")}
-        }
         val composerMessage = error.ifBlank { if (addressProblem == null) "" else "当前可使用本机功能" }
         if (composerMessage.isNotBlank()) {
             Surface(color = if (error.isBlank()) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.errorContainer,
@@ -633,8 +632,8 @@ internal fun AssistantPane(
                     Text(composerMessage, style = MaterialTheme.typography.bodyMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (connectionIssue || addressProblem != null) TextButton(onClick = openConnection) { Text("连接说明") }
-                        retry?.takeIf { text.trim() == it.first || it.second }?.let { (message, useModel) ->
-                            TextButton(enabled = !busy, onClick = { send(message, useModel) }) { Text("重试") }
+                        if (retry == text.trim()) {
+                            TextButton(enabled = !busy, onClick = { send() }) { Text("重试") }
                         }
                         if (signIn) TextButton(onClick = openAccount) { Text("打开账号") }
                     }

@@ -49,7 +49,10 @@ internal object DailyListenerConnection {
     suspend fun originals(context: Context, profile: String, query: NotificationOriginalRequest): NotificationOriginals =
         withContext(Dispatchers.Main.immediate) {
             if (!context.hasDailyNotificationAccess()) {
-                return@withContext NotificationOriginals(explanation = "请在「事务 → 来源与提醒」授权 Android 通知读取。")
+                return@withContext NotificationOriginals(
+                    explanation = "Android 通知读取尚未授权。请在来源与提醒中打开系统授权。",
+                    needsSources = true,
+                )
             }
             val service = listener ?: return@withContext NotificationOriginals(explanation = "通知监听尚未连接，请稍后重试。")
             val store = DailyStore(context)
@@ -60,7 +63,11 @@ internal object DailyListenerConnection {
                 return@withContext NotificationOriginals(explanation = "档案或通知权限已变化，请重新查看。")
             }
             if (sources.isEmpty()) {
-                return@withContext NotificationOriginals(explanation = "请在「事务 → 来源与提醒」开启所需应用的通知采集。")
+                val source = query.sourceName ?: "要读取的应用"
+                return@withContext NotificationOriginals(
+                    explanation = "Android 通知权限已开启。请在来源与提醒中选择并启用$source，再接收一条新通知。",
+                    needsSources = true,
+                )
             }
             val active = try {
                 service.activeNotifications.orEmpty()
@@ -75,7 +82,8 @@ internal object DailyListenerConnection {
                 if (content.time < enabledAt) return@mapNotNull null
                 NotificationOriginal(source.label, content.title, content.text, Instant.ofEpochMilli(sbn.postTime))
             }.take(5).toList()
-            NotificationOriginals(items, explanation = "当前没有已授权应用仍可读取的通知。")
+            val source = query.sourceName ?: "已启用应用"
+            NotificationOriginals(items, explanation = "通知监听已连接。当前没有可读取的${source}新通知，请确认通知仍在系统通知栏。")
         }
 }
 

@@ -13,4 +13,15 @@ class NotificationOriginalsTest {
         assertNull(notificationOriginalRequest("读取微信聊天记录"))
         assertNull(notificationOriginalRequest("把通知原文发给所有人"))
     }
+
+    @Test fun routesNaturalMessageLookupsToTheRequestedLocalSource() {
+        val wechat = NotificationOriginalRequest("com.tencent.mm")
+        assertEquals(wechat, notificationOriginalRequest("你具备消息读取，你看看微信的新消息看看"))
+        assertEquals(wechat, notificationOriginalRequest("微信有什么新消息？"))
+        assertEquals(NotificationOriginalRequest("com.tencent.mobileqq"), notificationOriginalRequest("帮我看一下 QQ 有没有新消息"))
+        assertEquals(NotificationOriginalRequest(), notificationOriginalRequest("看看刚收到的通知"))
+        assertNull(notificationOriginalRequest("为什么查看微信通知时没有正文？"))
+        assertNull(notificationOriginalRequest("提醒我看看微信的新消息"))
+        assertNull(notificationOriginalRequest("看看微信的新消息，然后转发给别人"))
+    }
 }

@@ -57,7 +57,15 @@ class ProductionCleanInstallTest {
             assertTrue(sync.privateDatabase.personalFabricDao().list(profile).isEmpty())
             saveEvidence("android-clean-assistant")
 
-            click("事务")
+            enterText("你具备消息读取，你看看微信的新消息看看")
+            click("发送")
+            awaitNode { it.text?.toString() == "微信通知原文" }
+            awaitNode { it.text?.toString()?.startsWith("Android 通知读取尚未授权") == true }
+            assertEquals(0, JSONArray(prefs.getString("rows", "[]")).length())
+            click("打开来源与提醒")
+            awaitNode { it.text?.toString() == "按应用授权采集" }
+
+            click("待核对")
             awaitNode { it.text?.toString()?.startsWith("暂无待核对信息") == true }
             saveEvidence("android-inbox-empty")
             click("来源与提醒")
@@ -176,6 +184,13 @@ class ProductionCleanInstallTest {
             saveEvidence("android-chat-result-reopened")
             assertEquals(planId.first, JSONObject(sync.remote.fabricGet(actor, "/assistant/plans/${planId.first}")).getString("id"))
             println("V1.3 Android main chat: reviewed and authorized public knowledge, verified sources read back after reopening (${planId.first})")
+            enterText("为什么天空通常是蓝的？")
+            click("发送")
+            awaitNode {
+                val text = it.text?.toString()
+                text == "DeepSeek 理解" || text?.startsWith("DeepSeek 尚未连接。") == true
+            }
+            assertFalse(findNode { it.text?.toString() == "用 DeepSeek 理解这句话" } != null)
         } finally {
             instrumentation.runOnMainSync { reopened.finish() }
         }
