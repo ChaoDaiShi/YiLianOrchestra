@@ -57,15 +57,28 @@ class DailyFlowTest {
         shell("cmd notification allow_listener $component $user")
         try {
             withTimeout(15_000) { DailyListenerConnection.connected.first { it } }
-            fun post(unique: String) = if (fixture == null) {
-                shell("cmd notification post -t 事务接口验收 $unique 请在明天晚上八点前提交档案清单，地点：东楼")
+            fun post(unique: String, content: String = "请在明天晚上八点前提交档案清单，地点：东楼") = if (fixture == null) {
+                shell("cmd notification post -t 事务接口验收 $unique $content")
             } else {
-                shell("am broadcast --user $user -n $fixture/.PostReceiver --es tag $unique --es body 请在明天晚上八点前提交档案清单，地点：东楼")
+                shell("am broadcast --user $user -n $fixture/.PostReceiver --es tag $unique --es body $content")
             }
             post("$tag-blocked")
             delay(800)
             assertTrue(store.dao.items(profile).first().isEmpty())
             store.source(profile, sourcePackage, "Android 受控验收来源", true, 7)
+            val originalOnly = "恭喜版本发布，辛苦了！"
+            post("$tag-original", originalOnly)
+            withTimeout(15_000) {
+                var source = DailyListenerConnection.originals(context, profile, NotificationOriginalRequest())
+                    .items.firstOrNull { it.text == originalOnly }
+                while (source == null) {
+                    delay(100)
+                    source = DailyListenerConnection.originals(context, profile, NotificationOriginalRequest())
+                        .items.firstOrNull { it.text == originalOnly }
+                }
+                assertEquals("Android 受控验收来源", source.label)
+                assertTrue(source.postedAt.toEpochMilli() > 0)
+            }
             post(tag)
             val observed = withTimeout(15_000) { store.dao.items(profile).first { it.isNotEmpty() }.single() }
             assertEquals("ANDROID_NOTIFICATION", observed.provenance)

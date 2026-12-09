@@ -17,7 +17,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun Context.hasDailyNotificationAccess(): Boolean {
     return if (Build.VERSION.SDK_INT >= 27) {
@@ -30,7 +32,64 @@ internal fun Context.hasDailyNotificationAccess(): Boolean {
 internal object DailyListenerConnection {
     private val value = MutableStateFlow(false)
     val connected = value.asStateFlow()
-    fun update(connected: Boolean) { value.value = connected }
+    private var listener: DailyNotificationListener? = null
+
+    fun attach(service: DailyNotificationListener) {
+        listener = service
+        value.value = true
+    }
+
+    fun detach(service: DailyNotificationListener) {
+        if (listener === service) {
+            listener = null
+            value.value = false
+        }
+    }
+
+    suspend fun originals(context: Context, profile: String, query: NotificationOriginalRequest): NotificationOriginals =
+        withContext(Dispatchers.Main.immediate) {
+            if (!context.hasDailyNotificationAccess()) {
+                return@withContext NotificationOriginals(explanation = "请在「事务 → 来源与提醒」授权 Android 通知读取。")
+            }
+            val service = listener ?: return@withContext NotificationOriginals(explanation = "通知监听尚未连接，请稍后重试。")
+            val store = DailyStore(context)
+            val sources = store.dao.sources(profile).first().filter {
+                it.enabledAt != null && (query.sourcePackage == null || it.sourcePackage == query.sourcePackage)
+            }.associateBy(DailySource::sourcePackage)
+            if (profile != store.currentProfile() || listener !== service || !context.hasDailyNotificationAccess()) {
+                return@withContext NotificationOriginals(explanation = "档案或通知权限已变化，请重新查看。")
+            }
+            if (sources.isEmpty()) {
+                return@withContext NotificationOriginals(explanation = "请在「事务 → 来源与提醒」开启所需应用的通知采集。")
+            }
+            val active = try {
+                service.activeNotifications.orEmpty()
+            } catch (_: SecurityException) {
+                return@withContext NotificationOriginals(explanation = "当前无法读取 Android 通知，请检查通知权限。")
+            }
+            val items = active.asSequence().sortedByDescending(StatusBarNotification::getPostTime).mapNotNull { sbn ->
+                val source = sources[sbn.packageName] ?: return@mapNotNull null
+                val enabledAt = source.enabledAt ?: return@mapNotNull null
+                if (sbn.postTime < enabledAt) return@mapNotNull null
+                val content = sbn.notification.content(sbn.postTime) ?: return@mapNotNull null
+                if (content.time < enabledAt) return@mapNotNull null
+                NotificationOriginal(source.label, content.title, content.text, Instant.ofEpochMilli(sbn.postTime))
+            }.take(5).toList()
+            NotificationOriginals(items, explanation = "当前没有已授权应用仍可读取的通知。")
+        }
+}
+
+private data class NotificationContent(val title: String, val text: String, val time: Long, val messaging: Boolean)
+
+private fun Notification.content(postedAt: Long): NotificationContent? {
+    if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+    val latest = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(this)?.messages?.maxByOrNull { it.timestamp }
+    val text = latest?.text?.toString() ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+    val title = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+    val time = latest?.timestamp?.takeIf { it > 0 && it <= postedAt } ?: postedAt
+    return NotificationContent(title, text, time, latest != null)
 }
 
 class DailyNotificationListener : NotificationListenerService() {
@@ -51,14 +110,14 @@ class DailyNotificationListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
-        DailyListenerConnection.update(true)
+        DailyListenerConnection.attach(this)
         if (!hasDailyNotificationAccess()) return
         // Android exposes the currently active notifications. The Room grant time excludes notifications posted before opt-in.
         activeNotifications?.sortedBy { it.postTime }?.forEach { enqueue(it, removed = false) }
     }
 
     override fun onListenerDisconnected() {
-        DailyListenerConnection.update(false)
+        DailyListenerConnection.detach(this)
         if (hasDailyNotificationAccess()) requestRebind(ComponentName(this, DailyNotificationListener::class.java))
     }
 
@@ -79,25 +138,17 @@ class DailyNotificationListener : NotificationListenerService() {
             store.dao.notificationState(event.profile, sbn.packageName, sbn.key, "NOTIFICATION_REMOVED")
             return
         }
-        val notification = sbn.notification
-        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        val extras = notification.extras
-        val latest = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)?.messages?.maxByOrNull { it.timestamp }
-        val plain = latest?.text?.toString() ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val content = sbn.notification.content(sbn.postTime) ?: return
         val hidden = Regex("(?:你?收到|有)\\s*\\d*\\s*(?:条)?\\s*(?:新)?(?:消息|通知)[。！! ]*|内容已隐藏|内容隐藏|New message", RegexOption.IGNORE_CASE)
-        val body = plain.trim().take(8000).takeUnless { hidden.matches(it) }.orEmpty()
-        val title = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val time = latest?.timestamp?.takeIf { it > 0 && it <= sbn.postTime } ?: sbn.postTime
+        val body = content.text.trim().take(8000).takeUnless { hidden.matches(it) }.orEmpty()
         // The notification key identifies updates; a messaging-style message carries a separate actual posted timestamp.
-        val reference = sbn.key + if (latest != null) ":$time" else ""
-        store.importText(event.profile, IntakeText(source.label, sbn.packageName, reference, title, body,
-            Instant.ofEpochMilli(sbn.postTime), "ANDROID_NOTIFICATION", sbn.key, messageTime = Instant.ofEpochMilli(time)))
+        val reference = sbn.key + if (content.messaging) ":${content.time}" else ""
+        store.importText(event.profile, IntakeText(source.label, sbn.packageName, reference, content.title, body,
+            Instant.ofEpochMilli(sbn.postTime), "ANDROID_NOTIFICATION", sbn.key, messageTime = Instant.ofEpochMilli(content.time)))
     }
 
     override fun onDestroy() {
-        DailyListenerConnection.update(false)
+        DailyListenerConnection.detach(this)
         queue.close()
         scope.cancel()
         super.onDestroy()

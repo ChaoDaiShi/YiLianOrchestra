@@ -131,6 +131,7 @@ internal fun AssistantPane(
         }
     }
     var busy by remember { mutableStateOf(false) }
+    var notificationPreview by remember(profile) { mutableStateOf<NotificationOriginalRequest?>(null) }
     var error by remember { mutableStateOf("") }
     var retry by remember { mutableStateOf<Pair<String,Boolean>?>(null) }
     var signIn by remember { mutableStateOf(false) }
@@ -292,6 +293,13 @@ internal fun AssistantPane(
     fun send(input: String = text, allowModel: Boolean = false) {
         val message = input.trim()
         if (message.isBlank() || busy) return
+        notificationOriginalRequest(message)?.let { request ->
+            text = ""
+            error = ""
+            retry = null
+            notificationPreview = request
+            return
+        }
         work {
             if (!allowModel && isAssistantGreeting(message)) {
                 acceptInput(message)
@@ -389,6 +397,10 @@ internal fun AssistantPane(
                 }
             }
         }
+    }
+
+    notificationPreview?.let { request ->
+        NotificationOriginalsDialog(profile, request, onDismiss = { notificationPreview = null })
     }
     suspend fun save(data: JSONObject): Boolean {
         val original = editing?.let { sync.assistantDao.find(it)?.takeIf { row -> row.profile == profile } }

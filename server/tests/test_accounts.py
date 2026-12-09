@@ -71,6 +71,7 @@ def test_model_quota_is_shared_and_account_scoped(tmp_path, monkeypatch):
         bob = bearer(signup(client, "quota_bob").json()["token"])
         assert client.post(path, headers=alice, json=draft).status_code == 200
         turn = {"text": "查什么", "now": "2026-12-07T12:00:00+08:00", "use_model": True}
+        monkeypatch.setattr("orchestra.deepseek.key", lambda: "test-configured")
         monkeypatch.setattr("orchestra.deepseek.rewrite", lambda *_: None)
         assert client.post("/v1/assistant/turn", headers=alice, json=turn).status_code == 200
         limit = client.post(path, headers=alice, json=draft)

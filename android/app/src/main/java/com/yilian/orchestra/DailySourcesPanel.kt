@@ -37,6 +37,7 @@ internal fun DailySourcesPanel(
     val connected by DailyListenerConnection.connected.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) }
     var pick by remember { mutableStateOf(false) }
+    var previewOriginals by remember(profile) { mutableStateOf(false) }
     var cleanup by remember { mutableStateOf<DailySource?>(null) }
     val access = remember(refresh, connected) { context.hasDailyNotificationAccess() }
     val installed = remember(refresh, pick) {
@@ -52,6 +53,7 @@ internal fun DailySourcesPanel(
         Text(when { !access -> "Android 通知读取未授权"; connected -> "通知监听已连接"; else -> "系统已授权，等待通知监听连接" })
         Hint("只能收集所选应用由 Android 投递并公开给监听器的通知。未投递的消息、历史聊天及未随通知提供的附件不可读取。")
         OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("打开系统通知读取授权") }
+        OutlinedButton(onClick = { previewOriginals = true }) { Text("查看通知原文") }
         if (sources.isEmpty()) Hint("尚未允许任何应用。")
         OutlinedButton(onClick = { pick = !pick }, enabled = !busy) { Text(if (pick) "收起应用选择" else "选择允许的应用") }
         if (pick) {
@@ -84,6 +86,9 @@ internal fun DailySourcesPanel(
             }
         }
         OutlinedButton(onClick = download, enabled = !busy) { Text("导出本机事务") }
+    }
+    if (previewOriginals) {
+        NotificationOriginalsDialog(profile, NotificationOriginalRequest(), onDismiss = { previewOriginals = false })
     }
     val settings = remember(profile) { context.dailyReminderSettings(profile) }
     var exact by remember(profile) { mutableStateOf(settings.getBoolean("exact", false)) }
