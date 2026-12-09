@@ -57,6 +57,11 @@ class ProductionCleanInstallTest {
             assertTrue(sync.privateDatabase.personalFabricDao().list(profile).isEmpty())
             saveEvidence("android-clean-assistant")
 
+            enterText("你能否读取通知")
+            click("发送")
+            awaitNode { it.text?.toString() == "通知读取状态" }
+            awaitNode { it.text?.toString()?.startsWith("Android 通知读取尚未授权") == true }
+            click("关闭")
             enterText("你具备消息读取，你看看微信的新消息看看")
             click("发送")
             awaitNode { it.text?.toString() == "微信通知原文" }

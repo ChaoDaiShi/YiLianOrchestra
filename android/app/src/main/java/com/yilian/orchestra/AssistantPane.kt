@@ -404,7 +404,11 @@ internal fun AssistantPane(
     }
 
     notificationPreview?.let { request ->
-        NotificationOriginalsDialog(profile, request, openSources = openNotificationSources, onDismiss = { notificationPreview = null })
+        NotificationOriginalsDialog(
+            profile, request, openSources = openNotificationSources,
+            openOriginals = { notificationPreview = request.copy(statusOnly = false) },
+            onDismiss = { notificationPreview = null },
+        )
     }
     suspend fun save(data: JSONObject): Boolean {
         val original = editing?.let { sync.assistantDao.find(it)?.takeIf { row -> row.profile == profile } }

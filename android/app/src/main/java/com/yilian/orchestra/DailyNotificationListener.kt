@@ -54,7 +54,9 @@ internal object DailyListenerConnection {
                     needsSources = true,
                 )
             }
-            val service = listener ?: return@withContext NotificationOriginals(explanation = "通知监听尚未连接，请稍后重试。")
+            val service = listener ?: return@withContext NotificationOriginals(
+                explanation = "Android 通知读取已授权，通知监听服务尚未连接。请稍后重试。",
+            )
             val store = DailyStore(context)
             val sources = store.dao.sources(profile).first().filter {
                 it.enabledAt != null && (query.sourcePackage == null || it.sourcePackage == query.sourcePackage)
@@ -67,6 +69,13 @@ internal object DailyListenerConnection {
                 return@withContext NotificationOriginals(
                     explanation = "Android 通知权限已开启。请在来源与提醒中选择并启用$source，再接收一条新通知。",
                     needsSources = true,
+                )
+            }
+            if (query.statusOnly) {
+                val source = query.sourceName?.let { "${it}来源已启用。" } ?: "已启用 ${sources.size} 个通知来源。"
+                return@withContext NotificationOriginals(
+                    explanation = "Android 通知读取已授权，通知监听已连接。$source 可查看仍在通知栏的授权后新通知。",
+                    canPreview = true,
                 )
             }
             val active = try {
