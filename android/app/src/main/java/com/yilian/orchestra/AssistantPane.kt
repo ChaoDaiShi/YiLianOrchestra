@@ -134,7 +134,9 @@ internal fun AssistantPane(
         }
     }
     var busy by remember { mutableStateOf(false) }
-    var notificationPreview by remember(profile) { mutableStateOf<NotificationOriginalRequest?>(null) }
+    var notificationPreview by rememberSaveable(profile, stateSaver = notificationRequestSaver) {
+        mutableStateOf<NotificationOriginalRequest?>(null)
+    }
     var error by remember { mutableStateOf("") }
     var retry by remember { mutableStateOf<String?>(null) }
     var signIn by remember { mutableStateOf(false) }

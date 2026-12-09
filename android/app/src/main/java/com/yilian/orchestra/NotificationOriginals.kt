@@ -3,6 +3,7 @@ package com.yilian.orchestra
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,10 +25,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.os.bundleOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,6 +48,11 @@ internal data class NotificationOriginalRequest(val sourcePackage: String? = nul
             else -> null
         }
 }
+
+internal val notificationRequestSaver = Saver<NotificationOriginalRequest?, Bundle>(
+    save = { request -> request?.let { bundleOf("source" to it.sourcePackage, "status" to it.statusOnly) } },
+    restore = { NotificationOriginalRequest(it.getString("source"), it.getBoolean("status")) },
+)
 
 private const val MESSAGE_APP = "(QQ|微信|WeChat)"
 private const val RECENT_MESSAGE = """(?:(?:当前|最近|最新|新|刚收到)的?)?\s*(?:消息|通知)"""
@@ -136,7 +145,7 @@ internal fun NotificationOriginalsDialog(
     val connected by DailyListenerConnection.connected.collectAsStateWithLifecycle()
     var refresh by remember(profile, request) { mutableIntStateOf(0) }
     var result by remember(profile, request, connected, refresh) { mutableStateOf<NotificationOriginals?>(null) }
-    var openingSettings by remember { mutableStateOf(false) }
+    var openingSettings by rememberSaveable { mutableStateOf(false) }
     var choosing by remember(profile, request) { mutableStateOf(false) }
     var filter by remember(profile, request) { mutableStateOf("") }
     var savingSource by remember(profile, request) { mutableStateOf(false) }

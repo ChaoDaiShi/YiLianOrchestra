@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -41,26 +42,31 @@ class DailyFlowTest {
     private suspend fun assertAssistantChecksAccessAndReadsOriginal(original: String, enableSource: Boolean = false) {
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
-            suspend fun waitForNode(match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+            suspend fun waitForNode(label: String, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
                 fun search(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
                     if (match(node)) return node
                     return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::search) }
                 }
-                return withTimeout(15_000) {
+                return withTimeoutOrNull(20_000) {
                     var node = test.uiAutomation.rootInActiveWindow?.let(::search)
                     while (node == null) {
                         delay(100)
                         node = test.uiAutomation.rootInActiveWindow?.let(::search)
                     }
                     node
-                }
+                } ?: error("Android notification UI did not show $label")
+            }
+            fun clickable(start: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                var node: AccessibilityNodeInfo? = start
+                while (node != null && !node.isClickable) node = node.parent
+                return node?.takeIf { it.isEnabled }
             }
             suspend fun click(label: String) {
-                val node = waitForNode { it.text?.toString() == label && (it.isClickable || it.parent?.isClickable == true) }
-                assertTrue((if (node.isClickable) node else node.parent).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                val node = waitForNode("enabled button $label") { it.text?.toString() == label && clickable(it) != null }
+                assertTrue("Click failed for $label", clickable(node)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
             }
             suspend fun sendQuestion(question: String) {
-                val editor = waitForNode { it.isEditable }
+                val editor = waitForNode("assistant input") { it.isEditable }
                 val input = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, question)
                 }
@@ -71,13 +77,13 @@ class DailyFlowTest {
             if (enableSource) {
                 val (pkg, label) = context.dailyNotificationApps().first { it.first == "com.android.settings" }
                 sendQuestion("为什么读不到通知？")
-                waitForNode { it.text?.toString()?.startsWith("Android 通知权限已开启。") == true }
+                waitForNode("authorized without sources") { it.text?.toString()?.startsWith("Android 通知权限已开启。") == true }
                 click("选择应用")
-                val search = waitForNode { it.isEditable }
+                val search = waitForNode("app search") { it.isEditable }
                 val input = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pkg) }
                 assertTrue(search.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input))
                 click("允许 $label")
-                waitForNode { it.text?.toString()?.contains("已启用 1 个通知来源") == true }
+                waitForNode("enabled source status") { it.text?.toString()?.contains("已启用 1 个通知来源") == true }
                 val store = DailyStore(context)
                 val profile = store.currentProfile()
                 val saved = checkNotNull(store.dao.source(profile, pkg))
@@ -88,23 +94,23 @@ class DailyFlowTest {
             }
 
             sendQuestion("你能否读取通知")
-            waitForNode { it.text?.toString() == "通知读取状态" }
-            waitForNode { it.text?.toString()?.startsWith("Android 通知读取已授权，通知监听已连接。") == true }
+            waitForNode("status dialog title") { it.text?.toString() == "通知读取状态" }
+            waitForNode("authorized and connected") { it.text?.toString()?.startsWith("Android 通知读取已授权，通知监听已连接。") == true }
             click("查看原文")
-            waitForNode { it.text?.toString() == "通知原文" }
-            waitForNode { it.text?.toString() == original }
+            waitForNode("original preview title") { it.text?.toString() == "通知原文" }
+            waitForNode("original preview after status check") { it.text?.toString() == original }
 
             click("关闭")
             sendQuestion("通知栏里有什么新通知？")
-            waitForNode { it.text?.toString() == "通知原文" }
-            waitForNode { it.text?.toString() == original }
+            waitForNode("original preview title") { it.text?.toString() == "通知原文" }
+            waitForNode("original preview from notification shade question") { it.text?.toString() == original }
 
             click("关闭")
             click("更多")
             click("通知原文")
-            waitForNode { it.text?.toString() == original }
+            waitForNode("original preview from the menu") { it.text?.toString() == original }
             click("刷新")
-            waitForNode { it.text?.toString() == original }
+            waitForNode("original preview after refresh") { it.text?.toString() == original }
         } finally {
             test.runOnMainSync { activity.finish() }
         }

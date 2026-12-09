@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,7 +38,7 @@ internal fun DailySourcesPanel(
     val connected by DailyListenerConnection.connected.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) }
     var pick by remember { mutableStateOf(false) }
-    var previewOriginals by remember(profile) { mutableStateOf(false) }
+    var previewOriginals by rememberSaveable(profile) { mutableStateOf(false) }
     var cleanup by remember { mutableStateOf<DailySource?>(null) }
     val access = remember(refresh, connected) { context.hasDailyNotificationAccess() }
     val installed = remember(refresh, pick) { if (pick) context.dailyNotificationApps() else emptyList() }

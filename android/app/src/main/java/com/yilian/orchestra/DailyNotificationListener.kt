@@ -151,7 +151,7 @@ internal fun Notification.content(postedAt: Long): NotificationContent? {
     }
 
     val expanded = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-    val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty().map(CharSequence::toString)
+    val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty().filterNotNull().map(CharSequence::toString)
     val collapsed = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
     fun isPlaceholder(text: String) = notificationPlaceholder.matches(text.trim())
     val text = expanded.takeIf { it.isNotBlank() && !isPlaceholder(it) }

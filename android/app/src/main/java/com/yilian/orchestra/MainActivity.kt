@@ -206,7 +206,7 @@ private fun OrchestraApp(
     var activeDailyTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
     val notificationProfile = assistantProfile(state.session)
-    var notificationOriginalsOpen by remember(notificationProfile) { mutableStateOf(false) }
+    var notificationOriginalsOpen by rememberSaveable(notificationProfile) { mutableStateOf(false) }
     val featureOpen = page !in setOf("助手", "事务收件箱", "生活")
     fun openFeature(target: String) {
         moreOpen = false

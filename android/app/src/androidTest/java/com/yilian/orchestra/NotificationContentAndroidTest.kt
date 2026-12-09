@@ -22,6 +22,8 @@ class NotificationContentAndroidTest {
             .setStyle(NotificationCompat.InboxStyle().addLine("第一条正文").addLine("第二条正文"))
             .build()
         assertEquals("第一条正文\n第二条正文", notification.content(postedAt)?.text)
+        notification.extras.putCharSequenceArray(Notification.EXTRA_TEXT_LINES, arrayOf("第一条正文", null, "第二条正文"))
+        assertEquals("第一条正文\n第二条正文", notification.content(postedAt)?.text)
     }
 
     @Test fun readsBigTextAndFallsBackFromAnEmptyExpandedField() {
