@@ -24,7 +24,20 @@ internal data class ObligationRoute(
     val origin: String,
     val destination: String,
     val navigation: String = "",
+    val receivedAt: Instant? = null,
 )
+
+private val routeFreshness = Duration.ofMinutes(15)
+private val maxServerAhead = Duration.ofSeconds(30)
+
+internal fun routeExpiresAt(fetchedAt: Instant, receivedAt: Instant?): Instant =
+    minOf(fetchedAt, receivedAt ?: fetchedAt).plus(routeFreshness)
+
+internal fun routeFreshAt(fetchedAt: Instant, receivedAt: Instant?, now: Instant): Boolean {
+    val received = receivedAt ?: fetchedAt
+    return now >= received && now < routeExpiresAt(fetchedAt, receivedAt) &&
+        fetchedAt <= received.plus(maxServerAhead)
+}
 
 internal data class ObligationPlanningInput(
     val now: Instant,
@@ -70,7 +83,6 @@ internal data class ObligationPlanningResult(
 )
 
 internal object ObligationPlanner {
-    private val routeFreshness = Duration.ofMinutes(15)
     private const val SEARCH_STATES = 20_000
 
     fun graphIssue(steps: List<ObligationStep>): ObligationPlanningIssue? {
@@ -204,7 +216,7 @@ internal object ObligationPlanner {
 
     private fun ObligationRoute.validAt(now: Instant): Boolean =
         minutes in 1..1_440 && mode.isNotBlank() && origin.isNotBlank() && destination.isNotBlank() &&
-            Duration.between(fetchedAt, now) in Duration.ZERO..routeFreshness
+            routeFreshAt(fetchedAt, receivedAt, now)
 
     private fun idsOf(steps: List<ObligationStep>) = steps.mapTo(linkedSetOf(), ObligationStep::id)
 

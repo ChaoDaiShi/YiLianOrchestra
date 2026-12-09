@@ -128,8 +128,8 @@ private data class ObligationRouteComparison(
     val results: Map<ObligationRoute, ObligationPlanningResult>,
 )
 
-private fun ObligationRoute.expiresAt(): Instant = fetchedAt.plusSeconds(15 * 60)
-private fun ObligationRoute.freshAt(now: Instant): Boolean = now >= fetchedAt && now < expiresAt()
+private fun ObligationRoute.expiresAt(): Instant = routeExpiresAt(fetchedAt, receivedAt)
+private fun ObligationRoute.freshAt(now: Instant): Boolean = routeFreshAt(fetchedAt, receivedAt, now)
 
 private data class ObligationLoad(val obligation: Obligation?)
 
@@ -256,7 +256,7 @@ internal fun ObligationPane(session: Session?, entryId: String, onAssistant: (As
                 available.optString("reason").ifBlank { "暂时无法取得这条路线。" }
             }
             receive(ObligationRoute(available.getLong("minutes"), mode, Instant.parse(available.getString("fetched_at")),
-                origin, destination, available.optString("navigation")))
+                origin, destination, available.optString("navigation"), receivedAt = Instant.now()))
             "已取得本次路线。"
         }
     }

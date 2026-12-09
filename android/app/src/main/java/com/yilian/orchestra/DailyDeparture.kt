@@ -11,11 +11,12 @@ import org.json.JSONObject
 internal data class DailyRoute(
     val mode: String, val minutes: Long, val meters: Long, val fetchedAt: Instant,
     val navigation: String, val fare: Double?,
+    val receivedAt: Instant? = null,
 ) {
     companion object {
         fun from(row: JSONObject) = DailyRoute(row.getString("mode"), row.getLong("minutes"), row.getLong("distance_meters"),
             Instant.parse(row.getString("fetched_at")), row.getString("navigation"),
-            if (row.isNull("fare_cny")) null else row.getDouble("fare_cny"))
+            if (row.isNull("fare_cny")) null else row.getDouble("fare_cny"), receivedAt = Instant.now())
     }
 }
 

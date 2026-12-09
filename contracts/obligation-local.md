@@ -11,4 +11,4 @@ Android 本机以 `assistant_entries.id` 作为 `obligation_id`，任务的 `sta
 
 Room 8 → 9 只增加关联表，不重写旧任务或重新授权来源。三类关联表均引用原任务主键。系统通知已接收、本人报告提交、本人报告完成和可信机构回执各有独立含义。当前版本没有高校教务平台的外部回执接入。
 
-共享协议仍为 1。路线使用已有 `POST /v1/daily/routes`，按实际返回的方式、时长、查询时间和可用性参与推演。公交使用用户填写的地区编码，模型推演和文件处理均由 Android 本机负责。 [路线 OpenAPI](daily-routes.openapi.json)
+共享协议仍为 1。路线使用已有 `POST /v1/daily/routes`，按实际返回的方式、时长、查询时间和可用性参与推演。Android 保存服务端查询时间和本机接收时间，保留 15 分钟有效期，并接受响应时服务端最多快 30 秒的时钟偏差。公交使用用户填写的地区编码，模型推演和文件处理均由 Android 本机负责。 [路线 OpenAPI](daily-routes.openapi.json)

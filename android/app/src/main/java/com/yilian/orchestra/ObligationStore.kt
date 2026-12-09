@@ -111,10 +111,11 @@ internal suspend fun ObligationDao.recordChange(
 }
 
 private fun ObligationRoute.encode() = json("minutes" to minutes, "mode" to mode, "fetched_at" to fetchedAt.toString(),
-    "origin" to origin, "destination" to destination, "navigation" to navigation)
+    "origin" to origin, "destination" to destination, "navigation" to navigation, "received_at" to receivedAt?.toString())
 
 private fun JSONObject.decodeObligationRoute() = ObligationRoute(getLong("minutes"), getString("mode"),
-    Instant.parse(getString("fetched_at")), getString("origin"), getString("destination"), optString("navigation"))
+    Instant.parse(getString("fetched_at")), getString("origin"), getString("destination"), optString("navigation"),
+    dailyText("received_at")?.let(Instant::parse))
 
 private fun ObligationWorkspace.encode(): String = json(
     "earliest" to earliestStart?.toString(), "arrival" to arrival?.toString(), "preparation" to preparationMinutes,

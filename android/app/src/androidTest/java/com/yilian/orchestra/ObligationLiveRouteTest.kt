@@ -56,7 +56,7 @@ class ObligationLiveRouteTest {
             check(routes.isNotEmpty()) { "真实高德接口本次没有返回可用路线。" }
             val selected = routes.firstOrNull { it.getString("mode") == "transit" } ?: routes.first()
             val route = ObligationRoute(selected.getLong("minutes"), selected.getString("mode"),
-                Instant.parse(selected.getString("fetched_at")), origin, destination, selected.getString("navigation"))
+                Instant.parse(selected.getString("fetched_at")), origin, destination, selected.getString("navigation"), Instant.now())
             val snapshot = checkNotNull(store.observe(profile, task.id).first())
             val inputs = snapshot.workspace.copy(steps = listOf(ObligationStep("material", "整理真实路线验收的输入", 30)),
                 earliestStart = start.toInstant(), arrival = arrival.toInstant(), preparationMinutes = 10,
@@ -65,7 +65,8 @@ class ObligationLiveRouteTest {
             val first = store.plan(snapshot.copy(workspace = inputs), calendar)
             val changed = inputs.copy(preparationMinutes = 20)
             val replanned = store.plan(snapshot.copy(workspace = changed), calendar)
-            assertTrue(replanned.feasible)
+            assertTrue("issues=${replanned.issues}; fetched=${route.fetchedAt}; local=${Instant.now()}; start=$start; arrival=$arrival; minutes=${route.minutes}",
+                replanned.feasible)
             assertEquals(end.toInstant(), replanned.placements.single().start)
             assertEquals(first.preparationAt?.minusSeconds(600), replanned.preparationAt)
             assertEquals(2, store.applyPlan(profile, snapshot, changed))

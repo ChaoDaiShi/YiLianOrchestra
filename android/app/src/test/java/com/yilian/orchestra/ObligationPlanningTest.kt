@@ -96,6 +96,16 @@ class ObligationPlanningTest {
         assertNull(result.estimatedArrival)
     }
 
+    @Test fun newlyReceivedRoutesUseTheDeviceReceiptWithoutDisplacingProviderTime() {
+        val received = at("09:00")
+        val route = ObligationRoute(25, "walking", received.plusSeconds(10), "宿舍", "实验楼", receivedAt = received)
+        val request = input(emptyList()).copy(arrival = at("11:00"), routeRequired = true, route = route)
+        assertTrue(ObligationPlanner.plan(request).feasible)
+        assertFalse(ObligationPlanner.plan(request.copy(now = received.plusSeconds(15 * 60))).feasible)
+        assertFalse(ObligationPlanner.plan(request.copy(route = route.copy(fetchedAt = received.plusSeconds(31)))).feasible)
+        assertFalse(ObligationPlanner.plan(request.copy(route = route.copy(fetchedAt = received.minusSeconds(15 * 60)))).feasible)
+    }
+
     @Test fun travelMovesEarlierWhenItsPreferredSlotOverlapsACourse() {
         val result = ObligationPlanner.plan(input(emptyList(), listOf(
             ObligationBusy("class", "课程", at("10:45"), at("11:00")),

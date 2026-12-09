@@ -435,7 +435,7 @@ internal class DailyStore(context: Context) {
     }
 
     suspend fun planDeparture(profile: String, reviewed: AssistantEntry, route: DailyRoute, decision: DepartureDecision, now: Instant = Instant.now()) {
-        require(Duration.between(route.fetchedAt, now) in Duration.ZERO..Duration.ofMinutes(15)) { "路线已过期，请重新查询。" }
+        require(routeFreshAt(route.fetchedAt, route.receivedAt, now)) { "路线已过期，请重新查询。" }
         require(decision.leaveAt.toInstant() > now) { "计划出发点已经过去，请先重新核对行程。" }
         val reminders = db.withTransaction {
             checkProfile(profile)
