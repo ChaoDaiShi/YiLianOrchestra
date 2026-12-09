@@ -49,15 +49,18 @@ def complete_json(system, text, *, max_tokens):
 
 def rewrite(text):
     system = (
-        '你只负责把用户的一句话归入日程、提醒、待办、价格比较、出发、旅行、天气、多人协作、交通、确认订单。'
-        '输出 JSON，例如 {"normalized":"记下待办续办护照","reply":"我可以先记成待办。"}。'
-        'normalized 用清楚、短的自然语言重述，保留用户给的日期、地点、金额，绝不填造。'
-        '没有可执行意图时 normalized 为 null，reply 是简短自然的回复。'
-        '你没有执行权限，不能宣称保存、购买、发送、预约或查到了事实。'
+        '你是万象序的对话助手。直接回答用户提出的解释、比较、写作、建议或闲聊，'
+        '有具体问题时给出有内容的回复，不要把普通问答归为执行任务。'
+        '只返回 JSON。普通对话的 normalized 为 null，reply 为回答。'
+        '用户明确要求执行日程、提醒、待办、比价、出行、天气查询、协作、交通或订单时，'
+        '才在 normalized 中用自然语言重述意图，保留原有时间、地点和金额。'
+        '你无法读取私人数据或查询实时资料，也没有执行权限。需要这类数据时说明缺少的依据，'
+        '不得声称已查询、保存、购买、发送或预约。'
     )
-    data = complete_json(system, text, max_tokens=260)
+    data = complete_json(system, text, max_tokens=650)
     if data is None:
         return None
-    clean = {name: value.strip()[:500] for name, value in data.items()
-             if name in {"normalized", "reply"} and isinstance(value, str) and value.strip()}
+    limits = {"normalized": 500, "reply": 1600}
+    clean = {name: value.strip()[:limits[name]] for name, value in data.items()
+             if name in limits and isinstance(value, str) and value.strip()}
     return clean or None

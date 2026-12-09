@@ -226,18 +226,26 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def receipt(goal_id: UUID, body: schemas.RegisterReceipt, db: Database, actor: Actor, command: Command):
         return change(goal_id, body, db, actor, command)
 
-    from .assistant import TurnRequest, turn
+    from .assistant import TurnRequest, calendar_answer, turn
     from .assistant_orchestration import chat_plan
 
     @app.post("/v1/assistant/turn")
     def assistant_turn(body: TurnRequest, db: Database, actor: FeatureActor, request: Request):
+        answer = calendar_answer(body.text, body.now)
+        if answer is not None:
+            return answer
         planned = chat_plan(body, db, actor, request.app.state.production)
         if planned is not None:
             return planned
-        if body.use_model:
+        used_model = False
+
+        def before_model():
+            nonlocal used_model
             meter_model(db, actor, "assistant.model")
-        response = turn(body.text, body.draft, body.now, body.buffer, body.use_model)
-        if actor is not None and body.use_model:
+            used_model = True
+
+        response = turn(body.text, body.draft, body.now, body.buffer, body.use_model, before_model=before_model)
+        if actor is not None and used_model:
             accounts.audit(db, "assistant.model", "available" if response.get("source") == "deepseek" else "no_model_result", actor.id)
             db.commit()
         return response

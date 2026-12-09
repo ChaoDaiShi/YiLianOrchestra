@@ -11,6 +11,7 @@ from uuid import UUID as RequestId
 from pydantic import AwareDatetime, BaseModel, Field
 
 from .lifeatlas import cinema_intent, current_cinema_catalog
+from .holiday_calendar import calendar_lookup
 from .orders import ORDER_START
 from .traffic import HK_SOURCE, traffic_intent
 
@@ -112,6 +113,15 @@ def result(text, kind=None, data=None, action=None, links=None):
             "action": action, "links": links or []}
 
 
+def calendar_answer(text, now):
+    answer = calendar_lookup(text, now)
+    return result(answer[0], links=answer[1]) if answer is not None else None
+
+
+def asks_for_explanation(text):
+    return bool(re.match(r"^\s*(?:(?:请问|请|帮我|你能|能不能|可以)\s*)*(?:解释|讲讲|说明|为什么|什么是|什么叫)", text))
+
+
 def propose(text, kind, data, op, label):
     return result(text, kind, data, {"kind": op, "data": data, "label": label})
 
@@ -147,7 +157,9 @@ def identify(text, raw):
         return "travel"
     if re.search(r"出发|几点走|几点到|通勤|路上\d*|到达|(?:点|[:：]\d\d)到", text):
         return "departure"
-    if re.search(r"比价|比较|对比|预算|哪个好|划算|买哪个", raw):
+    if re.search(r"比价|预算|划算|买哪个|到手价", raw) or (
+        re.search(r"比较|对比|哪个好", raw) and re.search(AMOUNT, raw)
+    ):
         return "compare"
     if re.search(r"一起|大家|聚会|组局|多人|约.*(会|饭|球)|邀请|组织.*(会|活动)", raw):
         return "share"
@@ -414,16 +426,20 @@ def order_reply(text, data):
         lines.append("可以补充商家的 HTTPS 结账链接，或先记录这份订单。")
     return result("\n".join(lines), "order", fields, {"kind": "order", "label": "订单", "data": view})
 
-def turn(raw, draft, now, buffer=10, use_model=False):
+def turn(raw, draft, now, buffer=10, use_model=False, *, before_model=None):
+    answer = calendar_answer(raw, now)
+    if answer is not None:
+        return answer
     text = chinese_number(raw.strip())
     if re.fullmatch(r"(取消|算了|重新开始|不要了)[。！! ]*", text):
         return result("好的，已清除这次草案。")
-    identified = identify(text, raw)
+    explanation = asks_for_explanation(text)
+    identified = None if explanation else identify(text, raw)
     if identified == "departure" and (draft or {}).get("kind") == "travel":
         remainder = CLOCK.sub("", DAY.sub("", text)).strip(" ，。！？")
         if remainder in {"出发", "开始", "出发时间", "出发时间改为"}:
             identified = "travel"
-    kind = identified or (draft or {}).get("kind")
+    kind = identified or (None if explanation else (draft or {}).get("kind"))
     data = dict((draft or {}).get("data", {})) if kind == (draft or {}).get("kind") else {}
     initial = not data
     try:
@@ -488,6 +504,8 @@ def turn(raw, draft, now, buffer=10, use_model=False):
         from . import deepseek
         if not deepseek.key():
             return result(deepseek.CONNECTION_DETAIL) | {"availability": "unconfigured"}
+        if before_model is not None:
+            before_model()
         interpreted = deepseek.rewrite(raw)
         if interpreted:
             normalized = interpreted.get("normalized")
@@ -501,7 +519,11 @@ def turn(raw, draft, now, buffer=10, use_model=False):
                 "departure": "请告诉我最晚到达时间和预计路程用时。",
                 "travel": "请告诉我计划去的地点和出发日期。",
                 "weather": "请告诉我想查询的城市和日期。",
-            }.get(suggested, "请用自己的话说明这次想完成的操作。")
-            return result(prompt) | {"source": "deepseek"}
+            }.get(suggested)
+            answer = prompt or interpreted.get("reply")
+            if answer:
+                return result(answer) | {"source": "deepseek"}
         return result("DeepSeek 当前未返回可用结果。可以重新描述目标，使用应用规则继续。") | {"availability": "unavailable"}
+    if explanation or raw.rstrip().endswith(("?", "？")):
+        return result("你想安排什么？如果你在提问，可以点下方的 DeepSeek 按钮授权本次回答。")
     return result("你想安排什么？请补充这次想达成的结果，或说明你希望我先帮你处理哪一部分。")

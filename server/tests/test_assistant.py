@@ -8,11 +8,64 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 
 from orchestra.api import create_app
+from orchestra import deepseek
 from orchestra.assistant import turn
 from orchestra.lifeatlas import cinema_catalog
 
 
 NOW = datetime.fromisoformat("2026-12-05T10:00:00+08:00")
+
+
+@pytest.mark.parametrize("use_model", [False, True])
+def test_calendar_question_answers_verified_public_holidays_without_model_or_write(monkeypatch, use_model):
+    def unexpected(*args, **kwargs):
+        pytest.fail("An official holiday lookup must not call the language model")
+    monkeypatch.setattr(deepseek, "rewrite", unexpected)
+    saved = {"kind": "agenda", "data": {"title": "原日程草案"}}
+    answer = turn("读取日历，告诉我明年的假期", saved, NOW, use_model=use_model)
+    assert "2027" in answer["text"] and "2月5日至2月13日" in answer["text"]
+    assert "1月31日" in answer["text"] and "10月9日" in answer["text"]
+    assert answer["action"] is None and answer["draft"] is None
+    assert "forestry.gov.cn" in answer["links"][0]["url"]
+
+
+def test_holiday_year_and_private_calendar_scope_are_distinct():
+    new_year = datetime.fromisoformat("2027-01-03T09:00:00+08:00")
+    assert "2028" in turn("明年的假期有哪些", None, new_year)["text"]
+    assert "未收录" in turn("明年的假期有哪些", None, new_year)["text"]
+    answer = turn("读取我的手机日历，告诉我明年的假期", None, NOW, use_model=True)
+    assert "个人日历" in answer["text"] and answer["action"] is None
+    assert not answer["links"]
+
+
+def test_explicit_model_use_returns_a_real_general_answer_instead_of_a_task_prompt(monkeypatch):
+    monkeypatch.setattr(deepseek, "key", lambda: "test-configured")
+    monkeypatch.setattr(deepseek, "complete_json",
+        lambda *_args, **_kwargs: {"normalized": None, "reply": "光合作用利用光能合成有机物，细胞呼吸会分解有机物并释放能量。"})
+    answer = turn("比较一下光合作用和呼吸作用", None, NOW, use_model=True)
+    assert "光能" in answer["text"] and "释放能量" in answer["text"]
+    assert answer["source"] == "deepseek" and answer["action"] is None
+    previous = {"kind": "agenda", "data": {"title": "已有草案"}}
+    answer = turn("解释一下光合作用和呼吸作用的差异", previous, NOW, use_model=True)
+    assert "光能" in answer["text"] and answer["draft"] is None
+
+
+def test_public_holiday_lookup_precedes_optional_model_planning_and_quota(tmp_path, monkeypatch):
+    from orchestra import api, assistant_orchestration
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Holiday lookup must not plan execution or consume model quota")
+    monkeypatch.setattr(api, "meter_model", unexpected)
+    monkeypatch.setattr(assistant_orchestration, "model_steps", unexpected)
+    with TestClient(create_app(f"sqlite:///{tmp_path / 'holidays.db'}")) as client:
+        account = client.post("/v1/accounts/register", json={
+            "handle": "holiday_" + uuid4().hex[:18], "display_name": "验收", "password": uuid4().hex,
+        }).json()
+        answer = client.post("/v1/assistant/turn", headers={"Authorization": "Bearer " + account["token"]}, json={
+            "text": "调用工具查明年的法定假期", "now": NOW.isoformat(), "use_model": True, "plan_tools": True,
+        })
+        assert answer.status_code == 200
+        assert "2027年" in answer.json()["text"] and "plan_id" not in answer.json()
 
 
 def test_schedule_collects_time_before_proposing_write():

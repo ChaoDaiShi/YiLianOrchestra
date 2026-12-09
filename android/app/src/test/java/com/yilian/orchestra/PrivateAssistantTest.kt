@@ -50,6 +50,14 @@ class PrivateAssistantTest {
         assertNull(privateAssistantTurn("普通厅和 IMAX 哪个划算？预算 100 元", draft, now))
     }
 
+    @Test fun holidayAndExplanationQuestionsDoNotTurnIntoPrivateAgendaWrites() {
+        val draft = privateAssistantTurn("帮我安排项目会", null, now)!!.draft
+        assertNull(privateAssistantTurn("读取日历，告诉我明年的假期", draft, now))
+        assertNull(privateAssistantTurn("明年春节放假怎么安排？", draft, now))
+        assertNull(privateAssistantTurn("解释什么是细胞呼吸", draft, now))
+        assertEquals("reminder", privateAssistantTurn("明天上午九点提醒我准备春节假期", null, now)!!.action?.type)
+    }
+
     @Test fun aCinemaTicketReminderStaysLocal() {
         val reply = privateAssistantTurn("明天上午九点提醒我买 IMAX 的票", null, now)!!
         assertEquals("reminder", reply.action!!.type)

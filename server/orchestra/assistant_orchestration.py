@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 
-from .assistant import BUDGET, result, submitted_offers
+from .assistant import BUDGET, asks_for_explanation, result, submitted_offers
 from .assistant_plans import CreatePlan, ProposedStep, model_steps, persist_plan
 from .storage import IdempotencyRecord, execute_once
 
@@ -45,7 +45,7 @@ def chat_plan(body, db, actor, production):
     steps = proposed_steps(text)
     source = "CHAT_PROPOSED"
     wants_execution = re.search(r"工具|执行|工作流|调用|电脑.*(?:文件|工程)|跨设备|规划.*步骤", text)
-    if steps is None and (not body.use_model or not wants_execution):
+    if steps is None and (not body.use_model or not wants_execution or asks_for_explanation(text)):
         return None
     key = "chat-plan:" + str(body.request_id) if body.request_id else None
     payload = {"text": text, "use_model": body.use_model}

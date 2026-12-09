@@ -69,6 +69,12 @@ internal fun assistantClock(match: MatchResult, inherited: String? = null): Pair
 internal fun privateAssistantTurn(raw: String, previous: PrivateDraftState?, now: OffsetDateTime): PrivateReply? {
     val text = normalizedAssistantText(raw)
     if (Regex("^(取消|算了|重新开始)[。！! ]*$").matches(text)) return PrivateReply("好的，已清除这次草案。", operation = "clear")
+    if (Regex("^\\s*(?:(?:请问|请|帮我|你能|能不能|可以)\\s*)*(?:解释|讲讲|说明|为什么|什么是|什么叫)")
+            .containsMatchIn(text)) return null
+    val holidays = Regex("节假日|法定假日|假期|放假|调休|补班|元旦|春节|清明|五一|劳动节|端午|中秋|国庆")
+    val dayLookup = Regex("查|读取|看|告诉|哪些|有什么|几天|几号|何时|什么时候|哪天|怎么安排|怎么放|怎么调休|放假吗")
+    if (holidays.containsMatchIn(text) && dayLookup.containsMatchIn(text) &&
+        !Regex("提醒|添加|新建|记一下|记下|取消|修改|预约").containsMatchIn(text)) return null
     if (cinemaFormat.containsMatchIn(text) && cinemaQuestion.containsMatchIn(text) &&
         !Regex("提醒|待办|记一下|记下").containsMatchIn(text)) return null
     if (Regex("待办|任务").containsMatchIn(text) && Regex("没完成|未完成|没做完|未办完|还没做").containsMatchIn(text)) {
