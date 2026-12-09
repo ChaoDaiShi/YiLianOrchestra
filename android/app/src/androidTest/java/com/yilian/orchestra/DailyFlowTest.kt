@@ -38,7 +38,7 @@ class DailyFlowTest {
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(test.uiAutomation.executeShellCommand(command))
         .bufferedReader().use { it.readText() }
 
-    private suspend fun assertAssistantChecksAccessAndReadsOriginal(original: String) {
+    private suspend fun assertAssistantChecksAccessAndReadsOriginal(original: String, enableSource: Boolean = false) {
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             suspend fun waitForNode(match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
@@ -55,19 +55,55 @@ class DailyFlowTest {
                     node
                 }
             }
-            val editor = waitForNode { it.isEditable }
-            val input = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "你能否读取通知")
+            suspend fun click(label: String) {
+                val node = waitForNode { it.text?.toString() == label && (it.isClickable || it.parent?.isClickable == true) }
+                assertTrue((if (node.isClickable) node else node.parent).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             }
-            assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input))
-            val send = waitForNode { it.text?.toString() == "发送" && (it.isClickable || it.parent?.isClickable == true) }
-            val button = if (send.isClickable) send else send.parent
-            assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            suspend fun sendQuestion(question: String) {
+                val editor = waitForNode { it.isEditable }
+                val input = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, question)
+                }
+                assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input))
+                click("发送")
+            }
+
+            if (enableSource) {
+                val (pkg, label) = context.dailyNotificationApps().first { it.first == "com.android.settings" }
+                sendQuestion("为什么读不到通知？")
+                waitForNode { it.text?.toString()?.startsWith("Android 通知权限已开启。") == true }
+                click("选择应用")
+                val search = waitForNode { it.isEditable }
+                val input = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pkg) }
+                assertTrue(search.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input))
+                click("允许 $label")
+                waitForNode { it.text?.toString()?.contains("已启用 1 个通知来源") == true }
+                val store = DailyStore(context)
+                val profile = store.currentProfile()
+                val saved = checkNotNull(store.dao.source(profile, pkg))
+                assertNotNull(saved.enabledAt)
+                assertEquals(7, saved.retentionDays)
+                store.source(profile, pkg, label, false, saved.retentionDays)
+                return
+            }
+
+            sendQuestion("你能否读取通知")
             waitForNode { it.text?.toString() == "通知读取状态" }
             waitForNode { it.text?.toString()?.startsWith("Android 通知读取已授权，通知监听已连接。") == true }
-            val preview = waitForNode { it.text?.toString() == "查看原文" }
-            assertTrue((if (preview.isClickable) preview else preview.parent).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            click("查看原文")
             waitForNode { it.text?.toString() == "通知原文" }
+            waitForNode { it.text?.toString() == original }
+
+            click("关闭")
+            sendQuestion("通知栏里有什么新通知？")
+            waitForNode { it.text?.toString() == "通知原文" }
+            waitForNode { it.text?.toString() == original }
+
+            click("关闭")
+            click("更多")
+            click("通知原文")
+            waitForNode { it.text?.toString() == original }
+            click("刷新")
             waitForNode { it.text?.toString() == original }
         } finally {
             test.runOnMainSync { activity.finish() }
@@ -97,8 +133,8 @@ class DailyFlowTest {
             val statusQuery = checkNotNull(notificationOriginalRequest("你能否读取通知"))
             val noSources = DailyListenerConnection.originals(context, profile, statusQuery)
             assertTrue(noSources.explanation.startsWith("Android 通知权限已开启。"))
-            assertTrue(noSources.needsSources)
-            assertFalse(noSources.canPreview)
+            assertEquals(NotificationNextStep.SELECT_SOURCE, noSources.next)
+            assertAssistantChecksAccessAndReadsOriginal("", enableSource = true)
             fun post(unique: String, content: String = "请在明天晚上八点前提交档案清单，地点：东楼") = if (fixture == null) {
                 shell("cmd notification post -t 事务接口验收 $unique $content")
             } else {
@@ -119,13 +155,14 @@ class DailyFlowTest {
                         .items.firstOrNull { it.text == originalOnly }
                 }
                 assertEquals("Android 受控验收来源", source.label)
-                assertTrue(source.postedAt.toEpochMilli() > 0)
+                assertTrue(source.time.toEpochMilli() > 0)
             }
             val status = DailyListenerConnection.originals(context, profile, statusQuery)
-            assertTrue(status.canPreview)
+            assertEquals(NotificationNextStep.PREVIEW, status.next)
             assertTrue(status.items.isEmpty())
             assertAssistantChecksAccessAndReadsOriginal(originalOnly)
             assertTrue(store.dao.items(profile).first().isEmpty())
+            if (InstrumentationRegistry.getArguments().getString("orchestra_preview_only") == "true") return@runBlocking
             post(tag)
             val observed = withTimeout(15_000) { store.dao.items(profile).first { it.isNotEmpty() }.single() }
             assertEquals("ANDROID_NOTIFICATION", observed.provenance)

@@ -40,12 +40,7 @@ internal fun DailySourcesPanel(
     var previewOriginals by remember(profile) { mutableStateOf(false) }
     var cleanup by remember { mutableStateOf<DailySource?>(null) }
     val access = remember(refresh, connected) { context.hasDailyNotificationAccess() }
-    val installed = remember(refresh, pick) {
-        val pm = context.packageManager
-        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-            .filter { it.first != context.packageName }.distinctBy { it.first }.sortedBy { it.second }
-    }
+    val installed = remember(refresh, pick) { if (pick) context.dailyNotificationApps() else emptyList() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
 
     Panel {

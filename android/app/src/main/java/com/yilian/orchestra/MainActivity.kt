@@ -205,6 +205,8 @@ private fun OrchestraApp(
     var dailySources by rememberSaveable { mutableStateOf(false) }
     var activeDailyTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
+    val notificationProfile = assistantProfile(state.session)
+    var notificationOriginalsOpen by remember(notificationProfile) { mutableStateOf(false) }
     val featureOpen = page !in setOf("助手", "事务收件箱", "生活")
     fun openFeature(target: String) {
         moreOpen = false
@@ -218,6 +220,10 @@ private fun OrchestraApp(
         dailySources = showSources
         activeDailyTarget = null
         page = "事务收件箱"
+    }
+    if (notificationOriginalsOpen) {
+        NotificationOriginalsDialog(notificationProfile, NotificationOriginalRequest(),
+            openSources = { openDaily(showSources = true) }, onDismiss = { notificationOriginalsOpen = false })
     }
     fun openAccount() {
         openFeature("账号")
@@ -297,6 +303,10 @@ private fun OrchestraApp(
                         Box {
                             TextButton(onClick = { moreOpen = true }) { Text("更多") }
                             DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                if (page == "助手") DropdownMenuItem(text = { Text("通知原文") }, onClick = {
+                                    moreOpen = false
+                                    notificationOriginalsOpen = true
+                                })
                                 for (name in listOf("知涟", "言涟", "目标", "工具计划", "流程", "涟桥")) {
                                     DropdownMenuItem(text = { Text(name) }, onClick = { openFeature(name) })
                                 }

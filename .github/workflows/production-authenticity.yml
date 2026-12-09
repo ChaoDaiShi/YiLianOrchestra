@@ -149,6 +149,9 @@ jobs:
           adb shell am instrument -w -e class com.yilian.orchestra.DailyFlowTest -e orchestra_daily true \
             com.yilian.orchestra.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/orchestra-daily.log"
           grep -F 'OK (3 tests)' "$RUNNER_TEMP/orchestra-daily.log"
+          adb shell am instrument -w -e class com.yilian.orchestra.NotificationContentAndroidTest \
+            com.yilian.orchestra.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/orchestra-notification-content.log"
+          grep -F 'OK (5 tests)' "$RUNNER_TEMP/orchestra-notification-content.log"
           adb shell am instrument -w -e class com.yilian.orchestra.ScreenRecognitionAndroidTest \
             com.yilian.orchestra.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/orchestra-screen-ocr.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/orchestra-screen-ocr.log"
@@ -192,6 +195,7 @@ jobs:
             ${{ runner.temp }}/orchestra-android-instrumentation.log
             ${{ runner.temp }}/orchestra-android-evidence/
             ${{ runner.temp }}/orchestra-daily.log
+            ${{ runner.temp }}/orchestra-notification-content.log
             ${{ runner.temp }}/orchestra-screen-ocr.log
             ${{ runner.temp }}/orchestra-upgrade-emulator.log
             ${{ runner.temp }}/orchestra-upgrade/upgrade.json
