@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.combine
 private data class ObligationHomeSnapshot(
     val entries: List<AssistantEntry>,
     val pending: List<DailyIntake>,
+    val workspaces: List<ObligationWorkspaceRow>,
 )
 
 private data class ObligationListItem(
@@ -47,6 +48,8 @@ private data class ObligationListItem(
     val open: Boolean get() = entry.status in obligationOpenStates
     val isAgenda: Boolean get() = entry.type == "agenda"
 }
+
+private data class ObligationNextStep(val item: ObligationListItem, val step: ObligationStep)
 
 private val dateTitle = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)
 
@@ -61,11 +64,15 @@ internal fun ObligationHome(
     val daily = remember(context) { DailyStore(context) }
     key(profile) {
         val snapshot by remember(profile) {
-            combine(sync.assistantDao.entries(profile), daily.dao.items(profile)) { entries, events ->
+            combine(
+                sync.assistantDao.entries(profile), daily.dao.items(profile),
+                sync.privateDatabase.obligationDao().observeWorkspaces(profile),
+            ) { entries, events, workspaces ->
                 ObligationHomeSnapshot(
                     entries = entries.filter { it.type in setOf("task", "agenda") },
                     pending = events.filter { it.processingStatus in DailyStore.reviewable }
                         .sortedByDescending(DailyIntake::capturedAt),
+                    workspaces = workspaces,
                 )
             }
         }.collectAsStateWithLifecycle(initialValue = null)
@@ -101,7 +108,7 @@ internal fun ObligationHome(
             if (current == null) {
                 item { Panel { Hint("正在读取本机履约记录…") } }
             } else when (page) {
-                "今日" -> todaySections(today, zone, now, localEntries, current.pending, openIntake, openObligation)
+                "今日" -> todaySections(today, zone, now, localEntries, current, openIntake, openObligation)
                 "计划" -> planSections(localEntries, today, zone, now, openObligation)
                 "履约" -> fulfillmentSections(localEntries, zone, openObligation)
                 else -> Unit
@@ -113,21 +120,40 @@ internal fun ObligationHome(
 private fun String?.asObligationTime(): OffsetDateTime? = this?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() }
 
 private fun LazyListScope.todaySections(
-    today: LocalDate, zone: ZoneId, now: Instant, entries: List<ObligationListItem>, pending: List<DailyIntake>,
+    today: LocalDate, zone: ZoneId, now: Instant, entries: List<ObligationListItem>, snapshot: ObligationHomeSnapshot,
     openIntake: () -> Unit, openObligation: (String) -> Unit,
 ) {
     val startOfDay = today.atStartOfDay(zone).toInstant()
     val nextDay = today.plusDays(1).atStartOfDay(zone).toInstant()
     val open = entries.filter(ObligationListItem::open)
     val due = open.filter { item -> !item.isAgenda && item.start?.toInstant()?.let { it < nextDay } == true }
+    val upcomingDeadlines = open.filter { item -> !item.isAgenda && item.start?.toInstant()?.let { it >= nextDay } == true }
+        .take(3)
     val schedule = open.filter { item ->
         item.isAgenda && item.start?.toInstant()?.let { start ->
             start < nextDay && (item.end?.toInstant()?.let { it > startOfDay } ?: (start >= startOfDay))
         } == true
     }
     val unscheduled = open.filter { !it.isAgenda && it.start == null }
+    val nextSteps = nextObligationSteps(open, snapshot.workspaces)
+    val pending = snapshot.pending
     obligationRows("今日和已逾期的义务", due, zone, openObligation, "暂无到期或逾期义务。", now)
+    obligationRows("接下来到期", upcomingDeadlines, zone, openObligation, "暂无更晚的截止时间。")
     obligationRows("今日日程", schedule, zone, openObligation, "今天没有已登记的日程。")
+    item {
+        Panel {
+            SectionTitle("下一步")
+            if (nextSteps.isEmpty()) Hint("当前没有前置依赖已满足的未完成步骤。")
+            else {
+                Hint("前置依赖已满足。可在履约详情中核对执行条件。")
+                for ((entry, step) in nextSteps) {
+                    Text(step.title)
+                    Hint(entry.entry.title)
+                    TextButton(onClick = { openObligation(entry.id) }) { Text("打开履约") }
+                }
+            }
+        }
+    }
     item {
         Panel {
             SectionTitle(if (pending.isEmpty()) "待核对来源" else "待核对来源 · ${pending.size} 条")
@@ -140,6 +166,19 @@ private fun LazyListScope.todaySections(
         }
     }
     if (unscheduled.isNotEmpty()) obligationRows("未安排时间的义务", unscheduled, zone, openObligation)
+}
+
+private fun nextObligationSteps(
+    entries: List<ObligationListItem>, workspaces: List<ObligationWorkspaceRow>,
+): List<ObligationNextStep> {
+    val byId = workspaces.associateBy(ObligationWorkspaceRow::obligationId)
+    return entries.asSequence().flatMap { entry ->
+        val steps = byId[entry.id]?.decode()?.steps.orEmpty()
+        val completed = steps.filter(ObligationStep::completed).mapTo(hashSetOf(), ObligationStep::id)
+        steps.asSequence()
+            .filter { !it.completed && completed.containsAll(it.dependsOn) }
+            .map { ObligationNextStep(entry, it) }
+    }.take(2).toList()
 }
 
 private fun LazyListScope.planSections(

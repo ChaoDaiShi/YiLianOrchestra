@@ -232,6 +232,10 @@ private fun OrchestraApp(
         selectedObligationId = id
         page = "履约详情"
     }
+    fun openAssistant(obligationId: String? = null) {
+        activeObligationId = obligationId
+        page = "助手"
+    }
     if (notificationOriginalsOpen) {
         NotificationOriginalsDialog(notificationProfile, NotificationOriginalRequest(),
             openSources = { openDaily(showSources = true) }, onDismiss = { notificationOriginalsOpen = false })
@@ -281,10 +285,7 @@ private fun OrchestraApp(
                     }
                 }
                 "事务收件箱" -> openDaily()
-                "助手" -> {
-                    activeObligationId = null
-                    page = entryPage
-                }
+                "助手" -> openAssistant()
                 else -> page = entryPage
             }
             consumeEntryPage()
@@ -324,6 +325,10 @@ private fun OrchestraApp(
                     if (state.session != null && page == "目标") {
                         TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
                     }
+                    if (detail == null && page in setOf("计划", "履约", "干预中心", "履约详情")) {
+                        val targetId = selectedObligationId.takeIf { page == "履约详情" }
+                        TextButton(onClick = { openAssistant(targetId) }) { Text("助手") }
+                    }
                     if (detail == null && !featureOpen) {
                         Box {
                             TextButton(onClick = { moreOpen = true }) { Text("更多") }
@@ -354,10 +359,10 @@ private fun OrchestraApp(
                         selected = page == destination,
                         onClick = {
                             if (page != destination) {
-                                if (tab == "事务") openDaily()
-                                else {
-                                    if (tab == "助手") activeObligationId = null
-                                    page = destination
+                                when (tab) {
+                                    "事务" -> openDaily()
+                                    "助手" -> openAssistant()
+                                    else -> page = destination
                                 }
                             }
                         },
@@ -389,10 +394,7 @@ private fun OrchestraApp(
                     openIntervention = { openFeature("干预中心") }, openIntake = { openDaily() }, openObligation = ::openObligation,
                 )
                 page == "履约详情" -> selectedObligationId?.let { id ->
-                    ObligationPane(state.session, id, onAssistant = { entry ->
-                        activeObligationId = entry.id
-                        page = "助手"
-                    })
+                    ObligationPane(state.session, id, onAssistant = { entry -> openAssistant(entry.id) })
                 } ?: Panel { Hint("当前档案暂无已选中的义务。") }
                 page == "干预中心" -> ObligationInterventionPane(state.session)
                 page == "流程" -> FabricPane(state.session, state.busyWindow)

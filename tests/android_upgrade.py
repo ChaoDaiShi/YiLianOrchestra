@@ -37,6 +37,9 @@ def inspect_snapshot(folder, version):
     with sqlite3.connect(db) as connection:
         return {
             "schema": connection.execute("PRAGMA user_version").fetchone()[0],
+            "obligation_tables": {row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'obligation_%'"
+            )},
             "entries": connection.execute("SELECT id,type,title,startAt,endAt,details,status FROM assistant_entries ORDER BY id").fetchall(),
             "events": connection.execute("SELECT profile,id,payload FROM life_twin_events ORDER BY profile,id").fetchall(),
             "transcript_sha256": hashlib.sha256(transcript.encode()).hexdigest(),
@@ -66,14 +69,15 @@ def verify(options):
     device.text("助手")
     time.sleep(2)
     after = snapshot(device, output, "after", candidate_version)
-    assert after["schema"] == 8
+    assert after["schema"] == 9
+    assert after["obligation_tables"] == {"obligation_revisions", "obligation_workspaces", "obligation_proofs"}
     for key in ("entries", "events", "transcript_sha256"):
         assert before[key] == after[key], key
     assert all(profile == "device-local" and source == "UNKNOWN_PROVENANCE" for profile, source in after["scopes"])
     with new_apk.open("rb") as artifact:
         sha256 = hashlib.file_digest(artifact, "sha256").hexdigest()
     report = {"apk_sha256": sha256,
-              "from_version": "0.7.1", "to_version": candidate_version, "from_room": 6, "to_room": 8,
+              "from_version": "0.7.1", "to_version": candidate_version, "from_room": before["schema"], "to_room": after["schema"],
               "preserved_entries": len(after["entries"]), "preserved_events": len(after["events"]),
               "transcript_sha256": after["transcript_sha256"], "result": "pass"}
     (output / "upgrade.json").write_text(json.dumps(report, indent=2), encoding="utf8")

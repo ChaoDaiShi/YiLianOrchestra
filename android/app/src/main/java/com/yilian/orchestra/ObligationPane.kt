@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,12 +36,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,6 +117,20 @@ private data class ObligationPreviewInputs(
     val revision: Int?,
 )
 
+private data class ObligationRouteCandidate(val route: ObligationRoute, val city: String, val transitCode: String) {
+    fun matches(origin: String, destination: String, city: String, transitCode: String) =
+        route.origin == origin && route.destination == destination && this.city == city &&
+            (route.mode != "transit" || this.transitCode == transitCode)
+}
+
+private data class ObligationRouteComparison(
+    val inputs: ObligationPreviewInputs,
+    val results: Map<ObligationRoute, ObligationPlanningResult>,
+)
+
+private fun ObligationRoute.expiresAt(): Instant = fetchedAt.plusSeconds(15 * 60)
+private fun ObligationRoute.freshAt(now: Instant): Boolean = now >= fetchedAt && now < expiresAt()
+
 private data class ObligationLoad(val obligation: Obligation?)
 
 private fun parseSandboxTime(raw: String, field: String): Instant? =
@@ -173,13 +190,31 @@ internal fun ObligationPane(session: Session?, entryId: String, onAssistant: (As
         ))
     }
     var plan by remember(profile, entryId) { mutableStateOf<ObligationPlanningResult?>(null) }
+    var routeCandidates by remember(profile, entryId) { mutableStateOf<List<ObligationRouteCandidate>>(emptyList()) }
+    var comparison by remember(profile, entryId) { mutableStateOf<ObligationRouteComparison?>(null) }
+    var routeClock by remember(profile, entryId) { mutableStateOf(Instant.now()) }
+    LaunchedEffect(routeCandidates, sandbox.route) {
+        while (true) {
+            val now = Instant.now()
+            routeClock = now
+            val fresh = routeCandidates.filter { it.route.freshAt(now) }
+            if (fresh != routeCandidates) routeCandidates = fresh
+            val expiry = (fresh.map(ObligationRouteCandidate::route) + listOfNotNull(sandbox.route))
+                .map(ObligationRoute::expiresAt).filter { it > now }.minOrNull() ?: break
+            delay(Duration.between(now, expiry).toMillis() + 1)
+        }
+    }
     val activeSchedules = entries.filter { it.type == "agenda" && it.id != entryId && it.status in obligationOpenStates }
     val latestRevision = obligation.revisions.firstOrNull()?.revision
     var planInputs by remember(profile, entryId) { mutableStateOf<ObligationPreviewInputs?>(null) }
+    val workspaceDraft = remember(sandbox, steps) { runCatching { sandbox.toWorkspace(steps) }.getOrNull() }
+    val comparisonInputs = workspaceDraft?.let { ObligationPreviewInputs(it.copy(route = null), activeSchedules, obligation.entry, latestRevision) }
+    val comparisonResults = comparison?.takeIf { it.inputs == comparisonInputs }?.results.orEmpty()
     val latestPlan = plan?.takeIf {
         val reviewed = planInputs
         reviewed != null && reviewed.agenda == activeSchedules && reviewed.entry == obligation.entry &&
-            reviewed.revision == latestRevision && reviewed.workspace == runCatching { sandbox.toWorkspace(steps) }.getOrNull()
+            reviewed.revision == latestRevision && reviewed.workspace == workspaceDraft &&
+            reviewed.workspace.route?.freshAt(routeClock) != false
     }
 
     fun work(block: suspend () -> String) {
@@ -377,8 +412,32 @@ internal fun ObligationPane(session: Session?, entryId: String, onAssistant: (As
                 if (sandbox.routeRequired) item {
                     ObligationRouteEditor(
                         route = sandbox.route, enabled = !busy, onRoute = { sandbox = sandbox.copy(route = it) },
+                        candidates = routeCandidates, compared = comparisonResults, currentTime = routeClock,
+                        compare = { routes ->
+                            work {
+                                val base = sandbox.toWorkspace(steps).copy(route = null)
+                                val now = Instant.now()
+                                val fresh = routes.filter { it.freshAt(now) }
+                                require(fresh.size >= 2) { "请查询至少两种仍有效的出行方式。" }
+                                val results = withContext(Dispatchers.Default) {
+                                    fresh.associateWith { route ->
+                                        store.plan(obligation.copy(workspace = base.copy(route = route)), activeSchedules, now)
+                                    }
+                                }
+                                comparison = ObligationRouteComparison(
+                                    ObligationPreviewInputs(base, activeSchedules, entry, latestRevision), results,
+                                )
+                                ""
+                            }
+                        },
                         query = { origin, destination, mode, city, code ->
-                            queryRoute(origin, destination, mode, city, code) { sandbox = sandbox.copy(route = it) }
+                            queryRoute(origin, destination, mode, city, code) { route ->
+                                val new = ObligationRouteCandidate(route, city, code)
+                                routeCandidates = routeCandidates.filter {
+                                    it.city == city && it.route.origin == origin && it.route.destination == destination && it.route.mode != mode
+                                } + new
+                                if (sandbox.route == null || sandbox.route?.mode == mode) sandbox = sandbox.copy(route = route)
+                            }
                         },
                     )
                 }
@@ -523,12 +582,20 @@ private fun ObligationSandboxEditor(
 private fun ObligationRouteEditor(
     route: ObligationRoute?, enabled: Boolean, onRoute: (ObligationRoute?) -> Unit,
     query: (String, String, String, String, String) -> Unit,
+    candidates: List<ObligationRouteCandidate> = emptyList(),
+    compared: Map<ObligationRoute, ObligationPlanningResult> = emptyMap(),
+    currentTime: Instant = Instant.now(),
+    compare: ((List<ObligationRoute>) -> Unit)? = null,
 ) {
     var origin by remember { mutableStateOf(route?.origin.orEmpty()) }
     var destination by remember { mutableStateOf(route?.destination.orEmpty()) }
     var mode by remember { mutableStateOf(route?.mode ?: "walking") }
     var city by remember { mutableStateOf("") }
     var cityCode by remember { mutableStateOf("") }
+    val choices = (candidates.filter { it.matches(origin.trim(), destination.trim(), city.trim(), cityCode.trim()) }
+        .map(ObligationRouteCandidate::route) + listOfNotNull(route?.takeIf {
+        it.origin == origin.trim() && it.destination == destination.trim()
+    })).filter { it.freshAt(currentTime) }.distinctBy(ObligationRoute::mode).sortedBy(ObligationRoute::minutes)
     Panel {
         SectionTitle("出行路线")
         Hint("查询时会将你填写的起点、终点和所选方式发送给高德路线服务。")
@@ -540,20 +607,36 @@ private fun ObligationRouteEditor(
             enabled = enabled, label = { Text("城市（选填）") }, singleLine = true)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((option, label) in obligationRouteModes) {
-                FilterChip(selected = option == mode, enabled = enabled, onClick = {
-                    if (mode != option && route != null) onRoute(null)
-                    mode = option
-                }, label = { Text(label) })
+                FilterChip(selected = option == mode, enabled = enabled, onClick = { mode = option }, label = { Text(label) })
             }
         }
-        if (mode == "transit") OutlinedTextField(cityCode, { cityCode = it; if (route != null) onRoute(null) }, Modifier.fillMaxWidth(),
+        if (mode == "transit") OutlinedTextField(cityCode, { cityCode = it; if (route?.mode == "transit") onRoute(null) }, Modifier.fillMaxWidth(),
             enabled = enabled, label = { Text("高德公交城市编码") }, singleLine = true)
         OutlinedButton(enabled = enabled && origin.isNotBlank() && destination.isNotBlank() &&
             (mode != "transit" || cityCode.trim().matches(Regex("[0-9]{3,6}"))),
             onClick = { query(origin.trim(), destination.trim(), mode, city.trim(), cityCode.trim()) }) { Text("查询高德预计用时") }
-        if (route != null) {
-            Text("${obligationRouteModes[route.mode] ?: route.mode}预计 ${route.minutes} 分钟")
-            Hint("查询时间 ${route.fetchedAt.localTimeText()}")
+        if (route != null && !route.freshAt(currentTime)) Hint("所选路线已过期，请重新查询后推演。")
+        if (compare != null) {
+            if (choices.isEmpty()) Hint("同一起点和终点查询多种出行方式后，可以比较行动方案。")
+            for (choice in choices) {
+                HorizontalDivider()
+                val label = obligationRouteModes[choice.mode] ?: choice.mode
+                Text("$label · 预计 ${choice.minutes} 分钟")
+                Hint("高德地图 · ${choice.fetchedAt.localTimeText()} 查询")
+                compared[choice]?.let { outcome ->
+                    if (outcome.feasible) {
+                        Hint(outcome.latestDeparture?.let { "当前约束下可行 · 最晚 ${it.localTimeText()} 出发" } ?: "当前约束下可行")
+                    } else {
+                        Hint(outcome.issues.firstOrNull()?.message ?: "当前约束下无法安排。")
+                    }
+                }
+                TextButton(enabled = enabled && route != choice, onClick = { onRoute(choice) }) {
+                    Text(if (route == choice) "已选择$label" else "选择$label")
+                }
+            }
+            if (choices.size >= 2) {
+                OutlinedButton(enabled = enabled, onClick = { compare(choices) }) { Text("比较行动方案") }
+            }
         }
     }
 }

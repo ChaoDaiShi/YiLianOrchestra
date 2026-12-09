@@ -61,6 +61,8 @@ internal interface ObligationDao {
     suspend fun savedWorkspace(id: String): ObligationWorkspaceRow?
     @Query("SELECT w.* FROM obligation_workspaces w JOIN assistant_entries e ON e.id = w.obligationId WHERE e.profile = :profile")
     suspend fun workspaces(profile: String): List<ObligationWorkspaceRow>
+    @Query("SELECT w.* FROM obligation_workspaces w JOIN assistant_entries e ON e.id = w.obligationId WHERE e.profile = :profile")
+    fun observeWorkspaces(profile: String): Flow<List<ObligationWorkspaceRow>>
     @Upsert suspend fun saveWorkspace(item: ObligationWorkspaceRow)
     @Query("SELECT * FROM obligation_proofs WHERE obligationId = :id ORDER BY recordedAt DESC, id")
     fun proofs(id: String): Flow<List<ObligationProof>>
@@ -127,7 +129,7 @@ private fun ObligationWorkspace.encode(): String = json(
 
 private fun JSONArray.strings() = (0 until length()).map(::getString).toSet()
 
-private fun ObligationWorkspaceRow.decode(): ObligationWorkspace {
+internal fun ObligationWorkspaceRow.decode(): ObligationWorkspace {
     val data = JSONObject(payload)
     val steps = data.getJSONArray("steps")
     val routes = data.optJSONArray("step_routes") ?: JSONArray()

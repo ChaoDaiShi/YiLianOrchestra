@@ -305,20 +305,26 @@ internal fun AssistantPane(
             return
         }
         work {
-            if (obligationId != null && Regex("这个任务|这项任务|这项事务|当前任务|当前履约|这项履约|它的|本项").containsMatchIn(message)) {
+            if (obligationId != null && Regex("这个任务|这项任务|这项事务|当前任务|当前履约|这项履约|它的|本项|^下一步|^截止时间|^(?:什么时候|哪天|几点)截止|^查看证据")
+                    .containsMatchIn(message)) {
                 val item = sync.assistantDao.find(obligationId)?.takeIf { it.profile == profile && it.type != "reminder" }
                 acceptInput(message)
                 if (item == null) append("当前履约记录已移除。")
                 else {
                     val view = ObligationStore(context).observe(profile, item.id).first()
-                    val feasible = view?.takeIf { it.workspace.steps.isNotEmpty() }?.let {
+                    val plan = view?.takeIf { it.workspace.steps.isNotEmpty() }?.let {
                         ObligationStore(context).plan(it, sync.assistantDao.entries(profile).first())
                     }
-                    val next = view?.workspace?.steps?.filter { it.id in feasible?.readyStepIds.orEmpty() }?.joinToString("、") { it.title }
+                    val next = view?.workspace?.steps?.filter { it.id in plan?.readyStepIds.orEmpty() }?.joinToString("、") { it.title }
                     val timing = item.startAt?.let(OffsetDateTime::parse)?.let(::formatTime)
+                    val hasEvidenceRequest = Regex("证据|变更|凭证").containsMatchIn(message)
+                    val evidence = if (hasEvidenceRequest && view != null) {
+                        "\n已有 ${view.events.size} 条来源、${view.revisions.size} 个版本、${view.proofs.size} 条凭证或操作记录。"
+                    } else ""
                     append("「${item.title}」 · ${assistantEntryStatus(item)}" +
                         (timing?.let { "\n${if (item.type == "task") "截止" else "开始"} $it" } ?: "\n尚未确认准确时间。") +
-                        (next?.takeIf(String::isNotBlank)?.let { "\n当前可执行 $it" } ?: ""),
+                        (next?.takeIf(String::isNotBlank)?.let { "\n可继续 $it" }
+                            ?: plan?.issues?.firstOrNull()?.message?.let { "\n$it" }.orEmpty()) + evidence,
                         action = json("kind" to "obligation", "label" to "打开履约视图", "data" to json("id" to item.id)))
                 }
                 return@work
@@ -544,6 +550,15 @@ internal fun AssistantPane(
     }
     LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.scrollToItem(rows.lastIndex) }
     Column(Modifier.fillMaxSize()) {
+        entries.firstOrNull { it.id == obligationId }?.let { entry ->
+            Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("当前履约 · ${entry.title}", Modifier.weight(1f), maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    TextButton(onClick = { openObligation?.invoke(entry.id) }) { Text("查看") }
+                }
+            }
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state=list, contentPadding=PaddingValues(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             if (rows.isEmpty() && (intake.any { it.processingStatus in DailyStore.reviewable } || entries.any { it.type in setOf("task","agenda") && isActive(it) })) item {
