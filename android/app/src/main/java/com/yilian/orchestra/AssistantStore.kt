@@ -43,6 +43,11 @@ internal fun assistantEntryStatus(entry: AssistantEntry): String = when {
     entry.status == "permission" -> "待开启通知权限"
     entry.status == "canceled" -> "已取消"
     entry.status == "archived" -> "已归档"
+    entry.status == "preparing" -> "等待准备"
+    entry.status == "executing" -> "正在执行"
+    entry.status == "submitted" -> "用户报告已提交"
+    entry.status == "unknown" -> "结果未知"
+    entry.status == "failed" -> "已失败"
     entry.status == "expired" -> "错过提醒时点"
     else -> "已保存"
 }
@@ -54,6 +59,9 @@ interface AssistantDao {
 
     @Query("SELECT * FROM assistant_entries WHERE id = :id")
     suspend fun find(id: String): AssistantEntry?
+
+    @Query("SELECT * FROM assistant_entries WHERE id = :id AND profile = :profile")
+    fun observe(profile: String, id: String): Flow<AssistantEntry?>
 
     @Upsert
     suspend fun save(entry: AssistantEntry)

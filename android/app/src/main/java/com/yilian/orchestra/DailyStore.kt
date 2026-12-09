@@ -59,6 +59,8 @@ internal interface DailyDao {
     suspend fun confirmed(profile: String, key: String): DailyIntake?
     @Query("SELECT * FROM daily_intake WHERE profile = :profile AND entryId = :entryId ORDER BY updatedAt DESC, revision DESC")
     suspend fun linked(profile: String, entryId: String): List<DailyIntake>
+    @Query("SELECT * FROM daily_intake WHERE profile = :profile AND entryId = :entryId ORDER BY updatedAt DESC, revision DESC")
+    fun evidence(profile: String, entryId: String): Flow<List<DailyIntake>>
     @Query("SELECT * FROM daily_intake WHERE profile = :profile AND sourcePackage = :pkg AND sourceReference = :reference ORDER BY capturedAt DESC")
     suspend fun versions(profile: String, pkg: String, reference: String): List<DailyIntake>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(item: DailyIntake): Long
@@ -81,6 +83,7 @@ internal fun ObligationDraft.encode(): JSONObject = JSONObject().apply {
     put("title", title); put("action", action); put("day", day?.toString()); put("deadline_at", deadline?.toString())
     put("deadline_precision", precision); put("location", location); put("required_materials", materials)
     put("assignee_scope", assignee); put("window_start", windowStart?.toString())
+    put("submission_method", submissionMethod)
     put("verification_policy", "USER_REPORT")
 }
 
@@ -94,6 +97,7 @@ internal data class IntakeReview(
     val title: String, val deadline: OffsetDateTime?, val location: String, val materials: String,
     val reminderLead: Long?, val targetId: String? = null,
     val startsAt: OffsetDateTime? = null, val endsAt: OffsetDateTime? = null,
+    val splitNew: Boolean = false, val expectedTarget: AssistantEntry? = null, val submissionMethod: String? = null,
 )
 
 internal class DailyStore(context: Context) {
@@ -128,8 +132,11 @@ internal class DailyStore(context: Context) {
         val digest = digestText(input.title.trim() + "\n" + input.body.trim())
         val draftFields = proposed.encode().put("message_time", input.messageTime?.toString()).put("source_timezone", input.zone.id)
         val evidence = JSONObject()
-        for (field in listOf("title", "day", "deadline_at", "location", "required_materials", "assignee_scope")) {
-            if (draftFields.dailyText(field) != null) evidence.put(field, json("source_reference" to input.ref, "content_digest" to digest))
+        for (field in listOf("title", "day", "deadline_at", "location", "required_materials", "assignee_scope", "submission_method")) {
+            val value = draftFields.dailyText(field) ?: continue
+            val quote = value.takeIf { it in input.body }
+            evidence.put(field, json("source_reference" to input.ref, "content_digest" to digest,
+                "origin" to "RULE_EXTRACTED", "quote" to quote))
         }
         draftFields.put("field_evidence", evidence)
             .put("confidence", if (proposed.status == "NEEDS_REVIEW") "RULE_CANDIDATE" else "INSUFFICIENT_EVIDENCE")
@@ -160,13 +167,18 @@ internal class DailyStore(context: Context) {
                 val key = "schedule:$series:" + row.key
                 val payload = json("title" to row.title, "action" to (if (row.state == "CANCELLED") "CANCEL" else row.state),
                     "starts_at" to row.startsAt.toString(), "ends_at" to row.endsAt.toString(), "schedule_kind" to row.kind,
-                    "location" to row.location, "required_materials" to row.details, "schedule_state" to row.state).toString()
-                val digest = digestText(payload)
+                    "location" to row.location, "required_materials" to row.details, "schedule_state" to row.state)
+                val digest = digestText(payload.toString())
                 val id = lifeStableId("$profile:$key:$digest")
                 val prior = dao.versions(profile, "local.document", key)
                 val record = DailyIntake(id, profile, name, "local.document", null, null, now.toEpochMilli(),
                     now.plus(Duration.ofDays(7)).toEpochMilli(), true, name, row.details, key, digest, "LOCAL_PRIVATE",
-                    "USER_IMPORTED_SCHEDULE", "NEEDS_REVIEW", "AVAILABLE", payload,
+                    "USER_IMPORTED_SCHEDULE", "NEEDS_REVIEW", "AVAILABLE", payload.put("field_evidence", JSONObject().apply {
+                        for (field in listOf("title", "starts_at", "ends_at", "location", "required_materials")) {
+                            if (payload.dailyText(field) != null) put(field, json("source_reference" to key,
+                                "content_digest" to digest, "origin" to "DOCUMENT_PARSED"))
+                        }
+                    }).toString(),
                     (prior.maxOfOrNull(DailyIntake::revision) ?: 0) + 1, null, key, now.toEpochMilli())
                 if (dao.insert(record) != -1L) {
                     added++
@@ -193,11 +205,13 @@ internal class DailyStore(context: Context) {
         require(review.reminderLead == null || review.reminderLead in 0..10_080) { "提醒提前量最多为 7 天。" }
         val data = row.fields()
         val isSchedule = data.has("schedule_kind")
-        val action = data.optString("action")
+        val proposedAction = data.optString("action")
+        val action = if (review.splitNew && proposedAction == "CHANGE") "CREATE" else proposedAction
         val previous = dao.confirmed(profile, row.candidateKey)
-        val target = review.targetId?.takeIf(String::isNotBlank) ?: previous?.entryId?.takeIf { isSchedule }
+        val target = if (review.splitNew) null else review.targetId?.takeIf(String::isNotBlank) ?: previous?.entryId?.takeIf { isSchedule }
         val original = target?.let { entries.find(it)?.takeIf { entry -> entry.profile == profile } }
         check(target == null || original != null) { "关联的任务已经移除。" }
+        check(review.expectedTarget == null || original == review.expectedTarget) { "关联任务已变化，请重新核对差异。" }
         check(action !in setOf("CANCEL", "CHANGE") || original != null) { "请先选择需要更新的任务或安排。" }
         check(original == null || original.type == if (isSchedule) "agenda" else "task") { "来源与所选记录类型不一致。" }
         if (original != null && isSchedule && original.status == "canceled" && action != "CANCEL")
@@ -207,15 +221,31 @@ internal class DailyStore(context: Context) {
         if (isSchedule && action != "CANCEL") require(start != null && end != null && OffsetDateTime.parse(end) > OffsetDateTime.parse(start)) {
             "请核对日程的开始和结束时间。"
         }
+        val ledger = db.obligationDao()
+        val priorFields = original?.let { ledger.latest(it.id)?.let { last -> JSONObject(last.after) }
+            ?: dao.linked(profile, it.id).firstOrNull()?.fields() }
+        val place = review.location.trim().ifBlank { priorFields?.dailyText("location").orEmpty() }
+        val materials = review.materials.trim().ifBlank { priorFields?.dailyText("required_materials").orEmpty() }
+        val submission = review.submissionMethod?.trim() ?: data.dailyText("submission_method")
+            ?: priorFields?.dailyText("submission_method").orEmpty()
         val entry = AssistantEntry(original?.id ?: lifeStableId("$profile:entry:$id"), if (isSchedule) "agenda" else "task",
             review.title.trim(), if (action == "CANCEL") original?.startAt else start,
             if (action == "CANCEL") original?.endAt else end,
-            listOf(review.location.trim(), review.materials.trim()).filter(String::isNotBlank).joinToString("\n").ifBlank { original?.details.orEmpty() },
+            listOf(place, materials).filter(String::isNotBlank).joinToString("\n").ifBlank { original?.details.orEmpty() },
             if (action == "CANCEL") "canceled" else original?.status ?: "active", profile, "USER_CONFIRMED_IMPORT")
         entries.save(entry)
         data.put("confidence", "USER_CONFIRMED")
         data.put("linked_obligation_id", entry.id)
-        data.put("title", entry.title).put("location", review.location).put("required_materials", review.materials)
+        val citations = data.optJSONObject("field_evidence") ?: JSONObject()
+        for ((field, reviewed) in mapOf("title" to entry.title, "deadline_at" to entry.startAt.takeUnless { isSchedule },
+            "starts_at" to entry.startAt.takeIf { isSchedule }, "ends_at" to entry.endAt, "location" to place,
+            "required_materials" to materials, "submission_method" to submission)) {
+            if (reviewed.isNullOrBlank() || data.dailyText(field) == reviewed) continue
+            val inherited = priorFields?.takeIf { it.dailyText(field) == reviewed }?.optJSONObject("field_evidence")?.optJSONObject(field)
+            citations.put(field, inherited ?: json("origin" to "USER_CORRECTION", "reviewed_at" to now.toString()))
+        }
+        data.put("field_evidence", citations)
+        data.put("title", entry.title).put("location", place).put("required_materials", materials).put("submission_method", submission)
             .put("deadline_at", if (isSchedule) null else entry.startAt).put("linked_schedule_id", if (isSchedule) entry.id else null)
         if (isSchedule && action != "CANCEL") data.put("starts_at", entry.startAt).put("ends_at", entry.endAt)
         if (review.deadline != null && review.deadline.toString() != row.fields().dailyText("deadline_at")) data.put("deadline_precision", "USER_CONFIRMED")
@@ -224,12 +254,17 @@ internal class DailyStore(context: Context) {
             val oldStart = original.startAt?.let(OffsetDateTime::parse)
             if (oldStart != null && old?.startAt != null) Duration.between(OffsetDateTime.parse(old.startAt), oldStart).toMinutes() else null
         } else null
-        val reminder = if (entry.status != "active") cancelReminder(entry)
+        val reminder = if (entry.status !in obligationActionableStates) cancelReminder(entry)
             else setReminder(entry, review.reminderLead ?: existingLead, now, required = review.reminderLead != null)
         dao.update(row.copy(entryId = entry.id, payload = data.toString(), processingStatus = "CONFIRMED", updatedAt = now.toEpochMilli()))
+        ledger.recordChange(original, entry, when {
+            review.splitNew -> "USER_SPLIT_CONFIRMATION"
+            original != null -> "USER_LINKED_SOURCE"
+            else -> "USER_CONFIRMED_SOURCE"
+        }, now, row, data)
         val changedRoute = if (original != null && (original.startAt != entry.startAt || original.details != entry.details ||
                 entry.status != "active")) cancelDeparture(entry) else emptyList()
-        return entry to (listOfNotNull(reminder) + changedRoute)
+        return entry to (listOfNotNull(reminder) + changedRoute + ObligationStore(app).invalidateForAgenda(entry, now))
     }
 
     suspend fun confirmScheduleBatch(profile: String, series: String, lead: Long?): Int {
@@ -258,14 +293,23 @@ internal class DailyStore(context: Context) {
         if (row != null && row.processingStatus in reviewable) dao.update(row.copy(processingStatus = "DISMISSED"))
     }
 
-    suspend fun finish(profile: String, entryId: String, state: String) {
-        require(state in setOf("reported_done", "canceled", "archived"))
+    suspend fun finish(profile: String, entryId: String, state: String, note: String = "") {
+        require(state in obligationOpenStates - "active" + setOf("reported_done", "canceled", "archived")) { "无法确认这个履约状态。" }
         val reminders = db.withTransaction {
             checkProfile(profile)
             val current = entries.find(entryId)?.takeIf { it.profile == profile } ?: return@withTransaction emptyList()
             check(current.type != "reminder")
-            entries.save(current.copy(status = state))
-            listOfNotNull(cancelReminder(current)) + cancelDeparture(current)
+            check(current.status !in setOf("canceled", "archived") || state == "archived") { "已取消或归档的记录不能直接重新执行。" }
+            if (current.status == state && note.isBlank()) return@withTransaction emptyList()
+            val updated = current.copy(status = state)
+            val recordedAt = Instant.now()
+            entries.save(updated)
+            val ledger = db.obligationDao()
+            ledger.recordChange(current, updated, "USER_PROGRESS_REPORT", recordedAt)
+            ledger.addProof(ObligationProof(java.util.UUID.randomUUID().toString(), entryId,
+                note.ifBlank { assistantEntryStatus(updated) }, null, "USER_REPORT", recordedAt.toEpochMilli(), state))
+            if (state in setOf("submitted", "reported_done", "canceled", "archived")) listOfNotNull(cancelReminder(current)) + cancelDeparture(current)
+            else emptyList()
         }
         reminders.forEach(::schedule)
         refreshLife(profile)
@@ -275,7 +319,7 @@ internal class DailyStore(context: Context) {
         require(lead == null || lead in 0..10_080)
         val reminder = db.withTransaction {
             checkProfile(profile)
-            val current = checkNotNull(entries.find(entryId)?.takeIf { it.profile == profile && it.status == "active" })
+            val current = checkNotNull(entries.find(entryId)?.takeIf { it.profile == profile && it.status in obligationActionableStates })
             setReminder(current, lead, Instant.now())
         }
         schedule(reminder)
@@ -286,7 +330,7 @@ internal class DailyStore(context: Context) {
             checkProfile(profile)
             val current = checkNotNull(entries.find(id)?.takeIf { it.profile == profile && it.status == "system_accepted" })
             val target = checkNotNull(current.dailyTarget())
-            check(entries.find(target)?.status == "active") { "相关事务已结束。" }
+            check(entries.find(target)?.status in obligationActionableStates) { "相关事务已结束。" }
             val details = JSONObject(current.details)
             val update = if (snooze) {
                 val history = details.optJSONArray("earlier_acceptances") ?: JSONArray()
@@ -310,10 +354,26 @@ internal class DailyStore(context: Context) {
             val prior = original.startAt?.let(OffsetDateTime::parse)
             val alarm = entries.find(reminderId(original.id))?.takeIf { it.status in setOf("active","permission") }
             val lead = if (prior != null && alarm?.startAt != null) Duration.between(OffsetDateTime.parse(alarm.startAt), prior).toMinutes() else null
+            val now = Instant.now()
             entries.save(updated)
-            listOfNotNull(setReminder(updated, lead, Instant.now(), required = false)) + cancelDeparture(updated)
+            db.obligationDao().recordChange(original, updated, "USER_EDIT", now)
+            listOfNotNull(setReminder(updated, lead, now, required = false)) + cancelDeparture(updated) +
+                ObligationStore(app).invalidateForAgenda(updated, now)
         }
         reminders.forEach(::schedule)
+        refreshLife(profile)
+    }
+
+    suspend fun saveManual(profile: String, item: AssistantEntry) {
+        val canceled = db.withTransaction {
+            checkProfile(profile)
+            require(item.profile == profile)
+            entries.save(item)
+            val now = Instant.now()
+            db.obligationDao().recordChange(null, item, "USER_CREATED", now)
+            ObligationStore(app).invalidateForAgenda(item, now)
+        }
+        canceled.forEach(::schedule)
         refreshLife(profile)
     }
 
@@ -355,9 +415,24 @@ internal class DailyStore(context: Context) {
         entries.find(reminderId(entry.id))?.copy(status = "canceled")?.also { entries.save(it) }
 
     private suspend fun cancelDeparture(entry: AssistantEntry): List<AssistantEntry> =
-        listOf("prepare", "depart").mapNotNull { role ->
+        listOf("prepare", "depart", "start").mapNotNull { role ->
             entries.find(departureId(entry.id, role))?.copy(status = "canceled")?.also { entries.save(it) }
         }
+
+    internal suspend fun replacePlanReminders(
+        entry: AssistantEntry, times: Map<String, Instant>, route: ObligationRoute?, now: Instant,
+    ): List<AssistantEntry> {
+        val canceled = cancelDeparture(entry).filter { it.id !in times.keys.map { role -> departureId(entry.id, role) } }
+        val created = times.map { (role, instant) ->
+            val title = when (role) { "prepare" -> "准备出门"; "depart" -> "计划出发"; else -> "开始履约步骤" }
+            AssistantEntry(departureId(entry.id, role), "reminder", "$title · ${entry.title}",
+                instant.atZone(ZoneId.systemDefault()).toOffsetDateTime().toString(),
+                details = json("daily_entry_id" to entry.id, "daily_role" to role, "plan_saved_at" to now.toString(),
+                    "route_mode" to route?.mode, "navigation" to route?.navigation).toString(),
+                profile = entry.profile, provenance = "USER_CONFIRMED_PLAN").also { entries.save(it) }
+        }
+        return canceled + created
+    }
 
     suspend fun planDeparture(profile: String, reviewed: AssistantEntry, route: DailyRoute, decision: DepartureDecision, now: Instant = Instant.now()) {
         require(Duration.between(route.fetchedAt, now) in Duration.ZERO..Duration.ofMinutes(15)) { "路线已过期，请重新查询。" }

@@ -38,6 +38,7 @@ internal suspend fun preparationBaseline(store: LifeTwinStore, category: String,
 internal suspend fun recordPreparation(store: LifeTwinStore, entryId: String, category: String, minutes: Long,
     now: Instant = Instant.now()): Boolean {
     require(minutes in 1..360) { "请填写实际准备时间，范围为 1–360 分钟。" }
+    if (obligationLearningPaused(store.snapshot(now))) return false
     val reference = "daily-preparation:$entryId"
     return store.record(LifeEvent(lifeStableId(reference), LifeDomain.HABIT, PREPARATION_EVENT, now, now, ZoneId.systemDefault(),
         LifeSource.MANUAL, reference, LifeEvidence.USER_REPORTED, value = minutes.toDouble(), unit = "minutes",

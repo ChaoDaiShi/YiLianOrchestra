@@ -20,13 +20,14 @@ internal data class ObligationDraft(
     val materials: String = "",
     val assignee: String = "",
     val windowStart: OffsetDateTime? = null,
+    val submissionMethod: String = "",
 )
 
 internal object PersonalTaskIngestion {
     private val directive = Regex("(?:请|务必|必须|须在|需要|要求|记得|限于|所有人|全体|各位|每人)")
     private val operation = Regex("提交|上交|交付|递交|填写|报名|签到|参加|缴纳|办理|发送")
     private val cancel = Regex("^(?:通知[：:]\\s*)?(?:取消|无需|不用)(?:再)?\\s*(?:提交|上交|交付|递交|填写|报名|签到|参加|缴纳|办理|发送)?\\s*(.{1,120})")
-    private val change = Regex("^(.{1,100}?)[，：: ]*(?:的)?(?:截止时间|截止日期|交付时间|提交时间|截止)(?:已)?(?:更改|调整|延长|延后|提前|改|变更)(?:为|到|至)")
+    private val change = Regex("^(.{1,100}?)[，：: ]*(?:的)?(截止时间|截止日期|交付时间|提交时间|截止|提交方式|地点|教室|材料|附件)(?:已)?(?:更改|调整|延长|延后|提前|改|变更)(?:为|到|至)")
     private val explicitDate = Regex("""(?:(\d{4})[年/\-])?(\d{1,2})[月/\-](\d{1,2})[日号]?""")
     private val weekday = Regex("(本周|这周|下周|星期|周)([一二三四五六日天])?")
     private val clock = Regex("""(凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})(?:[:：](\d{2})|[点时](?:(半)|(\d{1,2})分?)?)""")
@@ -55,7 +56,10 @@ internal object PersonalTaskIngestion {
             .trimEnd('的').take(120).takeIf { it.isNotBlank() }
         if (title == null) return ObligationDraft()
 
-        val deadlineSentence = if (changeMatch != null) line.substring(changeMatch.range.last + 1)
+        val changedField = changeMatch?.groupValues?.get(2)
+        val changedValue = changeMatch?.let { line.substring(it.range.last + 1).split('，', '。', '；', '\n').first().trim() }.orEmpty()
+        val deadlineSentence = if (changedField in setOf("提交方式", "地点", "教室", "材料", "附件")) ""
+            else if (changeMatch != null) line.substring(changeMatch.range.last + 1)
             else line.substringBefore(Regex("地点[：:]|材料[：:]|备注[：:]").find(line)?.value ?: "\u0000")
         val zoneText = zoneHint.find(deadlineSentence)
         val zone = when {
@@ -109,7 +113,10 @@ internal object PersonalTaskIngestion {
             times.any { it == null } || (times.isEmpty() && Regex("晚上前|晚些时候|下班前").containsMatchIn(deadlineSentence))
         fun field(label: String) = Regex("(?:$label)[：:]\\s*([^，,。；;\\n]{1,120})").find(raw)?.groupValues?.get(1).orEmpty().trim()
         return ObligationDraft(title, if (ambiguousTime) "INSUFFICIENT_EVIDENCE" else "NEEDS_REVIEW",
-            action, day, end ?: instant, precision, field("地点|教室"), field("材料|附件"), audience.find(raw)?.groupValues?.get(1).orEmpty(),
-            instant.takeIf { end != null })
+            action, day, end ?: instant, precision,
+            changedValue.takeIf { changedField in setOf("地点", "教室") } ?: field("地点|教室"),
+            changedValue.takeIf { changedField in setOf("材料", "附件") } ?: field("材料|附件"),
+            audience.find(raw)?.groupValues?.get(1).orEmpty(), instant.takeIf { end != null },
+            changedValue.takeIf { changedField == "提交方式" } ?: field("提交方式|提交渠道"))
     }
 }

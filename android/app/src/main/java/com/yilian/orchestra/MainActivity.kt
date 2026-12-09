@@ -51,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +64,8 @@ import kotlinx.coroutines.launch
 internal const val OPEN_SCREEN_ASSIST = "com.yilian.orchestra.OPEN_SCREEN_ASSIST"
 
 private val mainTabs = listOf(
-    "助手" to R.drawable.ic_nav_chat, "事务" to R.drawable.ic_nav_inbox, "生活" to R.drawable.ic_nav_life,
+    "助手" to R.drawable.ic_nav_chat, "今日" to R.drawable.ic_nav_goal,
+    "事务" to R.drawable.ic_nav_inbox, "生活" to R.drawable.ic_nav_life,
 )
 
 private val orchestraColors = lightColorScheme(
@@ -116,7 +118,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) orchestraNight else orchestraColors) {
                 OrchestraApp(model, taskBridgeShare, incomingMirrorText, incomingScreenImage, entryPage, dailyShare, dailyTarget,
                     { taskBridgeShare = null }, { incomingMirrorText = null }, { incomingScreenImage = null },
-                    { entryPage = null }, { dailyShare = null })
+                    { entryPage = null; dailyTarget = null }, { dailyShare = null })
             }
         }
     }
@@ -141,7 +143,7 @@ class MainActivity : ComponentActivity() {
             OPEN_SCREEN_ASSIST -> entryPage = "屏幕辅助"
             OPEN_DAILY_TASK -> {
                 dailyTarget = intent.data?.takeIf { it.scheme == "orchestra" && it.authority == "daily-task" }?.lastPathSegment
-                entryPage = "事务收件箱"
+                entryPage = if (dailyTarget == null) "事务收件箱" else "履约详情"
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = dailyShareUris(intent)
@@ -188,12 +190,14 @@ private fun OrchestraApp(
     consumeEntryPage: () -> Unit,
     consumeDailyShare: () -> Unit,
 ) {
+    val context = LocalContext.current
     val state by model.state.collectAsStateWithLifecycle()
     val detail = state.detail
     var page by rememberSaveable { mutableStateOf("助手") }
     var beforeFeature by rememberSaveable { mutableStateOf("助手") }
     var beforeScreenAssist by rememberSaveable { mutableStateOf("助手") }
     var beforeDaily by rememberSaveable { mutableStateOf("助手") }
+    var beforeObligation by rememberSaveable { mutableStateOf("今日") }
     var beforeModel by rememberSaveable { mutableStateOf("账号") }
     var mirrorDraft by remember { mutableStateOf<String?>(null) }
     var screenDraft by remember { mutableStateOf<String?>(null) }
@@ -206,8 +210,10 @@ private fun OrchestraApp(
     var activeDailyTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
     val notificationProfile = assistantProfile(state.session)
+    var activeObligationId by rememberSaveable(notificationProfile) { mutableStateOf<String?>(null) }
+    var selectedObligationId by rememberSaveable(notificationProfile) { mutableStateOf<String?>(null) }
     var notificationOriginalsOpen by rememberSaveable(notificationProfile) { mutableStateOf(false) }
-    val featureOpen = page !in setOf("助手", "事务收件箱", "生活")
+    val featureOpen = page !in setOf("助手", "今日", "事务收件箱", "生活")
     fun openFeature(target: String) {
         moreOpen = false
         if (page != target) {
@@ -220,6 +226,11 @@ private fun OrchestraApp(
         dailySources = showSources
         activeDailyTarget = null
         page = "事务收件箱"
+    }
+    fun openObligation(id: String) {
+        if (page != "履约详情") beforeObligation = page
+        selectedObligationId = id
+        page = "履约详情"
     }
     if (notificationOriginalsOpen) {
         NotificationOriginalsDialog(notificationProfile, NotificationOriginalRequest(),
@@ -243,6 +254,7 @@ private fun OrchestraApp(
             "个人模型" -> beforeModel
             "屏幕辅助" -> beforeScreenAssist
             "事务收件箱" -> beforeDaily
+            "履约详情" -> beforeObligation
             else -> beforeFeature
         }
     }
@@ -255,13 +267,26 @@ private fun OrchestraApp(
             page = "涟桥"
         }
     }
-    LaunchedEffect(entryPage) {
+    LaunchedEffect(entryPage, dailyTarget) {
         if (entryPage != null) {
             model.leaveGoal()
-            if (entryPage == "事务收件箱") {
-                openDaily()
-                if (incomingDailyShare == null) activeDailyTarget = dailyTarget
-            } else page = entryPage
+            when (entryPage) {
+                "履约详情" -> {
+                    val target = dailyTarget?.let { OrchestraSync.get(context).assistantDao.find(it) }
+                        ?.takeIf { it.profile == notificationProfile }
+                    if (target != null && target.type in setOf("task", "agenda")) openObligation(target.id)
+                    else {
+                        openDaily()
+                        activeDailyTarget = target?.id
+                    }
+                }
+                "事务收件箱" -> openDaily()
+                "助手" -> {
+                    activeObligationId = null
+                    page = entryPage
+                }
+                else -> page = entryPage
+            }
             consumeEntryPage()
         }
     }
@@ -285,7 +310,7 @@ private fun OrchestraApp(
                     val title = when {
                         detail != null -> "目标详情"
                         page == "生活" -> "生活孪生"
-                        page == "事务收件箱" -> page
+                        page == "事务收件箱" || page == "今日" -> page
                         featureOpen -> page
                         else -> "忆涟·万象序"
                     }
@@ -327,7 +352,15 @@ private fun OrchestraApp(
                     val destination = if (tab == "事务") "事务收件箱" else tab
                     NavigationBarItem(
                         selected = page == destination,
-                        onClick = { if (page != destination) { if (tab == "事务") openDaily() else page = destination } },
+                        onClick = {
+                            if (page != destination) {
+                                if (tab == "事务") openDaily()
+                                else {
+                                    if (tab == "助手") activeObligationId = null
+                                    page = destination
+                                }
+                            }
+                        },
                         icon = { Icon(painterResource(icon), contentDescription = null) },
                         label = { Text(tab) },
                         colors = NavigationBarItemDefaults.colors(
@@ -349,8 +382,19 @@ private fun OrchestraApp(
                         openScreenAssist = ::openScreenAssist, openBridge = ::openBridgeTask, openDaily = { openDaily() },
                         openNotificationSources = { openDaily(showSources = true) },
                         openConnection = { openFeature("服务与版本") }, openAccount = ::openAccount, screenDraft = screenDraft,
-                        consumeScreenDraft = { screenDraft = null })
+                        consumeScreenDraft = { screenDraft = null }, obligationId = activeObligationId, openObligation = ::openObligation)
                 }
+                page in setOf("今日", "计划", "履约") -> ObligationHome(
+                    state.session, page, openPlan = { openFeature("计划") }, openFulfillment = { openFeature("履约") },
+                    openIntervention = { openFeature("干预中心") }, openIntake = { openDaily() }, openObligation = ::openObligation,
+                )
+                page == "履约详情" -> selectedObligationId?.let { id ->
+                    ObligationPane(state.session, id, onAssistant = { entry ->
+                        activeObligationId = entry.id
+                        page = "助手"
+                    })
+                } ?: Panel { Hint("当前档案暂无已选中的义务。") }
+                page == "干预中心" -> ObligationInterventionPane(state.session)
                 page == "流程" -> FabricPane(state.session, state.busyWindow)
                 page == "工具计划" -> AssistantPlansPane(state.session, ::openAccount, ::openBridgeTask, { page = "流程" })
                 page == "服务与版本" -> ServiceStatusPane()
@@ -386,7 +430,7 @@ private fun OrchestraApp(
                 page == "账号" -> AccountPane(state.session, model) { beforeModel = "账号"; page = "个人模型" }
                 page == "权限中心" -> PermissionCenter(::openScreenAssist, { openDaily(showSources = true) }) { page = "生活" }
                 page == "事务收件箱" -> DailyInboxPane(state.session, incomingDailyShare ?: localDailyShare,
-                    { localDailyShare = null; consumeDailyShare() }, activeDailyTarget, dailySources)
+                    { localDailyShare = null; consumeDailyShare() }, activeDailyTarget, dailySources, openObligation = ::openObligation)
                 page == "个人模型" -> PersonalModelPane(state.session)
                 page == "微涟" -> MicroRipplePane(state.session, ::closeFeature)
                 page == "屏幕辅助" -> ScreenAssistPane(

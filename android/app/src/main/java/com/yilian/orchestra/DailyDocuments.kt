@@ -21,6 +21,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 
+private const val DAILY_FILE_LIMIT = 12 * 1024 * 1024
+private const val OFFICE_PART_LIMIT = 256
+private const val DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+private val wordNamespaces = setOf(
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "http://purl.oclc.org/ooxml/wordprocessingml/main",
+)
+
 internal data class DailyDocument(
     val name: String, val format: String, val text: String, val table: List<List<String>>? = null,
     val mustReviewLayout: Boolean = false,
@@ -47,7 +55,7 @@ internal suspend fun readDailyDocument(context: Context, uri: Uri): DailyDocumen
     val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
     val ext = name.substringAfterLast('.', "").lowercase()
     val data = requireNotNull(context.contentResolver.openInputStream(uri)) { "无法读取此文件，请重新选择。" }
-        .use { it.readLimited(12 * 1024 * 1024) }
+        .use { it.readLimited(DAILY_FILE_LIMIT) }
     when {
         mime.startsWith("image/") || ext in setOf("png","jpg","jpeg","webp") -> {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -69,11 +77,12 @@ internal suspend fun readDailyDocument(context: Context, uri: Uri): DailyDocumen
             val table = readWorkbook(data)
             DailyDocument(name, "XLSX", table.toCsv(), table)
         }
+        ext == "docx" || mime == DOCX_MIME -> readWordDocument(name, data)
         ext == "ics" || mime == "text/calendar" -> DailyDocument(name, "ICS", utf8(data))
         ext == "csv" || mime in setOf("text/csv", "application/csv") -> DailyDocument(name, "CSV", utf8(data))
         ext == "json" || mime == "application/json" -> DailyDocument(name, "BACKUP", utf8(data))
         ext == "txt" || mime == "text/plain" -> DailyDocument(name, "TEXT", utf8(data))
-        else -> error("支持 TXT、CSV、XLSX、PDF、ICS、万象序备份和常用图片。请核对文件类型。")
+        else -> error("支持 TXT、CSV、XLSX、DOCX、PDF、ICS、万象序备份和常用图片。请核对文件类型。")
     }
 }
 
@@ -87,7 +96,7 @@ private fun InputStream.readLimited(limit: Int): ByteArray {
     while (true) {
         val count = read(buffer)
         if (count < 0) break
-        require(output.size() + count <= limit) { "文件或表格解压后超过本次导入大小限制。" }
+        require(output.size() + count <= limit) { "文件读取或解压后超过本次导入大小限制。" }
         output.write(buffer, 0, count)
     }
     return output.toByteArray()
@@ -103,25 +112,32 @@ private fun xml(bytes: ByteArray) = Xml.newPullParser().apply {
 
 private fun XmlPullParser.events(action: (XmlPullParser) -> Unit) {
     while (eventType != XmlPullParser.END_DOCUMENT) {
-        require(eventType != XmlPullParser.DOCDECL) { "不支持具有文档类型声明的工作簿。" }
+        require(eventType != XmlPullParser.DOCDECL) { "不支持具有文档类型声明的 Office 文件。" }
         action(this)
         next()
     }
 }
 
-private fun readWorkbook(data: ByteArray): List<List<String>> {
+private fun officeParts(data: ByteArray, retain: (String) -> Boolean): Map<String, ByteArray> {
     val entries = mutableMapOf<String, ByteArray>()
     ZipInputStream(data.inputStream()).use { zip ->
         var files = 0
         var totalBytes = 0
         while (true) {
             val part = zip.nextEntry ?: break
-            require(++files <= 256) { "工作簿包含过多部件。" }
-            val bytes = zip.readLimited(12 * 1024 * 1024 - totalBytes)
+            require(++files <= OFFICE_PART_LIMIT) { "Office 文件包含过多部件。" }
+            val bytes = zip.readLimited(DAILY_FILE_LIMIT - totalBytes)
             totalBytes += bytes.size
-            if (part.name in setOf("xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/sharedStrings.xml") ||
-                part.name.matches(Regex("xl/worksheets/[^/]+\\.xml"))) entries[part.name] = bytes
+            if (retain(part.name)) require(entries.put(part.name, bytes) == null) { "Office 文件包含重复部件。" }
         }
+    }
+    return entries
+}
+
+private fun readWorkbook(data: ByteArray): List<List<String>> {
+    val sheetPath = Regex("xl/worksheets/[^/]+\\.xml")
+    val entries = officeParts(data) { path ->
+        path in setOf("xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/sharedStrings.xml") || sheetPath.matches(path)
     }
     val workbook = requireNotNull(entries["xl/workbook.xml"]) { "文件不是可读取的 XLSX 工作簿。" }
     val rels = requireNotNull(entries["xl/_rels/workbook.xml.rels"])
@@ -191,6 +207,106 @@ private fun readWorkbook(data: ByteArray): List<List<String>> {
     }
     require(rows.isNotEmpty()) { "第一张工作表没有可读取内容。" }
     return rows
+}
+
+private class WordTable(val depth: Int) {
+    val rows = mutableListOf<List<String>>()
+    var row: MutableList<String>? = null
+    var cell: MutableList<String>? = null
+    var mergedOrNested = false
+}
+
+private fun readWordDocument(name: String, data: ByteArray): DailyDocument {
+    val entries = officeParts(data) { it == "_rels/.rels" || it.endsWith(".xml") }
+    val documentPath = entries["_rels/.rels"]?.let { relationships ->
+        var target: String? = null
+        xml(relationships).events { p ->
+            if (p.eventType == XmlPullParser.START_TAG &&
+                p.namespace == "http://schemas.openxmlformats.org/package/2006/relationships" &&
+                p.name == "Relationship" && p.getAttributeValue(null, "Type")?.endsWith("/officeDocument") == true
+            ) {
+                require(target == null && p.getAttributeValue(null, "TargetMode") != "External") { "Word 正文关系不可读取。" }
+                target = p.getAttributeValue(null, "Target")?.removePrefix("/")
+            }
+        }
+        target
+    } ?: "word/document.xml"
+    val document = requireNotNull(entries[documentPath]) { "文件不是可读取的 DOCX 文档。" }
+    val blocks = mutableListOf<String>()
+    val tables = mutableListOf<WordTable>()
+    val activeTables = ArrayDeque<WordTable>()
+    val paragraph = StringBuilder()
+    var documentNamespace: String? = null
+    var bodyDepth = 0
+    var skipDepth = 0
+    var paragraphDepth = 0
+    xml(document).events { p ->
+        val opening = p.eventType == XmlPullParser.START_TAG
+        val closing = p.eventType == XmlPullParser.END_TAG
+        if (opening && p.depth == 1) {
+            require(p.name == "document" && p.namespace in wordNamespaces) { "文件不是可读取的 DOCX 文档。" }
+            documentNamespace = p.namespace
+        }
+        if (skipDepth != 0) {
+            if (closing && p.depth == skipDepth) skipDepth = 0
+            return@events
+        }
+        if ((!opening && !closing) || p.namespace != documentNamespace) return@events
+        if (opening && p.name == "body" && p.depth == 2) bodyDepth = p.depth
+        if (bodyDepth == 0 || p.depth <= bodyDepth) {
+            if (closing && p.depth == bodyDepth) bodyDepth = 0
+            return@events
+        }
+        val table = activeTables.lastOrNull()
+        if (opening) when (p.name) {
+            "del", "moveFrom", "drawing", "pict", "object" -> skipDepth = p.depth
+            "p" -> {
+                paragraph.clear()
+                paragraphDepth = p.depth
+            }
+            "t" -> if (paragraphDepth != 0) paragraph.append(p.nextText())
+            "tab" -> if (paragraphDepth != 0) paragraph.append('\t')
+            "br", "cr" -> if (paragraphDepth != 0) paragraph.append('\n')
+            "noBreakHyphen" -> if (paragraphDepth != 0) paragraph.append('\u2011')
+            "tbl" -> {
+                table?.mergedOrNested = true
+                activeTables.addLast(WordTable(p.depth))
+            }
+            "tr" -> table?.row = mutableListOf()
+            "tc" -> table?.cell = mutableListOf()
+            "gridSpan", "vMerge", "hMerge" -> table?.mergedOrNested = true
+        }
+        if (closing) when (p.name) {
+            "p" -> if (p.depth == paragraphDepth) {
+                val text = paragraph.toString()
+                if (text.isNotBlank()) (table?.cell ?: blocks).add(text)
+                paragraphDepth = 0
+            }
+            "tc" -> {
+                table?.row?.add(table.cell.orEmpty().joinToString("\n"))
+                table?.cell = null
+            }
+            "tr" -> {
+                val cells = table?.row.orEmpty()
+                if (cells.any(String::isNotBlank)) table?.rows?.add(cells.toList())
+                table?.row = null
+            }
+            "tbl" -> if (p.depth == table?.depth) {
+                val completed = activeTables.removeLast()
+                val parent = activeTables.lastOrNull()?.cell
+                val lines = completed.rows.map { it.joinToString(" | ") }
+                if (parent != null) parent.addAll(lines) else {
+                    blocks.addAll(lines)
+                    tables += completed
+                }
+            }
+        }
+    }
+    require(blocks.isNotEmpty()) { "DOCX 正文没有可读取的文字或表格。请检查原文件。" }
+    val table = tables.singleOrNull()?.takeUnless(WordTable::mergedOrNested)?.rows?.takeIf { rows ->
+        rows.isNotEmpty() && rows.all { it.size == rows.first().size }
+    }
+    return DailyDocument(name, "DOCX", blocks.joinToString("\n"), table, mustReviewLayout = true)
 }
 
 private suspend fun extractPdf(context: Context, data: ByteArray): String {

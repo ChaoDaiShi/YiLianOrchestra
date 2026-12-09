@@ -60,9 +60,9 @@ interface PrivateDao {
         PrivateDraft::class, PrivateSchedule::class, SharedSnapshot::class, PendingCommand::class,
         DeviceResult::class, LocalAgenda::class, AssistantEntry::class,
         LifeEventRow::class, LifeRecordRow::class, PersonalFabricRun::class, LifeAnalysisStamp::class,
-        DailySource::class, DailyIntake::class,
+        DailySource::class, DailyIntake::class, ObligationRevision::class, ObligationWorkspaceRow::class, ObligationProof::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class PrivateDatabase : RoomDatabase() {
@@ -73,6 +73,7 @@ abstract class PrivateDatabase : RoomDatabase() {
     abstract fun lifeTwinDao(): LifeTwinDao
     abstract fun personalFabricDao(): PersonalFabricDao
     internal abstract fun dailyDao(): DailyDao
+    internal abstract fun obligationDao(): ObligationDao
 
     companion object {
         fun open(context: Context): PrivateDatabase =
@@ -137,6 +138,26 @@ abstract class PrivateDatabase : RoomDatabase() {
                         db.execSQL("CREATE INDEX index_daily_intake_profile_sourcePackage_sourceReference ON daily_intake (profile, sourcePackage, sourceReference)")
                         db.execSQL("CREATE INDEX index_daily_intake_profile_candidateKey ON daily_intake (profile, candidateKey)")
                         db.execSQL("CREATE INDEX index_daily_intake_profile_entryId ON daily_intake (profile, entryId)")
+                    }
+                })
+                .addMigrations(object : Migration(8, 9) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("""CREATE TABLE obligation_revisions (
+                            obligationId TEXT NOT NULL, revision INTEGER NOT NULL, changedAt INTEGER NOT NULL,
+                            origin TEXT NOT NULL, evidenceId TEXT, `before` TEXT NOT NULL, `after` TEXT NOT NULL,
+                            PRIMARY KEY(obligationId, revision),
+                            FOREIGN KEY(obligationId) REFERENCES assistant_entries(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                        )""")
+                        db.execSQL("""CREATE TABLE obligation_workspaces (
+                            obligationId TEXT NOT NULL PRIMARY KEY, payload TEXT NOT NULL,
+                            FOREIGN KEY(obligationId) REFERENCES assistant_entries(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                        )""")
+                        db.execSQL("""CREATE TABLE obligation_proofs (
+                            id TEXT NOT NULL PRIMARY KEY, obligationId TEXT NOT NULL, label TEXT NOT NULL,
+                            digest TEXT, source TEXT NOT NULL, recordedAt INTEGER NOT NULL, entryStatus TEXT NOT NULL,
+                            FOREIGN KEY(obligationId) REFERENCES assistant_entries(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                        )""")
+                        db.execSQL("CREATE INDEX index_obligation_proofs_obligationId ON obligation_proofs (obligationId)")
                     }
                 })
                 .build()

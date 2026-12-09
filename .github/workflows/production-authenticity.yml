@@ -155,6 +155,11 @@ jobs:
           adb shell am instrument -w -e class com.yilian.orchestra.ScreenRecognitionAndroidTest \
             com.yilian.orchestra.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/orchestra-screen-ocr.log"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/orchestra-screen-ocr.log"
+          adb shell pm clear com.yilian.orchestra
+          adb shell am instrument -w -e class com.yilian.orchestra.ObligationLedgerTest,com.yilian.orchestra.ObligationDocumentTest,com.yilian.orchestra.ObligationComparisonAndroidTest \
+            -e orchestra_experiments true \
+            com.yilian.orchestra.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/orchestra-obligation.log"
+          grep -F 'OK (4 tests)' "$RUNNER_TEMP/orchestra-obligation.log"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 9e0e6760624f63f9ae48207244111c14cc836801
@@ -197,6 +202,7 @@ jobs:
             ${{ runner.temp }}/orchestra-daily.log
             ${{ runner.temp }}/orchestra-notification-content.log
             ${{ runner.temp }}/orchestra-screen-ocr.log
+            ${{ runner.temp }}/orchestra-obligation.log
             ${{ runner.temp }}/orchestra-upgrade-emulator.log
             ${{ runner.temp }}/orchestra-upgrade/upgrade.json
             ${{ runner.temp }}/orchestra-upgrade/prior-installed-write.log

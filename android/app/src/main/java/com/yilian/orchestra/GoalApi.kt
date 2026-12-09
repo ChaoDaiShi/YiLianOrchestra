@@ -252,7 +252,7 @@ class GoalApi(
     }
 }
 
-internal fun json(vararg fields: Pair<String, Any>): JSONObject =
+internal fun json(vararg fields: Pair<String, Any?>): JSONObject =
     JSONObject().apply { fields.forEach { (key, value) -> put(key, value) } }
 
 internal fun apiQueryParam(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())

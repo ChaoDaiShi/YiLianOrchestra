@@ -56,7 +56,10 @@ internal fun dailyTime(text: String, zone: ZoneId = ZoneId.systemDefault()): Off
 }
 
 @Composable
-internal fun DailyInboxPane(session: Session?, shared: DailyShare?, consumeShare: () -> Unit, targetId: String?, showSources: Boolean) {
+internal fun DailyInboxPane(
+    session: Session?, shared: DailyShare?, consumeShare: () -> Unit, targetId: String?, showSources: Boolean,
+    openObligation: ((String) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val profile = assistantProfile(session)
     val sync = remember(context) { OrchestraSync.get(context) }
@@ -235,7 +238,7 @@ internal fun DailyInboxPane(session: Session?, shared: DailyShare?, consumeShare
                     review = { reviewId = if (reviewId == item.id) null else item.id },
                     dismiss = { work { store.dismiss(profile, item.id); "已忽略。" } },
                 )
-                if (reviewId == item.id) DailyReviewEditor(item, entries, busy) { choice ->
+                if (reviewId == item.id) DailyReviewEditor(item, entries, records, busy) { choice ->
                     work {
                         val entry = store.confirm(profile, item.id, item.revision, choice)
                         reviewId = null
@@ -255,7 +258,9 @@ internal fun DailyInboxPane(session: Session?, shared: DailyShare?, consumeShare
             items(agenda, key = { it.id }) { entry ->
                 val history = records.filter { it.entryId == entry.id }
                 val reminder = entries.firstOrNull { it.id == DailyStore.reminderId(entry.id) }
-                DailyAgendaCard(entry, history, reminder, busy, expanded = targetId == entry.id, action = { state ->
+                DailyAgendaCard(entry, history, reminder, busy, expanded = targetId == entry.id,
+                    openObligation = openObligation?.takeIf { entry.type in setOf("task", "agenda") }
+                        ?.let { open -> { open(entry.id) } }, action = { state ->
                     work { store.finish(profile, entry.id, state); "事务状态已保存。" }
                 }, remind = { lead ->
                     work {
@@ -360,7 +365,8 @@ private fun DailySourceCard(record: DailyIntake, review: (() -> Unit)?, dismiss:
 }
 
 @Composable
-private fun DailyReviewEditor(record: DailyIntake, entries: List<AssistantEntry>, busy: Boolean, approve: (IntakeReview) -> Unit) {
+private fun DailyReviewEditor(record: DailyIntake, entries: List<AssistantEntry>, records: List<DailyIntake>,
+    busy: Boolean, approve: (IntakeReview) -> Unit) {
     val data = record.fields()
     val isSchedule = data.has("schedule_kind")
     val choices = entries.filter { it.type == if (isSchedule) "agenda" else "task" }.filter { it.status != "archived" }
@@ -370,10 +376,19 @@ private fun DailyReviewEditor(record: DailyIntake, entries: List<AssistantEntry>
     var ends by rememberSaveable(record.id) { mutableStateOf(data.dailyText("ends_at").orEmpty()) }
     var place by rememberSaveable(record.id) { mutableStateOf(data.optString("location")) }
     var materials by rememberSaveable(record.id) { mutableStateOf(data.optString("required_materials")) }
+    var submission by rememberSaveable(record.id) { mutableStateOf(data.optString("submission_method")) }
     var reminder by rememberSaveable(record.id) { mutableStateOf("") }
     var target by rememberSaveable(record.id) { mutableStateOf<String?>(null) }
+    var split by rememberSaveable(record.id) { mutableStateOf(false) }
     var pickTarget by remember(record.id) { mutableStateOf(false) }
     var error by remember(record.id) { mutableStateOf("") }
+    val priorId = records.firstOrNull { it.id != record.id && it.candidateKey == record.candidateKey && it.entryId != null }?.entryId
+    val nameMatches = choices.filter { DailyStore.taskKey(it.title) == record.candidateKey }
+    val suggested = if (isSchedule) choices.firstOrNull { it.id == priorId } else nameMatches.singleOrNull()
+    val selected = if (split) null else target?.let { id -> choices.firstOrNull { it.id == id } } ?: suggested
+    val previous = selected?.let { entry -> records.filter { it.entryId == entry.id }.maxByOrNull(DailyIntake::updatedAt)?.fields() }
+    val needsTarget = data.optString("action") in setOf("CHANGE", "CANCEL") && !split
+    val ambiguous = !isSchedule && nameMatches.size > 1 && selected == null && !split
     Panel {
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("事务名称") })
         if (isSchedule) {
@@ -385,26 +400,49 @@ private fun DailyReviewEditor(record: DailyIntake, entries: List<AssistantEntry>
         }
         OutlinedTextField(place, { place = it }, Modifier.fillMaxWidth(), label = { Text("地点（选填）") })
         OutlinedTextField(materials, { materials = it }, Modifier.fillMaxWidth(), label = { Text("材料或说明（选填）") })
+        if (!isSchedule) OutlinedTextField(submission, { submission = it }, Modifier.fillMaxWidth(), label = { Text("提交方式（选填）") })
         OutlinedTextField(reminder, { reminder = it }, Modifier.fillMaxWidth(), label = { Text("提前提醒分钟（选填）") })
         if (choices.isNotEmpty()) {
-            val selected = choices.firstOrNull { it.id == target }
             TextButton(onClick = { pickTarget = !pickTarget }) { Text(selected?.title ?: "关联已有事务或安排") }
             if (pickTarget) {
-                FilterChip(target == null, { target = null; pickTarget = false }, label = { Text("由来源编号匹配或新建") })
-                val matching = choices.sortedByDescending { DailyStore.taskKey(it.title) == record.candidateKey }
-                for (choice in matching.take(15)) FilterChip(target == choice.id, { target = choice.id; pickTarget = false }, label = { Text(choice.title) })
+                FilterChip(target == null && !split, { target = null; split = false; pickTarget = false }, label = { Text("使用来源匹配建议") })
+                if (data.optString("action") != "CANCEL") FilterChip(split, { split = true; target = null; pickTarget = false },
+                    label = { Text("拆分为另一项事务") })
+                val matching = choices.sortedByDescending { it in nameMatches || it.id == priorId }
+                for (choice in matching.take(15)) FilterChip(selected?.id == choice.id,
+                    { target = choice.id; split = false; pickTarget = false }, label = { Text(choice.title) })
             }
         }
+        if (selected != null) {
+            SectionTitle("要求变更对比")
+            val fields = listOf(
+                Triple("名称", selected.title, title),
+                Triple(if (isSchedule) "开始时间" else "截止时间", selected.startAt.orEmpty(), if (isSchedule) starts else deadline),
+                Triple("结束时间", selected.endAt.orEmpty(), ends),
+                Triple("地点", previous?.dailyText("location").orEmpty(), place),
+                Triple("材料", previous?.dailyText("required_materials").orEmpty(), materials),
+                Triple("提交方式", previous?.dailyText("submission_method").orEmpty(), submission),
+            ).filter { (_, before, after) -> after.isNotBlank() && before != after }
+            if (data.optString("action") == "CANCEL") Text("状态将变为已取消。")
+            for ((label, before, after) in fields) Text("$label · ${before.ifBlank { "未记录" }} → $after")
+            if (fields.isEmpty() && data.optString("action") != "CANCEL") Hint("可将这条来源加入现有事务的证据。")
+            if (entries.any { it.id == DailyStore.reminderId(selected.id) && it.status in setOf("active", "permission") }) {
+                Hint("确认后将重新核对原有提醒。")
+            }
+        }
+        if (ambiguous || needsTarget && selected == null) Hint("请先选择要关联的已有任务。")
         if (error.isNotBlank()) Hint(error)
-        Button(enabled = title.isNotBlank() && !busy, onClick = {
-            runCatching { IntakeReview(title, dailyTime(deadline), place, materials, reminderLead(reminder), target, dailyTime(starts), dailyTime(ends)) }
+        Button(enabled = title.isNotBlank() && !busy && !ambiguous && (!needsTarget || selected != null), onClick = {
+            runCatching { IntakeReview(title, dailyTime(deadline), place, materials, reminderLead(reminder), selected?.id,
+                dailyTime(starts), dailyTime(ends), split, selected, submission.takeIf(String::isNotBlank)) }
                 .onSuccess(approve).onFailure { error = it.message ?: "请核对时间和提醒。" }
-        }) { Text("确认事务") }
+        }) { Text(if (selected != null) "确认并关联事务" else "确认事务") }
     }
 }
 
 @Composable
 private fun DailyAgendaCard(entry: AssistantEntry, history: List<DailyIntake>, reminder: AssistantEntry?, busy: Boolean, expanded: Boolean,
+    openObligation: (() -> Unit)?,
     action: (String) -> Unit, remind: (Long?) -> Unit, modify: (AssistantEntry) -> Unit,
     respond: (String, Boolean) -> Unit, removeEvidence: (String) -> Unit) {
     val context = LocalContext.current
@@ -436,6 +474,7 @@ private fun DailyAgendaCard(entry: AssistantEntry, history: List<DailyIntake>, r
             Hint("提醒 · " + assistantEntryStatus(reminder) + if (acknowledged) " · 本人已知晓" else "")
         }
         TextButton(onClick = { open = !open }) { Text(if (open) "收起详情" else "查看事务详情") }
+        if (openObligation != null) TextButton(onClick = openObligation) { Text("打开履约视图") }
         if (open) {
             if (entry.details.isNotBlank()) Text(entry.details)
             if (entry.status == "active") {

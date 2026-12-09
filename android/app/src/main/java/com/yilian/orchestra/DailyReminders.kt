@@ -72,7 +72,7 @@ internal suspend fun deliverAssistantReminder(context: Context, id: String, now:
             ?: return@withTransaction null
         val whenDue = entry.startAt?.let(OffsetDateTime::parse)?.toInstant() ?: return@withTransaction null
         if (whenDue > now) return@withTransaction entry
-        val task = entry.dailyTarget()?.let { dao.find(it)?.takeIf { task -> task.profile == entry.profile && task.status == "active" } }
+        val task = entry.dailyTarget()?.let { dao.find(it)?.takeIf { task -> task.profile == entry.profile && task.status in obligationActionableStates } }
         if (entry.dailyTarget() != null && task == null) {
             dao.save(entry.copy(status = "canceled"))
             return@withTransaction null

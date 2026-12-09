@@ -1,6 +1,8 @@
 # 忆涟·万象序 / YiLian ORCHESTRA
 
-**V1.4.0 验收候选版** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3、Windows 执行代理。
+**V1.5.1 验收候选版** · Kotlin/Compose、FastAPI/PostgreSQL、Vue 3、Windows 执行代理。
+
+Android 的高校履约工作台从「今日」进入计划、履约和个体化干预，从「事务」核对来源与变更。确认过的要求、行动步骤、提醒和执行凭证通过同一标识关联。使用方式、验收范围与限制见 [V1.5.1 高校个人履约验收](docs/v1.5.1-acceptance.md)。
 
 Android 和 Web 首次启动进入空白助手。日程、待办和提醒保存在当前设备。登录后可在同一对话发起知涟搜索、报价比较、路线查询或电脑工程预览，核对对应执行卡后逐步批准。渲染使用实际查找到且由用户选定的工程，完成后可读回经过 SHA-256 校验的 PNG。关于页显示客户端和服务端的版本、环境与构建提交。
 

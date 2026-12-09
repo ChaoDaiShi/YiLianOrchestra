@@ -23,7 +23,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.room.withTransaction
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -99,6 +98,8 @@ internal fun AssistantPane(
     openAccount: () -> Unit,
     screenDraft: String?,
     consumeScreenDraft: () -> Unit,
+    obligationId: String? = null,
+    openObligation: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext
@@ -195,27 +196,24 @@ internal fun AssistantPane(
         }
     }
     fun identity(): Session = sync.sessions.load() ?: throw SignInRequired()
-    fun isActive(item: AssistantEntry) = item.status == "active" || item.status == "permission"
+    fun isActive(item: AssistantEntry) =
+        item.status in setOf("active", "permission", "preparing", "executing", "unknown", "failed")
     suspend fun completeTask(item: AssistantEntry): Boolean {
         val session = sync.sessions.load()
         val life = sync.lifeTwin(lifeTwinProfile(session))
-        val completed = sync.privateDatabase.withTransaction {
-            val current = sync.assistantDao.find(item.id)?.takeIf { it.profile == profile } ?: return@withTransaction false
-            if (!isActive(current) || current.type != "task") return@withTransaction false
-            val now = Instant.now()
-            sync.assistantDao.save(current.copy(status = "reported_done"))
-            val imported = life.snapshot(now).events.firstOrNull { it.sourceReference == "assistant:" + current.id }
-            if (imported != null) {
-                val reference = "assistant-outcome:" + current.id
-                life.record(LifeEvent(
-                    lifeStableId(reference), LifeDomain.WORK, "task_completion", now, now, ZoneId.systemDefault(),
-                    LifeSource.LOCAL_AGENDA, reference, LifeEvidence.OUTCOME, label = current.title,
-                ))
-            }
-            true
+        val current = sync.assistantDao.find(item.id)?.takeIf { it.profile == profile } ?: return false
+        if (!isActive(current) && current.status != "submitted" || current.type != "task") return false
+        val now = Instant.now()
+        val imported = life.snapshot(now).events.any { it.sourceReference == "assistant:" + current.id }
+        daily.finish(profile, item.id, "reported_done")
+        if (imported) {
+            val reference = "assistant-outcome:" + current.id
+            life.record(LifeEvent(
+                lifeStableId(reference), LifeDomain.WORK, "task_completion", now, now, ZoneId.systemDefault(),
+                LifeSource.LOCAL_AGENDA, reference, LifeEvidence.OUTCOME, label = current.title,
+            ))
         }
-        if (completed && item.provenance == "USER_CONFIRMED_IMPORT") daily.finish(profile, item.id, "reported_done")
-        return completed
+        return true
     }
     fun localDate(value: String) = OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
     suspend fun calendarSlots(): List<LifeEvent> {
@@ -307,6 +305,24 @@ internal fun AssistantPane(
             return
         }
         work {
+            if (obligationId != null && Regex("这个任务|这项任务|这项事务|当前任务|当前履约|这项履约|它的|本项").containsMatchIn(message)) {
+                val item = sync.assistantDao.find(obligationId)?.takeIf { it.profile == profile && it.type != "reminder" }
+                acceptInput(message)
+                if (item == null) append("当前履约记录已移除。")
+                else {
+                    val view = ObligationStore(context).observe(profile, item.id).first()
+                    val feasible = view?.takeIf { it.workspace.steps.isNotEmpty() }?.let {
+                        ObligationStore(context).plan(it, sync.assistantDao.entries(profile).first())
+                    }
+                    val next = view?.workspace?.steps?.filter { it.id in feasible?.readyStepIds.orEmpty() }?.joinToString("、") { it.title }
+                    val timing = item.startAt?.let(OffsetDateTime::parse)?.let(::formatTime)
+                    append("「${item.title}」 · ${assistantEntryStatus(item)}" +
+                        (timing?.let { "\n${if (item.type == "task") "截止" else "开始"} $it" } ?: "\n尚未确认准确时间。") +
+                        (next?.takeIf(String::isNotBlank)?.let { "\n当前可执行 $it" } ?: ""),
+                        action = json("kind" to "obligation", "label" to "打开履约视图", "data" to json("id" to item.id)))
+                }
+                return@work
+            }
             if (isAssistantGreeting(message)) {
                 acceptInput(message)
                 append("你好。你可以在这里记待办、查看日程，也可以打开事务收件箱整理通知和文件。")
@@ -436,8 +452,11 @@ internal fun AssistantPane(
                 return false
             }
         }
-        if (original?.provenance == "USER_CONFIRMED_IMPORT") daily.editConfirmed(profile, original, item)
-        else sync.assistantDao.save(item)
+        when {
+            item.type == "reminder" -> sync.assistantDao.save(item)
+            original != null -> daily.editConfirmed(profile, original, item.copy(status = original.status))
+            else -> daily.saveManual(profile, item)
+        }
         if (item.type == "reminder") {
             AssistantReminder.update(context,item)
             if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -473,6 +492,7 @@ internal fun AssistantPane(
                 }
                 "details" -> { openFabric(); return@work }
                 "daily" -> { openDaily(); return@work }
+                "obligation" -> { openObligation?.invoke(data.getString("id")); return@work }
                 "share" -> {
                     val actor=identity()
                     val created=JSONObject(api.fabricPost(actor,"/goals",json("title" to data.getString("title")), row.id))
